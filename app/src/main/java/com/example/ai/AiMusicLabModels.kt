@@ -5,9 +5,14 @@ import java.io.File
 
 /**
  * Models and state contracts for AI Music Lab:
- * - Live Gemini Multimodal Video/Audio -> Piano Score Transcription (Firebase AI Logic)
- * - Optional external specialized OMR / Stem Separation contracts
+ * - 100% On-Device Offline OMR (PDF/Image) & Polyphonic Audio DSP (FFT/Harmonic Comb)
+ * - Optional Live Gemini Multimodal Video/Audio/Sheet Transcription (Firebase AI Logic)
  */
+
+enum class TranscriptionEngineMode(val label: String, val shortLabel: String) {
+    OFFLINE_FREE("Offline trên máy (Miễn phí)", "Offline · Free"),
+    GEMINI_CLOUD("Gemini Cloud AI", "Gemini AI")
+}
 
 enum class StemType(val label: String) {
     VOCALS("Vocals"),
@@ -134,17 +139,17 @@ class UnconfiguredBackendRegistry {
     val audioTranscription = object : AudioToMidiTranscriptionService {
         override val isConfigured = true
         override val requiredBackendDescription =
-            "Powered by Firebase AI Logic (Gemini Multimodal Audio & Video Transcription)."
+            "On-Device Polyphonic FFT + Harmonic Comb Engine (Miễn phí 100%) + tùy chọn Gemini Cloud AI."
         override suspend fun transcribeToScore(audioFile: File): Result<Pair<ScoreDocument, MusicAnalysisReport>> =
-            Result.failure(UnsupportedOperationException("Use GeminiPianoTranscriber for URI-based audio/video transcription."))
+            Result.failure(UnsupportedOperationException("Use OnDeviceAudioTranscriber or GeminiPianoTranscriber for URI transcription."))
     }
 
     val pdfOmr = object : PdfOmrRecognitionService {
         override val isConfigured = true
         override val requiredBackendDescription =
-            "Powered by Firebase AI Logic (Gemini Multimodal Sheet OMR -> Score, Waterfall & 3D Hands)."
+            "On-Device Sheet OMR Engine (Staff Removal + Notehead Detection, Miễn phí 100%) + tùy chọn Gemini Cloud OMR."
         override suspend fun recognizePdfToMusicXml(pdfFile: File): Result<ScoreDocument> =
-            Result.failure(UnsupportedOperationException("Use GeminiPianoTranscriber.transcribeSheetFile for PDF/Image OMR."))
+            Result.failure(UnsupportedOperationException("Use OnDeviceSheetOmrEngine or GeminiPianoTranscriber.transcribeSheetFile."))
     }
 
     val scoreVerification = object : ScoreVerificationService {

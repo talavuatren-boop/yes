@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ai.AiTranscriptionReport
 import com.example.ai.AiTranscriptionUiState
+import com.example.ai.TranscriptionEngineMode
 import com.example.ai.UnconfiguredBackendRegistry
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.AudioImportInfo
@@ -41,6 +42,9 @@ fun AiMusicLabScreen(
     audioImportInfo: AudioImportInfo?,
     transcriptionState: AiTranscriptionUiState,
     pendingSharedFileName: String?,
+    engineMode: TranscriptionEngineMode = TranscriptionEngineMode.OFFLINE_FREE,
+    onEngineModeChange: (TranscriptionEngineMode) -> Unit = {},
+    onRetryOfflineMedia: () -> Unit = {},
     onBack: () -> Unit = {},
     onPickSheetFileForOmr: () -> Unit = {},
     onPickVideoForTranscription: () -> Unit,
@@ -137,10 +141,44 @@ fun AiMusicLabScreen(
                     }
 
                     Text(
-                        text = "Chọn một đoạn video chơi đàn, video phím rơi, bản ghi âm, hoặc dùng nút Chia sẻ (Share) từ ứng dụng khác gửi thẳng vào Piano Studio. AI sẽ tách tay phải/trái, xác định giọng (Key), nhịp, tempo, hợp âm, số ngón tay (1–5) và ký hiệu Pedal.",
+                        text = "Chọn PDF/Ảnh bản nhạc, Video chơi đàn hoặc Audio để dịch sang Sheet, Waterfall & Bàn tay. Mặc định dùng bộ giải mã Offline trên máy (100% miễn phí, không cần mạng hay API trả phí).",
                         style = MaterialTheme.typography.bodySmall,
                         color = StudioTextSecondary
                     )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TranscriptionEngineMode.entries.forEach { mode ->
+                            val selected = engineMode == mode
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onEngineModeChange(mode) },
+                                shape = RoundedCornerShape(50),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = if (mode == TranscriptionEngineMode.OFFLINE_FREE) {
+                                        StudioSuccess.copy(alpha = 0.2f)
+                                    } else {
+                                        ChampagneGoldContainer
+                                    },
+                                    selectedLabelColor = if (mode == TranscriptionEngineMode.OFFLINE_FREE) {
+                                        StudioSuccess
+                                    } else {
+                                        ChampagneGoldBright
+                                    }
+                                ),
+                                label = {
+                                    Text(
+                                        text = mode.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
+                                modifier = Modifier.testTag("engine_mode_${mode.name.lowercase()}")
+                            )
+                        }
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -308,12 +346,25 @@ fun AiMusicLabScreen(
                                     ) {
                                         Text("Đóng")
                                     }
-                                    Button(
-                                        onClick = onPickVideoForTranscription,
-                                        shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = MuseBlue)
-                                    ) {
-                                        Text("Thử video khác")
+                                    if (engineMode == TranscriptionEngineMode.GEMINI_CLOUD) {
+                                        Button(
+                                            onClick = onRetryOfflineMedia,
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = StudioSuccess.copy(alpha = 0.24f),
+                                                contentColor = StudioSuccess
+                                            )
+                                        ) {
+                                            Text("Dịch Offline (Miễn phí)")
+                                        }
+                                    } else {
+                                        Button(
+                                            onClick = onPickVideoForTranscription,
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = MuseBlue)
+                                        ) {
+                                            Text("Thử file khác")
+                                        }
                                     }
                                 }
                             }
@@ -552,8 +603,13 @@ private fun TranscriptionProgressCard(
                 )
             }
             if (charsStreamed > 0) {
+                val msg = if (charsStreamed <= 100) {
+                    "Tiến độ phân tích trên máy: $charsStreamed%"
+                } else {
+                    "Đã giải mã $charsStreamed ký tự dữ liệu nốt nhạc..."
+                }
                 Text(
-                    text = "Đã giải mã $charsStreamed ký tự dữ liệu nốt nhạc...",
+                    text = msg,
                     style = MaterialTheme.typography.labelSmall,
                     color = MuseBlueBright
                 )

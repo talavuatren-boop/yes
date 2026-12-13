@@ -662,4 +662,119 @@ class MusicEngineTest {
         assertTrue(ghPaths.contains("Bach/Minuet in G.musicxml"))
         assertTrue(ghPaths.contains("Chopin/Waltz.mxl"))
     }
+
+    @Test
+    fun `offline sheet OMR engine detects grand staff, barlines, noteheads, and builds playable score`() {
+        val w = 1000
+        val h = 420
+        val white = 0xFFFFFFFF.toInt()
+        val black = 0xFF000000.toInt()
+        val pixels = IntArray(w * h) { white }
+
+        fun fillRect(x0: Int, y0: Int, x1: Int, y1: Int) {
+            for (y in y0.coerceIn(0, h - 1)..y1.coerceIn(0, h - 1)) {
+                for (x in x0.coerceIn(0, w - 1)..x1.coerceIn(0, w - 1)) {
+                    pixels[y * w + x] = black
+                }
+            }
+        }
+
+        fun drawFilledNotehead(cx: Int, cy: Int, rx: Int = 7, ry: Int = 5, stemUp: Boolean = true) {
+            for (dy in -ry..ry) {
+                for (dx in -rx..rx) {
+                    if ((dx * dx).toFloat() / (rx * rx) + (dy * dy).toFloat() / (ry * ry) <= 1.0f) {
+                        val px = cx + dx
+                        val py = cy + dy
+                        if (px in 0 until w && py in 0 until h) pixels[py * w + px] = black
+                    }
+                }
+            }
+            val sx = if (stemUp) cx + rx - 1 else cx - rx + 1
+            val sy0 = if (stemUp) cy - 36 else cy
+            val sy1 = if (stemUp) cy else cy + 36
+            fillRect(sx, sy0, sx + 1, sy1)
+        }
+
+        val staffLeft = 80
+        val staffRight = 920
+        val d = 12
+        val trebleYs = (0..4).map { 100 + it * d } // top F5=100, D5=112, B4=124, G4=136, E4=148
+        val bassYs = (0..4).map { 240 + it * d }   // top A3=240, F3=252, D3=264, B2=276, G2=288
+
+        // Draw staff lines (2 px thick)
+        (trebleYs + bassYs).forEach { ly -> fillRect(staffLeft, ly, staffRight, ly + 1) }
+
+        // Draw barlines at left, middle, and right
+        listOf(staffLeft, 500, staffRight - 1).forEach { bx ->
+            fillRect(bx, trebleYs.first(), bx + 1, bassYs.last())
+        }
+
+        // Measure 1 notes: Treble G4 (y=136), B4 (y=124); Bass G2 (y=288)
+        drawFilledNotehead(cx = 220, cy = 136, stemUp = true)
+        drawFilledNotehead(cx = 360, cy = 124, stemUp = true)
+        drawFilledNotehead(cx = 220, cy = 288, stemUp = false)
+
+        // Measure 2 notes: Treble D5 (y=112), F5 (y=100); Bass F3 (y=252)
+        drawFilledNotehead(cx = 620, cy = 112, stemUp = false)
+        drawFilledNotehead(cx = 760, cy = 100, stemUp = false)
+        drawFilledNotehead(cx = 620, cy = 252, stemUp = false)
+
+        val rawMeasures = com.example.music.omr.SheetOmrAnalyzer.analyzeGrayscalePage(pixels, w, h)
+        assertEquals("Expected 2 measures from middle barline split", 2, rawMeasures.size)
+
+        val (doc, report) = com.example.music.omr.SheetOmrAnalyzer.buildScoreDocument(
+            rawMeasures = rawMeasures,
+            title = "Synthetic_Grand_Staff",
+            sourceLabel = "Unit Test"
+        )
+        assertEquals(2, doc.measures.size)
+        assertTrue("Expected at least 4 recognized notes, got ${report.noteCount}", report.noteCount >= 4)
+        assertTrue(doc.playbackEvents.any { it.hand == Hand.RIGHT })
+        assertTrue(doc.playbackEvents.any { it.hand == Hand.LEFT })
+        // Treble note pitches should include G4(67), B4(71), D5(74), F5(77)
+        val rhMidis = doc.playbackEvents.filter { it.hand == Hand.RIGHT }.map { it.midiNumber }.toSet()
+        assertTrue("Expected G4 (67) or B4 (71) in RH $rhMidis", 67 in rhMidis || 71 in rhMidis)
+        assertTrue("Expected D5 (74) or F5 (77) in RH $rhMidis", 74 in rhMidis || 77 in rhMidis)
+    }
+
+    @Test
+    fun `offline polyphonic audio DSP transcriber detects piano pitches from PCM`() {
+        val sr = com.example.music.audio.OnDeviceAudioTranscriber.TARGET_SAMPLE_RATE
+        val durSec = 3.0
+        val totalSamples = (sr * durSec).toInt()
+        val pcm = FloatArray(totalSamples)
+
+        fun addPianoTone(startSec: Double, lengthSec: Double, midi: Int, amp: Float = 0.45f) {
+            val f0 = 440.0 * Math.pow(2.0, (midi - 69) / 12.0)
+            val s0 = (startSec * sr).toInt()
+            val s1 = ((startSec + lengthSec) * sr).toInt().coerceAtMost(totalSamples)
+            for (i in s0 until s1) {
+                val t = (i - s0).toDouble() / sr
+                val env = Math.exp(-t * 2.5).toFloat()
+                val wave = (kotlin.math.sin(2.0 * Math.PI * f0 * t) * 0.65 +
+                    kotlin.math.sin(2.0 * Math.PI * 2.0 * f0 * t) * 0.25 +
+                    kotlin.math.sin(2.0 * Math.PI * 3.0 * f0 * t) * 0.10).toFloat()
+                pcm[i] += wave * env * amp
+            }
+        }
+
+        // Sequential C4 (60), E4 (64), G4 (67), plus C3 (48) bass
+        addPianoTone(0.2, 0.7, 48, 0.42f)
+        addPianoTone(0.2, 0.7, 60, 0.45f)
+        addPianoTone(1.0, 0.7, 64, 0.45f)
+        addPianoTone(1.8, 0.9, 67, 0.45f)
+
+        val (doc, report) = com.example.music.audio.PolyphonicAudioAnalyzer.transcribePcm(
+            samples = pcm,
+            sampleRate = sr,
+            title = "C_Major_Test.wav",
+            durationMs = 3000L
+        )
+        assertTrue(doc.measures.isNotEmpty())
+        assertTrue(report.noteCount >= 3)
+        val detectedMidis = doc.playbackEvents.map { it.midiNumber }.toSet()
+        assertTrue("Expected C4 (60) in $detectedMidis", 60 in detectedMidis)
+        assertTrue("Expected E4 (64) in $detectedMidis", 64 in detectedMidis)
+        assertTrue("Expected G4 (67) in $detectedMidis", 67 in detectedMidis)
+    }
 }

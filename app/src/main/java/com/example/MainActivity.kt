@@ -149,6 +149,7 @@ fun PianoStudioAppShell(
     val sheetConversionState by viewModel.sheetConversionState.collectAsStateWithLifecycle()
     val pendingSharedMedia by viewModel.pendingSharedMedia.collectAsStateWithLifecycle()
     val onlineCatalog by viewModel.onlineCatalog.collectAsStateWithLifecycle()
+    val engineMode by viewModel.engineMode.collectAsStateWithLifecycle()
 
     var studioFullscreen by remember { mutableStateOf(false) }
     var showGlobalLoopDialog by remember { mutableStateOf(false) }
@@ -539,6 +540,9 @@ fun PianoStudioAppShell(
                             audioImportInfo = audioImportInfo,
                             transcriptionState = transcriptionState,
                             pendingSharedFileName = pendingSharedMedia?.second,
+                            engineMode = engineMode,
+                            onEngineModeChange = viewModel::setEngineMode,
+                            onRetryOfflineMedia = viewModel::transcribeLastMediaOffline,
                             onBack = ::navigateBack,
                             onPickSheetFileForOmr = {
                                 scoreFileImporter.launch(arrayOf("application/pdf", "image/*"))

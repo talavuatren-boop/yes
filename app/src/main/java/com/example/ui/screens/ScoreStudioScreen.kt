@@ -30,7 +30,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ai.SheetConversionUiState
+import com.example.ai.TranscriptionEngineMode
 import com.example.audio.HandPlaybackMode
 import com.example.audio.PlaybackEngine
 import com.example.audio.PlaybackState
@@ -72,6 +74,7 @@ fun ScoreStudioScreen(
     fullscreen: Boolean,
     onToggleFullscreen: (Boolean) -> Unit
 ) {
+    val engineMode by viewModel.engineMode.collectAsStateWithLifecycle()
     if (fullscreen) {
         BackHandler { onToggleFullscreen(false) }
     }
@@ -145,8 +148,11 @@ fun ScoreStudioScreen(
                 title = activeContent.entity.title,
                 isPdf = true,
                 conversionState = sheetConversionState,
+                engineMode = engineMode,
+                onToggleEngineMode = viewModel::setEngineMode,
                 onBack = onBack,
                 onConvertToNotation = viewModel::convertActiveReferenceToNotation,
+                onConvertOfflineFallback = viewModel::convertActiveReferenceOffline,
                 onCancelConversion = viewModel::cancelSheetConversion,
                 onNavigateToAiLab = onNavigateToAiLab
             )
@@ -157,8 +163,11 @@ fun ScoreStudioScreen(
                 title = activeContent.entity.title,
                 isPdf = false,
                 conversionState = sheetConversionState,
+                engineMode = engineMode,
+                onToggleEngineMode = viewModel::setEngineMode,
                 onBack = onBack,
                 onConvertToNotation = viewModel::convertActiveReferenceToNotation,
+                onConvertOfflineFallback = viewModel::convertActiveReferenceOffline,
                 onCancelConversion = viewModel::cancelSheetConversion,
                 onNavigateToAiLab = onNavigateToAiLab
             )

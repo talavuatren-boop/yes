@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ai.SheetConversionUiState
+import com.example.ai.TranscriptionEngineMode
 import com.example.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -53,8 +54,11 @@ fun ReferenceSheetViewer(
     title: String,
     isPdf: Boolean,
     conversionState: SheetConversionUiState = SheetConversionUiState.Idle,
+    engineMode: TranscriptionEngineMode = TranscriptionEngineMode.OFFLINE_FREE,
+    onToggleEngineMode: (TranscriptionEngineMode) -> Unit = {},
     onBack: () -> Unit,
     onConvertToNotation: () -> Unit,
+    onConvertOfflineFallback: () -> Unit = onConvertToNotation,
     onCancelConversion: () -> Unit = {},
     onNavigateToAiLab: () -> Unit,
     modifier: Modifier = Modifier
@@ -251,7 +255,11 @@ fun ReferenceSheetViewer(
                         }
                         Spacer(Modifier.width(5.dp))
                         Text(
-                            text = if (isConverting) "Đang chuyển..." else "Chuyển AI",
+                            text = when {
+                                isConverting -> "Đang dịch..."
+                                engineMode == TranscriptionEngineMode.OFFLINE_FREE -> "Dịch Offline"
+                                else -> "Chuyển AI"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -337,6 +345,30 @@ fun ReferenceSheetViewer(
                     ) {
                         Text("Vừa khung", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondary)
                     }
+
+                    FilterChip(
+                        selected = engineMode == TranscriptionEngineMode.OFFLINE_FREE,
+                        onClick = {
+                            val next = if (engineMode == TranscriptionEngineMode.OFFLINE_FREE) {
+                                TranscriptionEngineMode.GEMINI_CLOUD
+                            } else {
+                                TranscriptionEngineMode.OFFLINE_FREE
+                            }
+                            onToggleEngineMode(next)
+                        },
+                        shape = RoundedCornerShape(50),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = StudioSuccess.copy(alpha = 0.2f),
+                            selectedLabelColor = StudioSuccess
+                        ),
+                        label = {
+                            Text(
+                                text = engineMode.shortLabel,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
+                        modifier = Modifier.testTag("reference_engine_mode_chip")
+                    )
                 }
             }
         }
@@ -379,8 +411,13 @@ fun ReferenceSheetViewer(
                                 modifier = Modifier.fillMaxWidth().height(3.dp)
                             )
                             if (conversionState.streamedChars > 0) {
+                                val progressLabel = if (engineMode == TranscriptionEngineMode.OFFLINE_FREE) {
+                                    "Đang xử lý trực tiếp trên máy (${conversionState.streamedChars.coerceAtMost(100)}%)..."
+                                } else {
+                                    "Đang dựng nốt nhạc, tay trái/phải & bàn đạp (${conversionState.streamedChars} ký tự)..."
+                                }
                                 Text(
-                                    text = "Đang dựng nốt nhạc, tay trái/phải & bàn đạp (${conversionState.streamedChars} ký tự)...",
+                                    text = progressLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = StudioTextSecondary
                                 )
@@ -397,20 +434,45 @@ fun ReferenceSheetViewer(
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = StudioError, modifier = Modifier.size(18.dp))
-                            Text(
-                                text = conversionState.message,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = StudioTextSecondary,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(onClick = onConvertToNotation) {
-                                Text("Thử lại", style = MaterialTheme.typography.labelMedium, color = ChampagneGoldBright)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = StudioError, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = conversionState.message,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = StudioTextSecondary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (engineMode == TranscriptionEngineMode.GEMINI_CLOUD) {
+                                    Button(
+                                        onClick = onConvertOfflineFallback,
+                                        shape = RoundedCornerShape(50),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = StudioSuccess.copy(alpha = 0.22f),
+                                            contentColor = StudioSuccess
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.heightIn(min = 34.dp)
+                                    ) {
+                                        Text("Dịch Offline (Miễn phí)", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                }
+                                TextButton(onClick = onConvertToNotation) {
+                                    Text("Thử lại", style = MaterialTheme.typography.labelMedium, color = ChampagneGoldBright)
+                                }
                             }
                         }
                     }
@@ -432,7 +494,11 @@ fun ReferenceSheetViewer(
                         ) {
                             Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = ChampagneGoldBright, modifier = Modifier.size(16.dp))
                             Text(
-                                text = "Chuyển bản PDF/ảnh này sang Sheet, Waterfall & Bàn tay 3D",
+                                text = if (engineMode == TranscriptionEngineMode.OFFLINE_FREE) {
+                                    "Dịch bản PDF/ảnh này ngay trên máy (Offline · Miễn phí 100%)"
+                                } else {
+                                    "Chuyển bản PDF/ảnh này sang Sheet, Waterfall & Bàn tay 3D"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = StudioTextPrimary,
                                 modifier = Modifier.weight(1f)
