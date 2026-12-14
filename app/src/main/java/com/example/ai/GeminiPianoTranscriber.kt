@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.util.Log
+import com.example.music.ScoreSanitizer
 import com.example.music.fingering.FingeringAnalyzer
 import com.example.music.model.*
 import com.google.firebase.Firebase
@@ -34,6 +35,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -42,8 +44,8 @@ import java.util.UUID
 import kotlin.math.abs
 
 private const val TAG = "GeminiPianoTranscriber"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val PRIMARY_TIMEOUT_MS = 90_000L
+private const val FALLBACK_TIMEOUT_MS = 90_000L
 private const val MAX_DIRECT_VIDEO_BYTES = 14 * 1024 * 1024
 private const val MAX_DIRECT_AUDIO_BYTES = 16 * 1024 * 1024
 private const val MAX_EXTRACTED_AUDIO_BYTES = 11 * 1024 * 1024
@@ -75,7 +77,8 @@ class GeminiPianoTranscriber(private val context: Context) {
 
     private val noteSchema = Schema.obj(
         properties = mapOf(
-            "midi" to Schema.integer(description = "MIDI pitch 21 (A0) to 108 (C8), Middle C4 = 60"),
+            "midi" to Schema.integer(description = "MIDI pitch 21 (A0) to 108 (C8), Middle C4 = 60. Omit for rests"),
+            "rest" to Schema.boolean(description = "True ONLY for a printed/audible rest (then midi is omitted)"),
             "hand" to Schema.enumeration(listOf("R", "L"), description = "Piano hand: R = treble/right, L = bass/left"),
             "beat" to Schema.double(description = "0-based quarter-note beat offset inside the measure (e.g. 0.0, 0.5, 1.0)"),
             "dur" to Schema.double(description = "Duration in quarter-note beats (0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0)"),
@@ -86,7 +89,7 @@ class GeminiPianoTranscriber(private val context: Context) {
             "finger" to Schema.integer(description = "Recommended piano finger 1..5"),
             "vel" to Schema.integer(description = "MIDI velocity 30..120")
         ),
-        optionalProperties = listOf("step", "alter", "tieStart", "tieStop", "finger", "vel")
+        optionalProperties = listOf("midi", "rest", "step", "alter", "tieStart", "tieStop", "finger", "vel")
     )
 
     private val pedalSchema = Schema.obj(
@@ -127,7 +130,8 @@ class GeminiPianoTranscriber(private val context: Context) {
     private fun buildConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = transcriptionSchema
-        maxOutputTokens = 8192
+        maxOutputTokens = 32768
+        temperature = 0.1f
         thinkingConfig = thinkingConfig {
             thinkingLevel = level
         }
@@ -136,15 +140,24 @@ class GeminiPianoTranscriber(private val context: Context) {
     private val systemPrompt = """
         You are an expert concert pianist, music engraver, Optical Music Recognition (OMR) specialist, and polyphonic audio-to-score transcriber.
         Transcribe the provided piano video, audio recording, or sheet music (PDF pages / score image) into an accurate two-hand Grand Staff piano score.
-        Requirements:
-        1. Identify the exact musical KEY SIGNATURE (keyFifths -7..7 and keyMode major/minor), TIME SIGNATURE (timeBeats/timeBeatType), and TEMPO (tempoBpm).
-        2. When reading sheet music images/PDF pages, transcribe EVERY printed treble (RH) and bass (LH) note, chord, rest timing, tie, accidental, and pedal marking measure by measure in strict left-to-right, top-to-bottom system order.
-        3. When analyzing video frames showing a piano keyboard or waterfall bars, use BOTH visual keyboard/finger/key cues AND audio pitch cues to lock in exact octaves, chord voicings, RH vs LH hand assignment, and accidentals.
-        4. Use proper enharmonic spelling (step & alter) consistent with the detected key signature (e.g. Bb in F major/D minor; F# and C# in D major).
-        5. Include realistic sustain pedal events (down=true for Ped., down=false for *) on harmonic changes when notated, audible, or musically appropriate.
-        6. Assign ergonomic piano fingerings (1..5) and accurate velocities (vel) for expressive dynamics.
-        7. Quantize beat offsets cleanly to musical subdivisions (0.0, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, etc.) so notation stays readable and strictly inside each measure.
-        8. Write musicalAnalysis in clear Vietnamese summarizing detected key, meter, tempo, chord progression, and left/right hand phrasing.
+
+        ACCURACY RULES (most important):
+        1. Output ONLY real playable notes and rests. NEVER turn non-note symbols into notes: clefs, key/time signature glyphs, accidental glyphs by themselves,
+           dynamics (p, f, cresc.), tempo/text words, lyrics, chord-name letters, fingering numbers, slurs, phrase marks, articulations, ornaments, repeat/volta signs,
+           page numbers, titles, headers/footers and watermarks are NOT notes.
+        2. Do NOT invent, guess, or "fill in" music that is not clearly visible/audible. If a passage is unreadable, output a rest for it rather than random notes.
+        3. Every measure must be rhythmically exact: for EACH hand, durations of consecutive notes/rests must add up to exactly the bar length
+           (bar length in quarter beats = timeBeats * 4 / timeBeatType). Chord notes share the same beat. Use rests (rest=true) for silences.
+        4. Identify the exact KEY SIGNATURE (keyFifths -7..7, keyMode), TIME SIGNATURE and TEMPO. Apply the key signature to every note: an F in G major is F#, so midi must be F#
+           unless a natural sign cancels it. Remember that an accidental stays in force until the end of the measure for that octave.
+        5. Treble staff = hand "R", bass staff = hand "L". Check octaves carefully: middle C = 60 sits on the first ledger line below the treble staff / above the bass staff.
+        6. Read in strict left-to-right, top-to-bottom system order; do not skip or repeat measures; do not expand repeats. A pickup (anacrusis) measure is allowed to be short.
+        7. Use ties (tieStart/tieStop) only for real ties between same-pitch notes. Ignore grace notes unless they are clearly printed as full-size notes.
+        8. Use enharmonic spelling (step & alter) consistent with the key signature.
+        9. For video/audio: use BOTH visual keyboard/finger cues and audio pitch cues to lock octaves, chord voicings and RH/LH assignment.
+        10. Add sustain pedal events only when printed (Ped. / *) or clearly audible. Fingerings only when printed, otherwise omit.
+        11. Quantize beats to musical subdivisions (0.0, 0.25, 0.5, 0.75, 1.0, 1.5, ...) strictly inside each measure.
+        12. Write musicalAnalysis in short, clear Vietnamese: key, meter, tempo, chord progression, hand phrasing.
     """.trimIndent()
 
     private val primaryModel by lazy {
@@ -311,7 +324,7 @@ class GeminiPianoTranscriber(private val context: Context) {
             if (isPdf) {
                 renderPdfPagesForOmr(file, maxPages = 6)
             } else {
-                val bmp = decodeImageForOmr(file, maxDim = 1600)
+                val bmp = decodeImageForOmr(file, maxDim = 2200)
                     ?: throw IllegalArgumentException("Không thể đọc ảnh bản nhạc này.")
                 listOf(bmp) to 1
             }
@@ -327,29 +340,67 @@ class GeminiPianoTranscriber(private val context: Context) {
             "Ảnh bản nhạc OMR"
         }
 
-        val promptContent = content {
-            pageBitmaps.forEach { bmp ->
-                image(bmp)
-            }
-            text(
-                "Perform accurate Optical Music Recognition (OMR) on these ${pageBitmaps.size} piano sheet music page image(s) " +
-                    "for \"$title\" ($sourceLabel). Read the grand staff (Treble=R, Bass=L), key signature, time signature, " +
-                    "tempo marking, measure-by-measure notes, chords, accidentals, ties, pedal symbols, and fingerings " +
-                    "in strict reading order (up to 48 complete measures)."
-            )
-        }
-
-        val jsonText = try {
-            runWithFallback { model ->
-                val buffer = StringBuilder()
-                model.generateContentStream(promptContent).collect { chunk ->
-                    val delta = chunk.text
-                    if (!delta.isNullOrEmpty()) {
-                        buffer.append(delta)
-                        onStreamProgress(buffer.length)
-                    }
+        // One request per page: far fewer truncated answers and much better note accuracy than
+        // sending every page in a single call. Page 1 sets key/time/tempo; later pages inherit it.
+        var mergedRoot: JSONObject? = null
+        var firstPageError: Exception? = null
+        var streamedTotal = 0
+        try {
+            pageBitmaps.forEachIndexed { pageIdx, bmp ->
+                currentCoroutineContext().ensureActive()
+                val ctx = mergedRoot?.let { r ->
+                    val measuresSoFar = r.optJSONArray("measures")?.length() ?: 0
+                    " Continue the SAME piece: key signature keyFifths=${r.optInt("keyFifths", 0)} keyMode=${r.optString("keyMode", "major")}, " +
+                        "time signature ${r.optInt("timeBeats", 4)}/${r.optInt("timeBeatType", 4)}, tempo ${r.optInt("tempoBpm", 100)} " +
+                        "(reuse these values unless this page clearly prints a change). $measuresSoFar measures were already transcribed; " +
+                        "number this page's measures starting at ${measuresSoFar + 1}."
+                }.orEmpty()
+                val pageContent = content {
+                    image(bmp)
+                    text(
+                        "Perform accurate Optical Music Recognition (OMR) on page ${pageIdx + 1} of ${pageBitmaps.size} " +
+                            "(document has $totalPages pages) of the piano score \"$title\" ($sourceLabel). " +
+                            "Read the grand staff (Treble=R, Bass=L), key signature, time signature, tempo marking, " +
+                            "measure-by-measure notes, rests, chords, accidentals, ties and pedal marks in strict reading order. " +
+                            "Transcribe only printed notes - ignore text, dynamics, fingering numbers, slurs and other symbols.$ctx"
+                    )
                 }
-                buffer.toString()
+                try {
+                    val pageJson = runWithFallback { model ->
+                        val buffer = StringBuilder()
+                        model.generateContentStream(pageContent).collect { chunk ->
+                            val delta = chunk.text
+                            if (!delta.isNullOrEmpty()) {
+                                buffer.append(delta)
+                                onStreamProgress(streamedTotal + buffer.length)
+                            }
+                        }
+                        buffer.toString()
+                    }
+                    streamedTotal += pageJson.length
+                    val pageRoot = JSONObject(repairJson(pageJson))
+                    val root = mergedRoot
+                    if (root == null) {
+                        if (!pageRoot.has("measures")) pageRoot.put("measures", JSONArray())
+                        mergedRoot = pageRoot
+                    } else {
+                        val dst = root.optJSONArray("measures") ?: JSONArray().also { root.put("measures", it) }
+                        val src = pageRoot.optJSONArray("measures")
+                        if (src != null) {
+                            for (i in 0 until src.length()) {
+                                val m = src.optJSONObject(i) ?: continue
+                                m.put("number", dst.length() + 1)
+                                dst.put(m)
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    // Real cancellation must stop everything; a per-page timeout is just a failed page.
+                    if (e is CancellationException && e !is TimeoutCancellationException) throw e
+                    Log.w(TAG, "OMR page ${pageIdx + 1} failed", e)
+                    if (mergedRoot == null && firstPageError == null) firstPageError = e
+                    // A later page failing must not throw away pages that already worked.
+                }
             }
         } finally {
             pageBitmaps.forEach { bmp ->
@@ -357,9 +408,9 @@ class GeminiPianoTranscriber(private val context: Context) {
             }
         }
 
-        if (jsonText.isBlank()) {
-            throw IllegalStateException("Mô hình AI không trả về dữ liệu nốt nhạc từ PDF/ảnh này.")
-        }
+        val finalRoot = mergedRoot ?: throw (firstPageError
+            ?: IllegalStateException("Mô hình AI không trả về dữ liệu nốt nhạc từ PDF/ảnh này."))
+        val jsonText = finalRoot.toString()
 
         val payload = PreparedMediaPayload(
             fileName = title,
@@ -388,8 +439,8 @@ class GeminiPianoTranscriber(private val context: Context) {
                         pdf.openPage(i).use { page ->
                             val pw = page.width.coerceAtLeast(1)
                             val ph = page.height.coerceAtLeast(1)
-                            val targetW = 1100
-                            val targetH = ((targetW.toFloat() / pw) * ph).toInt().coerceIn(200, 2200)
+                            val targetW = 1700
+                            val targetH = ((targetW.toFloat() / pw) * ph).toInt().coerceIn(200, 3000)
                             val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
                             bmp.eraseColor(android.graphics.Color.WHITE)
                             page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -424,7 +475,7 @@ class GeminiPianoTranscriber(private val context: Context) {
         jsonText: String,
         payload: PreparedMediaPayload
     ): Pair<ScoreDocument, AiTranscriptionReport> {
-        val root = JSONObject(jsonText.trim())
+        val root = JSONObject(repairJson(jsonText))
         val rawTitle = root.optString("title", "").trim()
         val title = rawTitle.ifBlank {
             payload.fileName.substringBeforeLast('.').replace('_', ' ').replace('-', ' ').trim().ifBlank { "AI Piano Transcription" }
@@ -482,6 +533,8 @@ class GeminiPianoTranscriber(private val context: Context) {
             if (notesJson != null) {
                 for (nIdx in 0 until notesJson.length()) {
                     val nObj = notesJson.optJSONObject(nIdx) ?: continue
+                    val isRestNote = nObj.optBoolean("rest", false)
+                    if (!isRestNote && (!nObj.has("midi") || nObj.isNull("midi"))) continue
                     val midi = nObj.optInt("midi", 60).coerceIn(21, 108)
                     val hand = if (nObj.optString("hand", "R").equals("L", ignoreCase = true)) Hand.LEFT else Hand.RIGHT
                     val rawBeat = nObj.optDouble("beat", 0.0).coerceIn(0.0, (measureQuarterBeats - 0.125).coerceAtLeast(0.0))
@@ -491,6 +544,24 @@ class GeminiPianoTranscriber(private val context: Context) {
                     val clampedDur = rawDur.coerceAtMost(maxRemaining)
                     val (noteType, dotted) = NoteType.fromDurationBeats(clampedDur)
                     val quantizedDur = if (dotted) noteType.baseBeats * 1.5 else noteType.baseBeats
+
+                    if (isRestNote) {
+                        notesInMeasure.add(
+                            ScoreNote(
+                                id = "${scoreId}_m${mNumber}_rest$nIdx",
+                                pitch = null,
+                                isRest = true,
+                                hand = hand,
+                                staff = if (hand == Hand.RIGHT) 1 else 2,
+                                voice = if (hand == Hand.RIGHT) 1 else 2,
+                                startBeatInMeasure = snappedBeat,
+                                durationBeats = quantizedDur,
+                                noteType = noteType,
+                                dotted = dotted
+                            )
+                        )
+                        continue
+                    }
 
                     // Enharmonic pitch resolution aligned with KeySignature
                     val stepHint = nObj.optString("step", "").firstOrNull()?.uppercaseChar()
@@ -642,7 +713,7 @@ class GeminiPianoTranscriber(private val context: Context) {
                 }
             )
         }
-        val finalDoc = prelimDoc.copy(measures = enrichedMeasures)
+        val finalDoc = ScoreSanitizer.clean(prelimDoc.copy(measures = enrichedMeasures))
 
         val report = AiTranscriptionReport(
             scoreId = finalDoc.id,
@@ -662,6 +733,47 @@ class GeminiPianoTranscriber(private val context: Context) {
             usedVisualKeyframes = payload.keyframes.isNotEmpty()
         )
         return finalDoc to report
+    }
+
+    /**
+     * Gemini sometimes wraps JSON in ``` fences or gets cut off mid-answer. Strip fences and, if the JSON is
+     * truncated, keep every fully-closed measure and close the document so the good part is not lost.
+     */
+    private fun repairJson(raw: String): String {
+        var text = raw.trim()
+        if (text.startsWith("```")) {
+            text = text.removePrefix("```json").removePrefix("```JSON").removePrefix("```").trim()
+            if (text.endsWith("```")) text = text.removeSuffix("```").trim()
+        }
+        runCatching { JSONObject(text); return text }
+
+        var depth = 0
+        var inString = false
+        var escape = false
+        var lastClosedMeasureEnd = -1
+        for (i in text.indices) {
+            val c = text[i]
+            if (inString) {
+                if (escape) escape = false
+                else if (c == '\\') escape = true
+                else if (c == '"') inString = false
+                continue
+            }
+            when (c) {
+                '"' -> inString = true
+                '{', '[' -> depth++
+                '}', ']' -> {
+                    depth--
+                    // root { -> measures [ -> measure { ... }  : closing a measure returns to depth 2
+                    if (c == '}' && depth == 2) lastClosedMeasureEnd = i + 1
+                }
+            }
+        }
+        if (lastClosedMeasureEnd > 0) {
+            val candidate = text.substring(0, lastClosedMeasureEnd) + "]}"
+            runCatching { JSONObject(candidate); return candidate }
+        }
+        return text
     }
 
     private fun resolveAlignedPitch(
