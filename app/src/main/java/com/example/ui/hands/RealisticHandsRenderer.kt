@@ -47,7 +47,11 @@ enum class HandSkinPreset(
     val highlightColor: Color,
     val midColor: Color,
     val shadowColor: Color,
-    val nailColor: Color
+    val nailColor: Color,
+    /** Cartoon white-glove look (drawn with the vector hand, never the photo sprite). */
+    val glove: Boolean = false,
+    /** Adds a red Santa sleeve + white fur cuff to the glove. */
+    val santaCuff: Boolean = false
 ) {
     WARM_NATURAL(
         label = "Natural",
@@ -80,6 +84,25 @@ enum class HandSkinPreset(
         midColor = Color(0xFF7D98C4),
         shadowColor = Color(0xFF3E5278),
         nailColor = Color(0xFFEAF3FF)
+    ),
+    WHITE_GLOVE(
+        label = "White Glove",
+        alpha = 1f,
+        highlightColor = Color(0xFFFFFFFF),
+        midColor = Color(0xFFF0F2F8),
+        shadowColor = Color(0xFFB4BDD2),
+        nailColor = Color(0xFFFFFFFF),
+        glove = true
+    ),
+    SANTA_GLOVE(
+        label = "Santa Glove",
+        alpha = 1f,
+        highlightColor = Color(0xFFFFFFFF),
+        midColor = Color(0xFFF0F2F8),
+        shadowColor = Color(0xFFB4BDD2),
+        nailColor = Color(0xFFFFFFFF),
+        glove = true,
+        santaCuff = true
     )
 }
 
@@ -305,7 +328,7 @@ fun DrawScope.drawRealisticPianoAndHandsStage(
     // 5. Real Photorealistic Vein-Free Articulated Hands (with smooth fallback while decoding)
     val whiteKeyNormW = keys.firstOrNull { !it.isBlack }?.widthFraction ?: (1f / 28f)
     if (handMode != HandPlaybackMode.RIGHT_ONLY) {
-        if (handRig != null) {
+        if (handRig != null && !skinPreset.glove) {
             drawPhotoRigHand(
                 rig = handRig,
                 proj = proj,
@@ -335,7 +358,7 @@ fun DrawScope.drawRealisticPianoAndHandsStage(
         }
     }
     if (handMode != HandPlaybackMode.LEFT_ONLY) {
-        if (handRig != null) {
+        if (handRig != null && !skinPreset.glove) {
             drawPhotoRigHand(
                 rig = handRig,
                 proj = proj,
@@ -1010,6 +1033,35 @@ private fun DrawScope.drawSculptedStudioHand(
             end = tipPos + Offset(fingerThickness * 0.45f, fingerThickness * 0.4f)
         )
         drawPath(path = fingerPath, brush = bodyBrush)
+        if (skin.glove) {
+            drawPath(
+                path = fingerPath,
+                color = GLOVE_OUTLINE,
+                style = Stroke(width = 1.5f, join = StrokeJoin.Round)
+            )
+            // Soft specular streak along the lit side of the finger for the puffy 3D look
+            val off = fingerThickness * 0.16f
+            val streak = Path().apply {
+                moveTo(lerp(knuckle.x, midPos.x, 0.30f) - off, lerp(knuckle.y, midPos.y, 0.30f))
+                quadraticTo(
+                    midPos.x - off, midPos.y,
+                    lerp(midPos.x, tipPos.x, 0.72f) - off * 0.8f, lerp(midPos.y, tipPos.y, 0.72f)
+                )
+            }
+            drawPath(
+                path = streak,
+                color = Color.White.copy(alpha = 0.9f),
+                style = Stroke(width = fingerThickness * 0.2f, cap = StrokeCap.Round)
+            )
+            // Knuckle crease
+            drawLine(
+                color = GLOVE_OUTLINE.copy(alpha = 0.35f),
+                start = Offset(knuckle.x - fingerThickness * 0.28f, lerp(knuckle.y, midPos.y, 0.32f)),
+                end = Offset(knuckle.x + fingerThickness * 0.28f, lerp(knuckle.y, midPos.y, 0.32f)),
+                strokeWidth = 1.2f,
+                cap = StrokeCap.Round
+            )
+        }
 
         if (showFingerNumbers || isPressed) {
             val badgePos = Offset(
@@ -1066,9 +1118,99 @@ private fun DrawScope.drawSculptedStudioHand(
         radius = (palmSpanPx * 1.15f).coerceAtLeast(36f)
     )
     drawPath(path = palmPath, brush = palmBrush)
+    if (skin.glove) {
+        drawPath(path = palmPath, color = GLOVE_OUTLINE, style = Stroke(width = 1.6f, join = StrokeJoin.Round))
+        // Big soft highlight on the back of the glove
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color.White.copy(alpha = 0.85f), Color.Transparent),
+                center = palmCenter - Offset(mirrorSign * palmSpanPx * 0.10f, palmSpanPx * 0.12f),
+                radius = (palmSpanPx * 0.55f).coerceAtLeast(12f)
+            ),
+            radius = (palmSpanPx * 0.55f).coerceAtLeast(12f),
+            center = palmCenter - Offset(mirrorSign * palmSpanPx * 0.10f, palmSpanPx * 0.12f)
+        )
+        if (skin.santaCuff) drawSantaCuffAndSleeve(wristCenter, forearmEnd, palmSpanPx)
+    }
 
     for (f in 2..5) drawSmoothFinger(f, shadowOnly = true)
     for (f in 2..5) drawSmoothFinger(f, shadowOnly = false)
+}
+
+private val GLOVE_OUTLINE = Color(0xFF8C96AE).copy(alpha = 0.6f)
+
+/** Red Santa sleeve with a puffy white fur cuff and a gold button, running off the bottom of the screen. */
+private fun DrawScope.drawSantaCuffAndSleeve(wristCenter: Offset, forearmEnd: Offset, palmSpanPx: Float) {
+    val dir = forearmEnd - wristCenter
+    val len = hypot(dir.x.toDouble(), dir.y.toDouble()).toFloat().coerceAtLeast(1f)
+    val u = Offset(dir.x / len, dir.y / len)
+    val n = Offset(-u.y, u.x)
+
+    val cuffCenter = wristCenter + u * (palmSpanPx * 0.10f)
+    val cuffHalfW = palmSpanPx * 0.52f
+    val cuffThick = palmSpanPx * 0.30f
+    val sleeveHalfW = cuffHalfW * 0.9f
+    val sleeveEnd = cuffCenter + u * (len * 2.5f + palmSpanPx * 2.2f)
+
+    val sleeve = Path().apply {
+        moveTo(cuffCenter.x - n.x * sleeveHalfW, cuffCenter.y - n.y * sleeveHalfW)
+        lineTo(cuffCenter.x + n.x * sleeveHalfW, cuffCenter.y + n.y * sleeveHalfW)
+        lineTo(sleeveEnd.x + n.x * sleeveHalfW * 1.3f, sleeveEnd.y + n.y * sleeveHalfW * 1.3f)
+        lineTo(sleeveEnd.x - n.x * sleeveHalfW * 1.3f, sleeveEnd.y - n.y * sleeveHalfW * 1.3f)
+        close()
+    }
+    drawPath(
+        path = sleeve,
+        brush = Brush.linearGradient(
+            colors = listOf(Color(0xFFE23B4E), Color(0xFFC21E33), Color(0xFF7E0C1C)),
+            start = cuffCenter - n * sleeveHalfW,
+            end = cuffCenter + n * sleeveHalfW
+        )
+    )
+    // Fabric folds
+    for (i in -1..1) {
+        val a = cuffCenter + n * (sleeveHalfW * 0.45f * i) + u * (cuffThick * 0.9f)
+        val b = cuffCenter + n * (sleeveHalfW * 0.6f * i) + u * (palmSpanPx * 1.4f)
+        drawLine(
+            color = Color(0xFF6E0A18).copy(alpha = 0.35f),
+            start = a, end = b, strokeWidth = (palmSpanPx * 0.04f).coerceAtLeast(1.5f), cap = StrokeCap.Round
+        )
+    }
+
+    // Fur cuff: two rows of overlapping fluffy blobs
+    val bumps = 9
+    for (row in 0..1) {
+        for (i in 0 until bumps) {
+            val t = (i / (bumps - 1f)) * 2f - 1f
+            val rowShift = if (row == 0) 0f else 0.5f / bumps
+            val c = cuffCenter + n * ((t + rowShift) * cuffHalfW * 0.94f) +
+                u * (cuffThick * (if (row == 0) -0.12f else 0.38f))
+            val r = cuffThick * (if (row == 0) 0.58f else 0.52f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color.White, Color(0xFFE8EBF4), Color(0xFFB9C1D6)),
+                    center = c - Offset(r * 0.25f, r * 0.30f),
+                    radius = r * 1.25f
+                ),
+                radius = r,
+                center = c
+            )
+        }
+    }
+
+    // Gold button on the sleeve
+    val btn = cuffCenter + u * (cuffThick * 1.5f)
+    val btnR = cuffThick * 0.30f
+    drawCircle(color = Color(0xFF8A6A12), radius = btnR * 1.12f, center = btn)
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(Color(0xFFFFE9A0), Color(0xFFE2B33C)),
+            center = btn - Offset(btnR * 0.3f, btnR * 0.3f),
+            radius = btnR * 1.4f
+        ),
+        radius = btnR,
+        center = btn
+    )
 }
 
 private fun buildSmoothPalmPath(
