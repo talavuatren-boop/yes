@@ -7,6 +7,7 @@ import android.media.MediaFormat
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.example.ai.AiTranscriptionReport
+import com.example.music.ScoreSanitizer
 import com.example.music.fingering.FingeringAnalyzer
 import com.example.music.model.*
 import kotlinx.coroutines.Dispatchers
@@ -340,7 +341,7 @@ object PolyphonicAudioAnalyzer {
         }
 
         onStage("Đang tách nốt, tempo (BPM) và nhịp...", 74)
-        val rawNotes = segmentNotes(pitchGrid, frameFlux, sampleRate)
+        val rawNotes = cleanDetectedNotes(segmentNotes(pitchGrid, frameFlux, sampleRate))
         if (rawNotes.isEmpty()) {
             throw IllegalStateException("Không nhận diện được cao độ piano rõ nét trong đoạn âm thanh này.")
         }
@@ -461,6 +462,58 @@ object PolyphonicAudioAnalyzer {
             }
         }
         return out.sortedBy { it.startSec }
+    }
+
+    /**
+     * Removes the false notes a harmonic-comb detector produces:
+     *  - flicker: same pitch split by a tiny gap is merged back into one note
+     *  - very short blips
+     *  - much weaker notes compared with the loudest notes of the take
+     *  - overtone ghosts: a weak note exactly 12/19/24 semitones above a stronger sounding note
+     *  - sub-octave ghosts: a weak note 12 semitones below a stronger sounding note
+     */
+    private fun cleanDetectedNotes(input: List<DetectedAudioNote>): List<DetectedAudioNote> {
+        if (input.isEmpty()) return input
+
+        // 1. Merge flicker (same pitch, gap < 70 ms)
+        val merged = ArrayList<DetectedAudioNote>()
+        for (midiGroup in input.groupBy { it.midi }.values) {
+            val sorted = midiGroup.sortedBy { it.startSec }
+            var cur = sorted.first()
+            for (i in 1 until sorted.size) {
+                val nx = sorted[i]
+                if (nx.startSec - cur.endSec < 0.07) {
+                    cur = DetectedAudioNote(cur.midi, cur.startSec, max(cur.endSec, nx.endSec), max(cur.peakStrength, nx.peakStrength))
+                } else {
+                    merged.add(cur)
+                    cur = nx
+                }
+            }
+            merged.add(cur)
+        }
+
+        // 2. Drop blips and notes far weaker than the loud ones
+        val strengths = merged.map { it.peakStrength }.sorted()
+        val loud = strengths[(strengths.size * 0.9).toInt().coerceIn(0, strengths.lastIndex)]
+        val minStrength = loud * 0.22f
+        val strong = merged.filter { it.endSec - it.startSec >= 0.09 && it.peakStrength >= minStrength }
+
+        // 3. Overtone / sub-octave ghosts
+        val kept = strong.filter { n ->
+            val dur = (n.endSec - n.startSec).coerceAtLeast(0.001)
+            strong.none { m ->
+                if (m === n) return@none false
+                val overlap = min(n.endSec, m.endSec) - max(n.startSec, m.startSec)
+                if (overlap < dur * 0.6) return@none false
+                val diff = n.midi - m.midi
+                when (diff) {
+                    12, 19, 24 -> n.peakStrength < m.peakStrength * 0.85f      // overtone above a stronger note
+                    -12 -> n.peakStrength < m.peakStrength * 0.6f              // sub-octave ghost below a stronger note
+                    else -> false
+                }
+            }
+        }
+        return kept.sortedBy { it.startSec }
     }
 
     private fun estimateTempoBpm(frameFlux: FloatArray, sampleRate: Int): Int {
@@ -675,12 +728,14 @@ object PolyphonicAudioAnalyzer {
         )
 
         val autoFingers = FingeringAnalyzer.assignFingers(prelimDoc.playbackEvents)
-        val finalDoc = prelimDoc.copy(
-            measures = prelimDoc.measures.map { m ->
-                m.copy(notes = m.notes.map { n ->
-                    if (!n.isRest && n.finger == null) n.copy(finger = autoFingers[n.id]) else n
-                })
-            }
+        val finalDoc = ScoreSanitizer.clean(
+            prelimDoc.copy(
+                measures = prelimDoc.measures.map { m ->
+                    m.copy(notes = m.notes.map { n ->
+                        if (!n.isRest && n.finger == null) n.copy(finger = autoFingers[n.id]) else n
+                    })
+                }
+            )
         )
 
         val report = AiTranscriptionReport(
