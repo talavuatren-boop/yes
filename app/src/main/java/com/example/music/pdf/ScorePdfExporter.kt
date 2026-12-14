@@ -166,7 +166,17 @@ object ScorePdfExporter {
                         canvas.drawText("${m.measureNumber}", mLeft + 2f, trebleTop - 9f, mNumPaint)
                     }
 
-                    if (isLast) {
+                    if (m.repeatEnd) {
+                        strokePaint.strokeWidth = 1.1f
+                        canvas.drawLine(mRight - 4.5f, trebleTop, mRight - 4.5f, sysBottom, strokePaint)
+                        strokePaint.strokeWidth = 3.4f
+                        canvas.drawLine(mRight, trebleTop, mRight, sysBottom, strokePaint)
+                        val dotX = mRight - 8.8f
+                        canvas.drawCircle(dotX, trebleTop + 3f * step, 1.75f, inkPaint)
+                        canvas.drawCircle(dotX, trebleTop + 5f * step, 1.75f, inkPaint)
+                        canvas.drawCircle(dotX, bassTop + 3f * step, 1.75f, inkPaint)
+                        canvas.drawCircle(dotX, bassTop + 5f * step, 1.75f, inkPaint)
+                    } else if (isLast) {
                         strokePaint.strokeWidth = 1.1f
                         canvas.drawLine(mRight - 4.5f, trebleTop, mRight - 4.5f, sysBottom, strokePaint)
                         strokePaint.strokeWidth = 3.4f
@@ -184,7 +194,8 @@ object ScorePdfExporter {
                         xOffset += 29f
                     }
 
-                    if (m.showClefAndKey || score.measures.getOrNull(m.measureIndex)?.keySignature != null) {
+                    val hasKeyOnBar = m.showClefAndKey || score.measures.getOrNull(m.measureIndex)?.keySignature != null
+                    if (hasKeyOnBar) {
                         val count = abs(m.keySignature.fifths).coerceAtMost(7)
                         val glyph = if (m.keySignature.fifths > 0) SmuflGlyphs.SHARP else SmuflGlyphs.FLAT
                         val trebleSharpSteps = listOf(0, 3, -1, 2, 5, 1, 4)
@@ -207,6 +218,52 @@ object ScorePdfExporter {
                             canvas.drawText(num, xOffset + 2f, top + 2f * step, musicPaint)
                             canvas.drawText(den, xOffset + 2f, top + 6f * step, musicPaint)
                         }
+                        xOffset += 22f
+                    }
+
+                    if (m.repeatStart) {
+                        val forwardX = if (posInSys == 0 || hasKeyOnBar || m.showTimeSignature) xOffset + 1f else mLeft
+                        strokePaint.strokeWidth = 3.2f
+                        canvas.drawLine(forwardX, trebleTop, forwardX, sysBottom, strokePaint)
+                        strokePaint.strokeWidth = 1.1f
+                        canvas.drawLine(forwardX + 4.3f, trebleTop, forwardX + 4.3f, sysBottom, strokePaint)
+                        val dotX = forwardX + 8.6f
+                        canvas.drawCircle(dotX, trebleTop + 3f * step, 1.75f, inkPaint)
+                        canvas.drawCircle(dotX, trebleTop + 5f * step, 1.75f, inkPaint)
+                        canvas.drawCircle(dotX, bassTop + 3f * step, 1.75f, inkPaint)
+                        canvas.drawCircle(dotX, bassTop + 5f * step, 1.75f, inkPaint)
+                    }
+
+                    if (m.endingNumbers.isNotEmpty()) {
+                        val bracketY = trebleTop - 18f
+                        val bLeft = mLeft + 2f
+                        val bRight = mRight - 2f
+                        strokePaint.strokeWidth = 1.15f
+                        canvas.drawLine(bLeft, bracketY, bRight, bracketY, strokePaint)
+                        val prevM = sysMeasures.getOrNull(posInSys - 1)
+                        val startsVolta = prevM == null || prevM.endingStop || prevM.endingNumbers != m.endingNumbers
+                        if (startsVolta) {
+                            canvas.drawLine(bLeft, bracketY, bLeft, bracketY + 10f, strokePaint)
+                            val voltaPaint = Paint(inkPaint).apply {
+                                textSize = 9.5f
+                                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                                textAlign = Paint.Align.LEFT
+                            }
+                            canvas.drawText(m.endingNumbers.joinToString("., ") + ".", bLeft + 4f, bracketY + 10f, voltaPaint)
+                        }
+                        if (m.endingStop || m.repeatEnd) {
+                            canvas.drawLine(bRight, bracketY, bRight, bracketY + 10f, strokePaint)
+                        }
+                    }
+
+                    if (!m.navigationMarker.isNullOrBlank()) {
+                        val navPaint = Paint(inkPaint).apply {
+                            textSize = 11f
+                            typeface = playfairBoldItalic
+                            textAlign = Paint.Align.RIGHT
+                        }
+                        val navY = if (m.endingNumbers.isNotEmpty()) trebleTop - 24f else trebleTop - 10f
+                        canvas.drawText(m.navigationMarker, mRight - 3f, navY, navPaint)
                     }
 
                     val headBlackW = musicPaint.measureText(SmuflGlyphs.NOTEHEAD_BLACK).coerceAtLeast(6f)
@@ -334,6 +391,27 @@ object ScorePdfExporter {
                             }
                         }
 
+                        if (note.isGrace) {
+                            val gEm = emPx * 0.64f
+                            musicPaint.textSize = gEm
+                            val gHalf = musicPaint.measureText(SmuflGlyphs.NOTEHEAD_BLACK).coerceAtLeast(4f) * 0.5f
+                            val gAcc = SmuflGlyphs.accidental(note.accidental)
+                            if (gAcc != null) {
+                                musicPaint.textAlign = Paint.Align.RIGHT
+                                canvas.drawText(gAcc, nx - gHalf - 1.5f, ny, musicPaint)
+                                musicPaint.textAlign = Paint.Align.LEFT
+                            }
+                            canvas.drawText(SmuflGlyphs.NOTEHEAD_BLACK, nx - gHalf, ny, musicPaint)
+                            val gStemX = nx + gHalf - 0.35f
+                            val gStemTop = ny - 13.5f
+                            strokePaint.strokeWidth = 0.9f
+                            canvas.drawLine(gStemX, ny, gStemX, gStemTop, strokePaint)
+                            canvas.drawLine(gStemX - 3.5f, gStemTop + 7f, gStemX + 4.5f, gStemTop + 2f, strokePaint)
+                            canvas.drawText(SmuflGlyphs.FLAG_8_UP, gStemX - 0.3f, gStemTop, musicPaint)
+                            musicPaint.textSize = emPx
+                            return@forEach
+                        }
+
                         val accGlyph = SmuflGlyphs.accidental(note.accidental)
                         if (accGlyph != null) {
                             musicPaint.textAlign = Paint.Align.RIGHT
@@ -360,7 +438,7 @@ object ScorePdfExporter {
                             drawnChordStems.add(Triple(note.hand, note.voice, beatBucket))
                         ) {
                             val chordNotes = m.noteLayouts.filter {
-                                !it.note.isRest && it.note.hand == note.hand && it.note.voice == note.voice &&
+                                !it.note.isRest && !it.note.isGrace && it.note.hand == note.hand && it.note.voice == note.voice &&
                                     (it.note.startBeatInMeasure * 48.0).roundToInt() == beatBucket
                             }
                             val topY = chordNotes.minOf { it.y }

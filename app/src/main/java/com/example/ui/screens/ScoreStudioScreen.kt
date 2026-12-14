@@ -115,24 +115,26 @@ fun ScoreStudioScreen(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "Create a new score, import a MusicXML / MIDI / PDF file, or download a sheet from Online Sheets & PDFs.",
+                                text = "Create a new score, import a MusicXML / MIDI / PDF file, or add a ready-to-play sheet from Online Sheets.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = StudioTextSecondary
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(
                                     onClick = onBack,
-                                    shape = RoundedCornerShape(12.dp)
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
-                                    Text("Quay về")
+                                    Text("Back")
                                 }
                                 Button(
                                     onClick = onNavigateToLibrary,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(50),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = MuseBlue,
                                         contentColor = StudioTextPrimary
-                                    )
+                                    ),
+                                    modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
                                     Text("Go to Library")
                                 }
@@ -375,13 +377,15 @@ private fun NotationScoreStudioContent(
 
                         IconButton(
                             onClick = { onToggleFullscreen(!fullscreen) },
-                            modifier = Modifier.size(34.dp).testTag("fullscreen_toggle_button")
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("fullscreen_toggle_button")
                         ) {
                             Icon(
                                 imageVector = if (fullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
                                 contentDescription = "Toggle fullscreen",
                                 tint = StudioTextSecondary,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
 
@@ -389,23 +393,24 @@ private fun NotationScoreStudioContent(
                             color = if (showSettingsSheet) MuseBlue.copy(alpha = 0.22f) else StudioSurfaceElevated,
                             border = BorderStroke(
                                 1.dp,
-                                if (showSettingsSheet) MuseBlue.copy(alpha = 0.6f) else StudioBorder.copy(alpha = 0.6f)
+                                if (showSettingsSheet) MuseBlue.copy(alpha = 0.6f) else StudioHairlineGold.copy(alpha = 0.65f)
                             ),
                             shape = RoundedCornerShape(50),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
                                 .clickable { showSettingsSheet = true }
+                                .minimumInteractiveComponentSize()
                                 .testTag("score_settings_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
                                     Icons.Outlined.Settings,
                                     contentDescription = "Score settings",
-                                    tint = if (showSettingsSheet) MuseBlueBright else StudioTextPrimary,
+                                    tint = if (showSettingsSheet) MuseBlueBright else ChampagneGoldBright,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
@@ -416,9 +421,11 @@ private fun NotationScoreStudioContent(
                             }
                         }
                     }
-                    HorizontalDivider(thickness = 0.6.dp, color = StudioBorder.copy(alpha = 0.55f))
+                    HorizontalDivider(thickness = 0.7.dp, color = StudioHairlineGold.copy(alpha = 0.45f))
                 }
             }
+
+            val selectedMeasure = score.measures.getOrNull(selectedMeasureIndex)
 
             // Compact Phone Editor Strip when Edit mode is toggled on
             if (!isWideWorkspace) {
@@ -426,6 +433,7 @@ private fun NotationScoreStudioContent(
                     NotationEditorToolbar(
                         measureIndex = selectedMeasureIndex,
                         measureCount = score.measures.size,
+                        selectedMeasure = selectedMeasure,
                         targetBeat = targetBeatForAdd,
                         selectedNote = selectedNote,
                         editorHand = editorHand,
@@ -465,6 +473,9 @@ private fun NotationScoreStudioContent(
                             viewModel.removeLastMeasure()
                             selectedMeasureIndex = selectedMeasureIndex.coerceAtMost((score.measures.size - 2).coerceAtLeast(0))
                         },
+                        onToggleRepeatStart = { viewModel.toggleMeasureRepeatStart(selectedMeasureIndex) },
+                        onToggleRepeatEnd = { viewModel.toggleMeasureRepeatEnd(selectedMeasureIndex) },
+                        onCycleVolta = { viewModel.cycleMeasureVolta(selectedMeasureIndex) },
                         onStampPedal = { pType, isDown ->
                             viewModel.stampPedalOnMeasure(selectedMeasureIndex, targetBeatForAdd, pType, isDown)
                         },
@@ -484,6 +495,7 @@ private fun NotationScoreStudioContent(
                         editMode = editMode,
                         measureIndex = selectedMeasureIndex,
                         measureCount = score.measures.size,
+                        selectedMeasure = selectedMeasure,
                         targetBeat = targetBeatForAdd,
                         selectedNote = selectedNote,
                         editorHand = editorHand,
@@ -524,6 +536,9 @@ private fun NotationScoreStudioContent(
                             viewModel.removeLastMeasure()
                             selectedMeasureIndex = selectedMeasureIndex.coerceAtMost((score.measures.size - 2).coerceAtLeast(0))
                         },
+                        onToggleRepeatStart = { viewModel.toggleMeasureRepeatStart(selectedMeasureIndex) },
+                        onToggleRepeatEnd = { viewModel.toggleMeasureRepeatEnd(selectedMeasureIndex) },
+                        onCycleVolta = { viewModel.cycleMeasureVolta(selectedMeasureIndex) },
                         onStampPedal = { pType, isDown ->
                             viewModel.stampPedalOnMeasure(selectedMeasureIndex, targetBeatForAdd, pType, isDown)
                         },
@@ -596,10 +611,7 @@ private fun NotationScoreStudioContent(
                                             selectedNote = tappedNote
                                             targetBeatForAdd = beat
                                             if (!editMode) {
-                                                val tl = score.measureTimelines.getOrNull(mIdx)
-                                                if (tl != null) {
-                                                    playbackEngine.seekToBeat(tl.startBeatGlobal + beat)
-                                                }
+                                                playbackEngine.seekToBeat(score.firstPlaybackBeatForMeasure(mIdx) + beat)
                                             } else if (tappedNote?.pitch != null) {
                                                 editorPitchMidi = tappedNote.pitch.midiNumber
                                                 editorHand = tappedNote.hand
@@ -641,8 +653,7 @@ private fun NotationScoreStudioContent(
                                         selectedNote = tappedNote
                                         targetBeatForAdd = beat
                                         if (!editMode) {
-                                            val tl = score.measureTimelines.getOrNull(mIdx)
-                                            if (tl != null) playbackEngine.seekToBeat(tl.startBeatGlobal + beat)
+                                            playbackEngine.seekToBeat(score.firstPlaybackBeatForMeasure(mIdx) + beat)
                                         } else if (tappedNote?.pitch != null) {
                                             editorPitchMidi = tappedNote.pitch.midiNumber
                                             editorHand = tappedNote.hand
@@ -942,6 +953,7 @@ private fun MuseScorePalettesSidebar(
     editMode: Boolean,
     measureIndex: Int,
     measureCount: Int,
+    selectedMeasure: ScoreMeasure?,
     targetBeat: Double,
     selectedNote: ScoreNote?,
     editorHand: Hand,
@@ -960,6 +972,9 @@ private fun MuseScorePalettesSidebar(
     onDeleteSelected: () -> Unit,
     onAddMeasure: () -> Unit,
     onRemoveLastMeasure: () -> Unit,
+    onToggleRepeatStart: () -> Unit,
+    onToggleRepeatEnd: () -> Unit,
+    onCycleVolta: () -> Unit,
     onStampPedal: (PedalType, Boolean) -> Unit,
     onClearPedals: () -> Unit
 ) {
@@ -1102,10 +1117,34 @@ private fun MuseScorePalettesSidebar(
             }
 
             HorizontalDivider(color = StudioBorder)
-            Text("MEASURES", style = MaterialTheme.typography.labelSmall, color = StudioTextMuted)
+            Text("MEASURES & REPEATS", style = MaterialTheme.typography.labelSmall, color = StudioTextMuted)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(onClick = onAddMeasure, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) { Text("+ Bar") }
                 OutlinedButton(onClick = onRemoveLastMeasure, enabled = measureCount > 1, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) { Text("- Bar") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                FilterChip(
+                    selected = selectedMeasure?.repeatStart == true,
+                    onClick = onToggleRepeatStart,
+                    label = { Text("|:", style = MaterialTheme.typography.labelSmall) },
+                    modifier = Modifier.weight(1f)
+                )
+                FilterChip(
+                    selected = selectedMeasure?.repeatEnd == true,
+                    onClick = onToggleRepeatEnd,
+                    label = { Text(":|", style = MaterialTheme.typography.labelSmall) },
+                    modifier = Modifier.weight(1f)
+                )
+                val voltaLabel = when {
+                    selectedMeasure?.endingNumbers?.isNotEmpty() == true -> "[${selectedMeasure.endingNumbers.joinToString(",")}."
+                    else -> "[1/2"
+                }
+                FilterChip(
+                    selected = selectedMeasure?.endingNumbers?.isNotEmpty() == true,
+                    onClick = onCycleVolta,
+                    label = { Text(voltaLabel, style = MaterialTheme.typography.labelSmall) },
+                    modifier = Modifier.weight(1f)
+                )
             }
 
             HorizontalDivider(color = StudioBorder)
@@ -1160,6 +1199,7 @@ private fun MuseScorePalettesSidebar(
 private fun NotationEditorToolbar(
     measureIndex: Int,
     measureCount: Int,
+    selectedMeasure: ScoreMeasure?,
     targetBeat: Double,
     selectedNote: ScoreNote?,
     editorHand: Hand,
@@ -1177,6 +1217,9 @@ private fun NotationEditorToolbar(
     onDeleteSelected: () -> Unit,
     onAddMeasure: () -> Unit,
     onRemoveLastMeasure: () -> Unit,
+    onToggleRepeatStart: () -> Unit,
+    onToggleRepeatEnd: () -> Unit,
+    onCycleVolta: () -> Unit,
     onStampPedal: (PedalType, Boolean) -> Unit,
     onClearPedals: () -> Unit
 ) {
@@ -1198,18 +1241,18 @@ private fun NotationEditorToolbar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("M.${measureIndex + 1}/$measureCount", style = MaterialTheme.typography.labelSmall, color = MuseBlueBright)
-                FilledTonalIconButton(onClick = { onBeatShift(-0.5) }, modifier = Modifier.size(28.dp)) {
+                FilledTonalIconButton(onClick = { onBeatShift(-0.5) }, modifier = Modifier.size(32.dp)) {
                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "Beat -0.5", modifier = Modifier.size(16.dp))
                 }
                 Text("B.${"%.2f".format(targetBeat)}", style = MaterialTheme.typography.labelSmall, color = StudioTextPrimary)
-                FilledTonalIconButton(onClick = { onBeatShift(0.5) }, modifier = Modifier.size(28.dp)) {
+                FilledTonalIconButton(onClick = { onBeatShift(0.5) }, modifier = Modifier.size(32.dp)) {
                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "Beat +0.5", modifier = Modifier.size(16.dp))
                 }
                 FilterChip(selected = editorHand == Hand.RIGHT, onClick = { onHandChange(Hand.RIGHT) }, shape = RoundedCornerShape(50), label = { Text("RH") })
                 FilterChip(selected = editorHand == Hand.LEFT, onClick = { onHandChange(Hand.LEFT) }, shape = RoundedCornerShape(50), label = { Text("LH") })
-                OutlinedButton(onClick = { onPitchShift(-1) }, shape = RoundedCornerShape(10.dp), contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(30.dp)) { Text("-1") }
+                OutlinedButton(onClick = { onPitchShift(-1) }, shape = RoundedCornerShape(10.dp), contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(32.dp)) { Text("-1") }
                 Text(midiNoteName(editorPitchMidi), style = MaterialTheme.typography.labelLarge, color = ChampagneGoldBright)
-                OutlinedButton(onClick = { onPitchShift(1) }, shape = RoundedCornerShape(10.dp), contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(30.dp)) { Text("+1") }
+                OutlinedButton(onClick = { onPitchShift(1) }, shape = RoundedCornerShape(10.dp), contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(32.dp)) { Text("+1") }
             }
 
             Row(
@@ -1244,6 +1287,28 @@ private fun NotationEditorToolbar(
                         Icon(Icons.Outlined.DeleteOutline, "Delete note", tint = StudioError)
                     }
                 }
+                FilterChip(
+                    selected = selectedMeasure?.repeatStart == true,
+                    onClick = onToggleRepeatStart,
+                    shape = RoundedCornerShape(50),
+                    label = { Text("|:") }
+                )
+                FilterChip(
+                    selected = selectedMeasure?.repeatEnd == true,
+                    onClick = onToggleRepeatEnd,
+                    shape = RoundedCornerShape(50),
+                    label = { Text(":|") }
+                )
+                val voltaLabel = when {
+                    selectedMeasure?.endingNumbers?.isNotEmpty() == true -> "[${selectedMeasure.endingNumbers.joinToString(",")}."
+                    else -> "[1/2"
+                }
+                FilterChip(
+                    selected = selectedMeasure?.endingNumbers?.isNotEmpty() == true,
+                    onClick = onCycleVolta,
+                    shape = RoundedCornerShape(50),
+                    label = { Text(voltaLabel) }
+                )
                 OutlinedButton(onClick = onAddMeasure, shape = RoundedCornerShape(10.dp)) { Text("+Bar") }
                 OutlinedButton(onClick = onRemoveLastMeasure, enabled = measureCount > 1, shape = RoundedCornerShape(10.dp)) { Text("-Bar") }
                 OutlinedButton(onClick = { onStampPedal(PedalType.SUSTAIN, true) }, shape = RoundedCornerShape(10.dp)) { Text("+Ped.") }
@@ -1332,9 +1397,9 @@ fun ScoreTransportBar(
                                 containerColor = StudioSurfaceElevated,
                                 contentColor = StudioTextPrimary
                             ),
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
-                            Icon(Icons.Filled.FastRewind, contentDescription = "Rewind", modifier = Modifier.size(17.dp))
+                            Icon(Icons.Filled.FastRewind, contentDescription = "Rewind", modifier = Modifier.size(18.dp))
                         }
                         FilledIconButton(
                             onClick = { playbackEngine.togglePlayPause() },
@@ -1342,12 +1407,14 @@ fun ScoreTransportBar(
                                 containerColor = MuseBlue,
                                 contentColor = StudioTextPrimary
                             ),
-                            modifier = Modifier.size(38.dp).testTag("score_play_pause_button")
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("score_play_pause_button")
                         ) {
                             Icon(
                                 imageVector = if (playbackState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                 contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                         FilledTonalIconButton(
@@ -1356,9 +1423,9 @@ fun ScoreTransportBar(
                                 containerColor = StudioSurfaceElevated,
                                 contentColor = StudioTextPrimary
                             ),
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
-                            Icon(Icons.Filled.Stop, contentDescription = "Stop", modifier = Modifier.size(17.dp))
+                            Icon(Icons.Filled.Stop, contentDescription = "Stop", modifier = Modifier.size(18.dp))
                         }
                     }
 
@@ -1368,13 +1435,14 @@ fun ScoreTransportBar(
                             containerColor = StudioSurfaceElevated,
                             contentColor = ChampagneGoldBright
                         ),
+                        border = BorderStroke(0.8.dp, StudioHairlineGold.copy(alpha = 0.6f)),
                         shape = RoundedCornerShape(50),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        modifier = Modifier.height(32.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Icon(Icons.Outlined.Piano, null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Play Keys", style = MaterialTheme.typography.labelSmall)
+                        Text("Play Stage", style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }

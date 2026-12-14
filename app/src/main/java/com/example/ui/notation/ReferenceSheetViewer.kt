@@ -255,11 +255,7 @@ fun ReferenceSheetViewer(
                         }
                         Spacer(Modifier.width(5.dp))
                         Text(
-                            text = when {
-                                isConverting -> "Đang dịch..."
-                                engineMode == TranscriptionEngineMode.OFFLINE_FREE -> "Dịch Offline"
-                                else -> "Chuyển AI"
-                            },
+                            text = if (isConverting) "Đang dịch..." else "Dịch Sheet",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -347,15 +343,8 @@ fun ReferenceSheetViewer(
                     }
 
                     FilterChip(
-                        selected = engineMode == TranscriptionEngineMode.OFFLINE_FREE,
-                        onClick = {
-                            val next = if (engineMode == TranscriptionEngineMode.OFFLINE_FREE) {
-                                TranscriptionEngineMode.GEMINI_CLOUD
-                            } else {
-                                TranscriptionEngineMode.OFFLINE_FREE
-                            }
-                            onToggleEngineMode(next)
-                        },
+                        selected = true,
+                        onClick = { onToggleEngineMode(TranscriptionEngineMode.OFFLINE_FREE) },
                         shape = RoundedCornerShape(50),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = StudioSuccess.copy(alpha = 0.2f),
@@ -411,13 +400,8 @@ fun ReferenceSheetViewer(
                                 modifier = Modifier.fillMaxWidth().height(3.dp)
                             )
                             if (conversionState.streamedChars > 0) {
-                                val progressLabel = if (engineMode == TranscriptionEngineMode.OFFLINE_FREE) {
-                                    "Đang xử lý trực tiếp trên máy (${conversionState.streamedChars.coerceAtMost(100)}%)..."
-                                } else {
-                                    "Đang dựng nốt nhạc, tay trái/phải & bàn đạp (${conversionState.streamedChars} ký tự)..."
-                                }
                                 Text(
-                                    text = progressLabel,
+                                    text = "Đang xử lý trực tiếp trên máy (${conversionState.streamedChars.coerceAtMost(100)}%)...",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = StudioTextSecondary
                                 )
@@ -427,7 +411,7 @@ fun ReferenceSheetViewer(
                 }
                 is SheetConversionUiState.Error -> {
                     Surface(
-                        color = Color(0xFF281317),
+                        color = StudioErrorSurface,
                         border = BorderStroke(0.8.dp, StudioError.copy(alpha = 0.7f)),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
@@ -455,21 +439,6 @@ fun ReferenceSheetViewer(
                                 horizontalArrangement = Arrangement.End,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (engineMode == TranscriptionEngineMode.GEMINI_CLOUD) {
-                                    Button(
-                                        onClick = onConvertOfflineFallback,
-                                        shape = RoundedCornerShape(50),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = StudioSuccess.copy(alpha = 0.22f),
-                                            contentColor = StudioSuccess
-                                        ),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                        modifier = Modifier.heightIn(min = 34.dp)
-                                    ) {
-                                        Text("Dịch Offline (Miễn phí)", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                                    }
-                                    Spacer(Modifier.width(8.dp))
-                                }
                                 TextButton(onClick = onConvertToNotation) {
                                     Text("Thử lại", style = MaterialTheme.typography.labelMedium, color = ChampagneGoldBright)
                                 }
@@ -494,11 +463,7 @@ fun ReferenceSheetViewer(
                         ) {
                             Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = ChampagneGoldBright, modifier = Modifier.size(16.dp))
                             Text(
-                                text = if (engineMode == TranscriptionEngineMode.OFFLINE_FREE) {
-                                    "Dịch bản PDF/ảnh này ngay trên máy (Offline · Miễn phí 100%)"
-                                } else {
-                                    "Chuyển bản PDF/ảnh này sang Sheet, Waterfall & Bàn tay 3D"
-                                },
+                                text = "Dịch bản PDF/ảnh này ngay trên máy (On-Device OMR · Miễn phí 100%)",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = StudioTextPrimary,
                                 modifier = Modifier.weight(1f)
@@ -520,7 +485,7 @@ fun ReferenceSheetViewer(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .background(Color(0xFF0E1014))
+                .background(StudioBg)
         ) {
             val baseWidth = (maxWidth - 24.dp).coerceAtLeast(240.dp)
             val pageWidth = baseWidth * zoom
@@ -684,7 +649,7 @@ private fun PdfSheetPageCard(
                 )
                 if (totalPages > 1) {
                     Surface(
-                        color = Color(0xCC16181D),
+                        color = StudioBadgeOverlay,
                         shape = RoundedCornerShape(50),
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
@@ -704,7 +669,7 @@ private fun PdfSheetPageCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(0.707f)
-                    .background(Color(0xFFF6F6F2)),
+                    .background(MusicPaper),
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -47,7 +47,13 @@ data class MeasureLayout(
     val durationBeats: Double,
     val anchors: List<BeatXAnchor>,
     val noteLayouts: List<NoteLayout>,
-    val pedalMarks: List<PedalMarkLayout> = emptyList()
+    val pedalMarks: List<PedalMarkLayout> = emptyList(),
+    val repeatStart: Boolean = false,
+    val repeatEnd: Boolean = false,
+    val repeatTimes: Int = 2,
+    val endingNumbers: List<Int> = emptyList(),
+    val endingStop: Boolean = false,
+    val navigationMarker: String? = null
 ) {
     fun xForBeatInMeasure(beatInMeasure: Double): Float {
         if (anchors.isEmpty()) return contentStartX
@@ -84,12 +90,22 @@ data class PageLayout(
 data class ScorePagePlan(
     val pages: List<PageLayout>,
     val allMeasures: List<MeasureLayout>,
-    val staffStep: Float = NotationLayoutEngine.STAFF_STEP
+    val staffStep: Float = NotationLayoutEngine.STAFF_STEP,
+    val segments: List<PlaybackSegment> = emptyList()
 ) {
     fun cursorPositionAtBeat(globalBeat: Double): CursorLocation? {
         if (allMeasures.isEmpty()) return null
-        val m = allMeasures.lastOrNull { it.startBeatGlobal <= globalBeat + 1e-6 } ?: allMeasures.first()
-        val localBeat = (globalBeat - m.startBeatGlobal).coerceIn(0.0, m.durationBeats)
+        val activeSeg = segments.lastOrNull { it.startBeatGlobal <= globalBeat + 1e-6 }
+        val m = if (activeSeg != null) {
+            allMeasures.getOrNull(activeSeg.writtenMeasureIndex)
+                ?: allMeasures.lastOrNull { it.startBeatGlobal <= globalBeat + 1e-6 }
+                ?: allMeasures.first()
+        } else {
+            allMeasures.lastOrNull { it.startBeatGlobal <= globalBeat + 1e-6 } ?: allMeasures.first()
+        }
+        val segStart = activeSeg?.startBeatGlobal ?: m.startBeatGlobal
+        val segDur = activeSeg?.durationBeats ?: m.durationBeats
+        val localBeat = (globalBeat - segStart).coerceIn(0.0, segDur)
         val x = m.xForBeatInMeasure(localBeat)
         return CursorLocation(
             pageIndex = m.pageIndex,
@@ -158,10 +174,13 @@ object NotationLayoutEngine {
                     val key = timelines.getOrNull(globalMeasureIdx + posInSys)?.keySignature ?: score.keySignature
                     val showKey = showClef || m.keySignature != null
                     val showTime = (globalMeasureIdx + posInSys == 0) || m.timeSignature != null
+                    val hasDownbeatGrace = m.notes.any { it.isGrace && it.startBeatInMeasure < 0.1 }
                     var p = 10f
                     if (showClef) p += 30f
                     if (showKey && key.fifths != 0) p += (abs(key.fifths).coerceAtMost(7) * 8.2f + 6f)
                     if (showTime) p += 22f
+                    if (m.repeatStart) p += 10f
+                    if (hasDownbeatGrace) p += 10f
                     p
                 }
 
@@ -186,7 +205,8 @@ object NotationLayoutEngine {
                     val leftX = cursorX
                     val rightX = leftX + mWidth
                     val contentStartX = leftX + prefixes[posInSys]
-                    val contentWidth = (rightX - contentStartX - 12f).coerceAtLeast(36f)
+                    val trailingPad = if (m.repeatEnd) 20f else 12f
+                    val contentWidth = (rightX - contentStartX - trailingPad).coerceAtLeast(36f)
 
                     val sortedBeats = m.notes.map { it.startBeatInMeasure }.distinct().sorted()
                     val anchors = if (sortedBeats.isEmpty()) {
@@ -202,8 +222,9 @@ object NotationLayoutEngine {
 
                     val anchorMap = anchors.associate { ((it.beatInMeasure * 48.0).roundToInt()) to it.x }
                     val noteLayouts = m.notes.map { note ->
-                        val nx = anchorMap[(note.startBeatInMeasure * 48.0).roundToInt()]
+                        val baseNx = anchorMap[(note.startBeatInMeasure * 48.0).roundToInt()]
                             ?: contentStartX + 6f
+                        val nx = if (note.isGrace) (baseNx - 10.5f).coerceAtLeast(leftX + 10f) else baseNx
                         val clef = if (note.hand == Hand.RIGHT) Clef.TREBLE else Clef.BASS
                         val staffTop = if (note.hand == Hand.RIGHT) trebleTop else bassTop
                         val ny = if (note.isRest || note.pitch == null) {
@@ -242,7 +263,13 @@ object NotationLayoutEngine {
                         startBeatGlobal = startGlobal,
                         durationBeats = durGlobal,
                         anchors = anchors,
-                        noteLayouts = noteLayouts
+                        noteLayouts = noteLayouts,
+                        repeatStart = m.repeatStart,
+                        repeatEnd = m.repeatEnd,
+                        repeatTimes = m.repeatTimes,
+                        endingNumbers = m.endingNumbers,
+                        endingStop = m.endingStop,
+                        navigationMarker = m.navigationMarker
                     )
 
                     val mPedalMarks = score.pedalEvents
@@ -293,6 +320,11 @@ object NotationLayoutEngine {
             pageIdx++
         }
 
-        return ScorePagePlan(pages = pages, allMeasures = allMeasures, staffStep = STAFF_STEP)
+        return ScorePagePlan(
+            pages = pages,
+            allMeasures = allMeasures,
+            staffStep = STAFF_STEP,
+            segments = score.playbackSegments
+        )
     }
 }

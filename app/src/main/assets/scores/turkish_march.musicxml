@@ -1,5 +1,4 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 3.1 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">
+<?xml version='1.0' encoding='UTF-8'?>
 <score-partwise version="3.1">
   <work>
     <work-title>Rondo Alla Turca (Turkish March), K.331</work-title>
@@ -14,6 +13,9 @@
   </part-list>
   <part id="P1">
     <measure number="1">
+      <barline location="left">
+        <repeat direction="forward" />
+      </barline>
       <attributes>
         <divisions>24</divisions>
         <key>
@@ -25,8 +27,14 @@
           <beat-type>4</beat-type>
         </time>
         <staves>2</staves>
-        <clef number="1"><sign>G</sign><line>2</line></clef>
-        <clef number="2"><sign>F</sign><line>4</line></clef>
+        <clef number="1">
+          <sign>G</sign>
+          <line>2</line>
+        </clef>
+        <clef number="2">
+          <sign>F</sign>
+          <line>4</line>
+        </clef>
       </attributes>
       <direction placement="above">
         <direction-type>
@@ -35,10 +43,10 @@
             <per-minute>120</per-minute>
           </metronome>
         </direction-type>
-        <sound tempo="120"/>
+        <sound tempo="120" />
       </direction>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>1</voice>
         <type>quarter</type>
@@ -90,7 +98,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <rest/>
+        <rest />
         <duration>48</duration>
         <voice>2</voice>
         <type>half</type>
@@ -109,12 +117,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>12</duration>
         <voice>1</voice>
         <type>eighth</type>
@@ -184,12 +192,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -210,12 +218,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -236,12 +244,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -264,12 +272,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>12</duration>
         <voice>1</voice>
         <type>eighth</type>
@@ -341,12 +349,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -367,12 +375,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -393,12 +401,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -517,12 +525,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -553,12 +561,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -591,7 +599,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -606,7 +614,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -634,12 +642,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -660,12 +668,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -686,12 +694,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -704,7 +712,7 @@
     </measure>
     <measure number="6">
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>D</step>
           <octave>5</octave>
@@ -724,7 +732,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -741,12 +749,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>4</octave>
@@ -767,12 +775,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <octave>5</octave>
@@ -793,12 +801,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>D</step>
           <octave>5</octave>
@@ -832,12 +840,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -868,12 +876,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -886,7 +894,7 @@
     </measure>
     <measure number="7">
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>D</step>
           <octave>5</octave>
@@ -906,7 +914,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -923,12 +931,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>4</octave>
@@ -949,12 +957,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <octave>5</octave>
@@ -975,12 +983,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>D</step>
           <octave>5</octave>
@@ -1014,12 +1022,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -1050,12 +1058,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -1068,7 +1076,7 @@
     </measure>
     <measure number="8">
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>D</step>
           <octave>5</octave>
@@ -1088,7 +1096,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -1105,12 +1113,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>4</octave>
@@ -1131,12 +1139,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <octave>5</octave>
@@ -1159,12 +1167,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>4</octave>
@@ -1198,12 +1206,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -1234,7 +1242,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>F</step>
           <alter>1</alter>
@@ -1259,7 +1267,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>1</voice>
         <type>quarter</type>
@@ -1279,16 +1287,22 @@
         <staff>2</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>2</voice>
         <type>quarter</type>
         <staff>2</staff>
       </note>
+      <barline location="right">
+        <repeat direction="backward" />
+      </barline>
     </measure>
     <measure number="10">
+      <barline location="left">
+        <repeat direction="forward" />
+      </barline>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>1</voice>
         <type>quarter</type>
@@ -1305,12 +1319,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <octave>5</octave>
@@ -1331,12 +1345,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>D</step>
           <octave>5</octave>
@@ -1350,7 +1364,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <rest/>
+        <rest />
         <duration>48</duration>
         <voice>2</voice>
         <type>half</type>
@@ -1369,7 +1383,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>5</octave>
@@ -1390,7 +1404,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>5</octave>
@@ -1496,7 +1510,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <octave>5</octave>
@@ -1517,7 +1531,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <octave>5</octave>
@@ -1538,7 +1552,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>D</step>
           <octave>5</octave>
@@ -1562,7 +1576,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>2</voice>
         <type>quarter</type>
@@ -1581,7 +1595,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>5</octave>
@@ -1602,7 +1616,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>5</octave>
@@ -1708,7 +1722,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>4</octave>
@@ -1729,7 +1743,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <octave>5</octave>
@@ -1750,7 +1764,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>D</step>
           <octave>5</octave>
@@ -1774,7 +1788,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>2</voice>
         <type>quarter</type>
@@ -1793,7 +1807,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>5</octave>
@@ -1814,7 +1828,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>5</octave>
@@ -1922,7 +1936,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>4</octave>
@@ -1943,7 +1957,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>4</octave>
@@ -1965,7 +1979,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>4</octave>
@@ -1989,7 +2003,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>2</voice>
         <type>quarter</type>
@@ -2008,7 +2022,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <octave>5</octave>
@@ -2029,7 +2043,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <octave>5</octave>
@@ -2137,7 +2151,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>4</octave>
@@ -2202,7 +2216,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>2</voice>
         <type>quarter</type>
@@ -2221,12 +2235,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>12</duration>
         <voice>1</voice>
         <type>eighth</type>
@@ -2296,12 +2310,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -2322,12 +2336,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -2348,12 +2362,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -2376,12 +2390,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>12</duration>
         <voice>1</voice>
         <type>eighth</type>
@@ -2453,12 +2467,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -2479,12 +2493,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -2505,12 +2519,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -2629,12 +2643,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -2665,12 +2679,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -2703,7 +2717,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -2718,7 +2732,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -2748,7 +2762,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>F</step>
           <alter>1</alter>
@@ -2761,7 +2775,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>4</octave>
@@ -2782,7 +2796,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>4</octave>
@@ -2803,7 +2817,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>4</octave>
@@ -2826,7 +2840,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -2841,7 +2855,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -2856,7 +2870,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -2873,7 +2887,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -2901,7 +2915,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>4</octave>
@@ -2932,7 +2946,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>G</step>
           <alter>1</alter>
@@ -2957,7 +2971,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -2972,7 +2986,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -2987,7 +3001,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -3002,7 +3016,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -3030,7 +3044,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -3061,7 +3075,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>F</step>
           <octave>4</octave>
@@ -3091,7 +3105,7 @@
         <duration>18</duration>
         <voice>1</voice>
         <type>eighth</type>
-        <dot/>
+        <dot />
         <staff>1</staff>
       </note>
       <note>
@@ -3128,7 +3142,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>3</octave>
@@ -3149,7 +3163,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>3</octave>
@@ -3170,7 +3184,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>G</step>
           <alter>1</alter>
@@ -3193,7 +3207,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>G</step>
           <alter>1</alter>
@@ -3217,7 +3231,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>4</octave>
@@ -3228,7 +3242,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>1</voice>
         <type>quarter</type>
@@ -3248,7 +3262,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>3</octave>
@@ -3259,14 +3273,20 @@
         <staff>2</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>2</voice>
         <type>quarter</type>
         <staff>2</staff>
       </note>
+      <barline location="right">
+        <repeat direction="backward" />
+      </barline>
     </measure>
     <measure number="27">
+      <barline location="left">
+        <repeat direction="forward" />
+      </barline>
       <attributes>
         <key>
           <fifths>3</fifths>
@@ -3274,7 +3294,7 @@
         </key>
       </attributes>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>1</voice>
         <type>quarter</type>
@@ -3292,7 +3312,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>5</octave>
@@ -3313,7 +3333,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>F</step>
           <alter>1</alter>
@@ -3328,7 +3348,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <rest/>
+        <rest />
         <duration>48</duration>
         <voice>2</voice>
         <type>half</type>
@@ -3347,7 +3367,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>6</octave>
@@ -3368,7 +3388,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -3390,7 +3410,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -3405,7 +3425,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>F</step>
           <alter>1</alter>
@@ -3416,7 +3436,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>G</step>
           <alter>1</alter>
@@ -3480,7 +3500,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>F</step>
           <alter>1</alter>
@@ -3502,7 +3522,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>6</octave>
@@ -3523,7 +3543,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>D</step>
           <octave>6</octave>
@@ -3545,7 +3565,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -3560,7 +3580,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>F</step>
           <alter>1</alter>
@@ -3571,7 +3591,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>G</step>
           <alter>1</alter>
@@ -3634,7 +3654,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>5</octave>
@@ -3656,7 +3676,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -3678,7 +3698,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>D</step>
           <octave>6</octave>
@@ -3699,7 +3719,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>6</octave>
@@ -3713,7 +3733,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -3724,7 +3744,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>D</step>
           <alter>1</alter>
@@ -3789,7 +3809,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -3811,7 +3831,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -3833,7 +3853,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -3855,7 +3875,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>D</step>
           <octave>6</octave>
@@ -3869,7 +3889,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>F</step>
           <alter>1</alter>
@@ -3880,7 +3900,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>G</step>
           <alter>1</alter>
@@ -3943,7 +3963,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>6</octave>
@@ -3964,7 +3984,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -3986,7 +4006,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -4001,7 +4021,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>F</step>
           <alter>1</alter>
@@ -4012,7 +4032,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>G</step>
           <alter>1</alter>
@@ -4076,7 +4096,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>F</step>
           <alter>1</alter>
@@ -4098,7 +4118,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>6</octave>
@@ -4119,7 +4139,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>D</step>
           <octave>6</octave>
@@ -4141,7 +4161,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -4156,7 +4176,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>F</step>
           <alter>1</alter>
@@ -4167,7 +4187,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>G</step>
           <alter>1</alter>
@@ -4230,7 +4250,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>5</octave>
@@ -4252,7 +4272,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>F</step>
           <alter>1</alter>
@@ -4274,7 +4294,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>6</octave>
@@ -4296,7 +4316,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>G</step>
           <alter>1</alter>
@@ -4311,7 +4331,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>B</step>
           <octave>2</octave>
@@ -4321,7 +4341,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -4384,7 +4404,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -4395,7 +4415,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>1</voice>
         <type>quarter</type>
@@ -4415,16 +4435,22 @@
         <staff>2</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>2</voice>
         <type>quarter</type>
         <staff>2</staff>
       </note>
+      <barline location="right">
+        <repeat direction="backward" />
+      </barline>
     </measure>
     <measure number="36">
+      <barline location="left">
+        <repeat direction="forward" />
+      </barline>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>1</voice>
         <type>quarter</type>
@@ -4476,7 +4502,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <rest/>
+        <rest />
         <duration>48</duration>
         <voice>2</voice>
         <type>half</type>
@@ -4592,7 +4618,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -4614,7 +4640,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -4636,7 +4662,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -4762,7 +4788,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>3</octave>
@@ -4784,7 +4810,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>3</octave>
@@ -4806,7 +4832,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>3</octave>
@@ -4927,7 +4953,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -4949,7 +4975,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -4971,7 +4997,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -5093,7 +5119,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -5116,7 +5142,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -5139,7 +5165,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -5260,7 +5286,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -5282,7 +5308,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -5304,7 +5330,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -5425,7 +5451,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -5447,7 +5473,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -5469,7 +5495,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -5595,7 +5621,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -5629,7 +5655,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>3</octave>
@@ -5653,7 +5679,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>1</voice>
         <type>quarter</type>
@@ -5674,7 +5700,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>3</octave>
@@ -5685,16 +5711,19 @@
         <staff>2</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>2</voice>
         <type>quarter</type>
         <staff>2</staff>
       </note>
+      <barline location="right">
+        <repeat direction="backward" />
+      </barline>
     </measure>
     <measure number="45">
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>1</voice>
         <type>quarter</type>
@@ -5745,7 +5774,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <rest/>
+        <rest />
         <duration>48</duration>
         <voice>2</voice>
         <type>half</type>
@@ -5861,7 +5890,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -5883,7 +5912,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -5905,7 +5934,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -6025,7 +6054,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -6056,7 +6085,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -6176,7 +6205,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -6198,7 +6227,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -6220,7 +6249,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -6321,7 +6350,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -6342,7 +6371,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -6363,7 +6392,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -6484,7 +6513,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -6506,7 +6535,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -6528,7 +6557,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -6650,7 +6679,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>3</octave>
@@ -6682,7 +6711,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>3</octave>
@@ -6794,7 +6823,7 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -6809,7 +6838,7 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -6824,7 +6853,7 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -6839,7 +6868,7 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -6911,7 +6940,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>2</octave>
@@ -6922,11 +6951,11 @@
         <staff>2</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>36</duration>
         <voice>2</voice>
         <type>quarter</type>
-        <dot/>
+        <dot />
         <staff>2</staff>
       </note>
     </measure>
@@ -7040,7 +7069,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>3</octave>
@@ -7061,7 +7090,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>3</octave>
@@ -7082,7 +7111,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>3</octave>
@@ -7204,7 +7233,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>3</octave>
@@ -7226,7 +7255,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>3</octave>
@@ -7248,7 +7277,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>3</octave>
@@ -7368,7 +7397,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>3</octave>
@@ -7390,7 +7419,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>3</octave>
@@ -7412,7 +7441,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>3</octave>
@@ -7532,7 +7561,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -7554,7 +7583,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -7576,7 +7605,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -7696,7 +7725,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>D</step>
           <octave>4</octave>
@@ -7717,7 +7746,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>D</step>
           <octave>4</octave>
@@ -7738,7 +7767,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>D</step>
           <octave>4</octave>
@@ -7858,7 +7887,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -7890,7 +7919,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>D</step>
           <octave>4</octave>
@@ -7913,7 +7942,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>1</voice>
         <type>quarter</type>
@@ -7933,7 +7962,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>3</octave>
@@ -7944,7 +7973,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>2</voice>
         <type>quarter</type>
@@ -7952,6 +7981,9 @@
       </note>
     </measure>
     <measure number="61">
+      <barline location="left">
+        <repeat direction="forward" />
+      </barline>
       <attributes>
         <key>
           <fifths>3</fifths>
@@ -7959,7 +7991,7 @@
         </key>
       </attributes>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>1</voice>
         <type>quarter</type>
@@ -7977,7 +8009,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>5</octave>
@@ -7998,7 +8030,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>F</step>
           <alter>1</alter>
@@ -8013,7 +8045,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <rest/>
+        <rest />
         <duration>48</duration>
         <voice>2</voice>
         <type>half</type>
@@ -8032,7 +8064,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>6</octave>
@@ -8053,7 +8085,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -8075,7 +8107,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -8090,7 +8122,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>F</step>
           <alter>1</alter>
@@ -8101,7 +8133,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>G</step>
           <alter>1</alter>
@@ -8165,7 +8197,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>F</step>
           <alter>1</alter>
@@ -8187,7 +8219,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>6</octave>
@@ -8208,7 +8240,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>D</step>
           <octave>6</octave>
@@ -8230,7 +8262,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -8245,7 +8277,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>F</step>
           <alter>1</alter>
@@ -8256,7 +8288,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>G</step>
           <alter>1</alter>
@@ -8319,7 +8351,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>5</octave>
@@ -8341,7 +8373,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -8363,7 +8395,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>D</step>
           <octave>6</octave>
@@ -8384,7 +8416,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>6</octave>
@@ -8398,7 +8430,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -8409,7 +8441,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>D</step>
           <alter>1</alter>
@@ -8474,7 +8506,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -8496,7 +8528,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -8518,7 +8550,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -8540,7 +8572,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>D</step>
           <octave>6</octave>
@@ -8554,7 +8586,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>F</step>
           <alter>1</alter>
@@ -8565,7 +8597,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>G</step>
           <alter>1</alter>
@@ -8628,7 +8660,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>6</octave>
@@ -8649,7 +8681,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -8671,7 +8703,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -8686,7 +8718,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>F</step>
           <alter>1</alter>
@@ -8697,7 +8729,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>G</step>
           <alter>1</alter>
@@ -8761,7 +8793,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>F</step>
           <alter>1</alter>
@@ -8783,7 +8815,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>6</octave>
@@ -8804,7 +8836,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>D</step>
           <octave>6</octave>
@@ -8826,7 +8858,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -8841,7 +8873,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>F</step>
           <alter>1</alter>
@@ -8852,7 +8884,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>G</step>
           <alter>1</alter>
@@ -8915,7 +8947,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>5</octave>
@@ -8937,7 +8969,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>F</step>
           <alter>1</alter>
@@ -8959,7 +8991,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>6</octave>
@@ -8981,7 +9013,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>G</step>
           <alter>1</alter>
@@ -8996,7 +9028,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>B</step>
           <octave>2</octave>
@@ -9006,7 +9038,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -9069,7 +9101,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -9080,7 +9112,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>1</voice>
         <type>quarter</type>
@@ -9100,14 +9132,20 @@
         <staff>2</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>2</voice>
         <type>quarter</type>
         <staff>2</staff>
       </note>
+      <barline location="right">
+        <repeat direction="backward" />
+      </barline>
     </measure>
     <measure number="70">
+      <barline location="left">
+        <repeat direction="forward" />
+      </barline>
       <attributes>
         <key>
           <fifths>0</fifths>
@@ -9125,10 +9163,10 @@
             <per-minute>120</per-minute>
           </metronome>
         </direction-type>
-        <sound tempo="120"/>
+        <sound tempo="120" />
       </direction>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>1</voice>
         <type>quarter</type>
@@ -9180,7 +9218,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <rest/>
+        <rest />
         <duration>48</duration>
         <voice>2</voice>
         <type>half</type>
@@ -9199,12 +9237,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>12</duration>
         <voice>1</voice>
         <type>eighth</type>
@@ -9274,12 +9312,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -9300,12 +9338,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -9326,12 +9364,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -9354,12 +9392,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>12</duration>
         <voice>1</voice>
         <type>eighth</type>
@@ -9431,12 +9469,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -9457,12 +9495,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -9483,12 +9521,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -9607,12 +9645,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -9643,12 +9681,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -9681,7 +9719,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -9696,7 +9734,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -9724,12 +9762,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -9750,12 +9788,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -9776,12 +9814,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -9794,7 +9832,7 @@
     </measure>
     <measure number="75">
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>D</step>
           <octave>5</octave>
@@ -9814,7 +9852,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -9831,12 +9869,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>4</octave>
@@ -9857,12 +9895,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <octave>5</octave>
@@ -9883,12 +9921,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>D</step>
           <octave>5</octave>
@@ -9922,12 +9960,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -9958,12 +9996,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -9976,7 +10014,7 @@
     </measure>
     <measure number="76">
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>D</step>
           <octave>5</octave>
@@ -9996,7 +10034,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -10013,12 +10051,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>4</octave>
@@ -10039,12 +10077,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <octave>5</octave>
@@ -10065,12 +10103,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>D</step>
           <octave>5</octave>
@@ -10104,12 +10142,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -10140,12 +10178,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -10158,7 +10196,7 @@
     </measure>
     <measure number="77">
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>D</step>
           <octave>5</octave>
@@ -10178,7 +10216,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -10195,12 +10233,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>4</octave>
@@ -10221,12 +10259,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <octave>5</octave>
@@ -10249,12 +10287,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>4</octave>
@@ -10288,12 +10326,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -10324,7 +10362,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>F</step>
           <alter>1</alter>
@@ -10349,7 +10387,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>1</voice>
         <type>quarter</type>
@@ -10369,16 +10407,22 @@
         <staff>2</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>2</voice>
         <type>quarter</type>
         <staff>2</staff>
       </note>
+      <barline location="right">
+        <repeat direction="backward" />
+      </barline>
     </measure>
     <measure number="79">
+      <barline location="left">
+        <repeat direction="forward" />
+      </barline>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>1</voice>
         <type>quarter</type>
@@ -10395,12 +10439,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <octave>5</octave>
@@ -10421,12 +10465,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>D</step>
           <octave>5</octave>
@@ -10440,7 +10484,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <rest/>
+        <rest />
         <duration>48</duration>
         <voice>2</voice>
         <type>half</type>
@@ -10459,7 +10503,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>5</octave>
@@ -10480,7 +10524,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>5</octave>
@@ -10586,7 +10630,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <octave>5</octave>
@@ -10607,7 +10651,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <octave>5</octave>
@@ -10628,7 +10672,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>D</step>
           <octave>5</octave>
@@ -10652,7 +10696,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>2</voice>
         <type>quarter</type>
@@ -10671,7 +10715,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>5</octave>
@@ -10692,7 +10736,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>5</octave>
@@ -10798,7 +10842,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>4</octave>
@@ -10819,7 +10863,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <octave>5</octave>
@@ -10840,7 +10884,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>D</step>
           <octave>5</octave>
@@ -10864,7 +10908,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>2</voice>
         <type>quarter</type>
@@ -10883,7 +10927,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>5</octave>
@@ -10904,7 +10948,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>5</octave>
@@ -11012,7 +11056,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>4</octave>
@@ -11033,7 +11077,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>4</octave>
@@ -11055,7 +11099,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>4</octave>
@@ -11079,7 +11123,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>2</voice>
         <type>quarter</type>
@@ -11098,7 +11142,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <octave>5</octave>
@@ -11119,7 +11163,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <octave>5</octave>
@@ -11227,7 +11271,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>4</octave>
@@ -11292,7 +11336,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>2</voice>
         <type>quarter</type>
@@ -11311,12 +11355,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>12</duration>
         <voice>1</voice>
         <type>eighth</type>
@@ -11386,12 +11430,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -11412,12 +11456,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -11438,12 +11482,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -11466,12 +11510,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>12</duration>
         <voice>1</voice>
         <type>eighth</type>
@@ -11543,12 +11587,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -11569,12 +11613,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -11595,12 +11639,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -11719,12 +11763,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -11755,12 +11799,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -11793,7 +11837,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -11808,7 +11852,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -11838,7 +11882,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>F</step>
           <alter>1</alter>
@@ -11851,7 +11895,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>4</octave>
@@ -11872,7 +11916,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>4</octave>
@@ -11893,7 +11937,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>4</octave>
@@ -11916,7 +11960,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -11931,7 +11975,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -11946,7 +11990,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -11963,7 +12007,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -11991,7 +12035,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>4</octave>
@@ -12022,7 +12066,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>G</step>
           <alter>1</alter>
@@ -12047,7 +12091,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -12062,7 +12106,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -12077,7 +12121,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -12092,7 +12136,7 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -12120,7 +12164,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>4</octave>
@@ -12151,7 +12195,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>F</step>
           <octave>4</octave>
@@ -12181,7 +12225,7 @@
         <duration>18</duration>
         <voice>1</voice>
         <type>eighth</type>
-        <dot/>
+        <dot />
         <staff>1</staff>
       </note>
       <note>
@@ -12218,7 +12262,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>3</octave>
@@ -12239,7 +12283,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>3</octave>
@@ -12260,7 +12304,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>G</step>
           <alter>1</alter>
@@ -12283,7 +12327,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>G</step>
           <alter>1</alter>
@@ -12307,7 +12351,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>4</octave>
@@ -12318,7 +12362,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>1</voice>
         <type>quarter</type>
@@ -12338,7 +12382,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>3</octave>
@@ -12349,14 +12393,20 @@
         <staff>2</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>2</voice>
         <type>quarter</type>
         <staff>2</staff>
       </note>
+      <barline location="right">
+        <repeat direction="backward" />
+      </barline>
     </measure>
     <measure number="96">
+      <barline location="left">
+        <repeat direction="forward" />
+      </barline>
       <attributes>
         <key>
           <fifths>3</fifths>
@@ -12364,7 +12414,7 @@
         </key>
       </attributes>
       <note>
-        <rest/>
+        <rest />
         <duration>12</duration>
         <voice>1</voice>
         <type>eighth</type>
@@ -12436,7 +12486,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>E</step>
           <octave>2</octave>
@@ -12498,7 +12548,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>12</duration>
         <voice>1</voice>
         <type>eighth</type>
@@ -12550,7 +12600,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>E</step>
           <octave>2</octave>
@@ -12688,7 +12738,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>E</step>
           <octave>2</octave>
@@ -12825,7 +12875,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>B</step>
           <octave>1</octave>
@@ -12962,7 +13012,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>B</step>
           <octave>1</octave>
@@ -13024,7 +13074,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>12</duration>
         <voice>1</voice>
         <type>eighth</type>
@@ -13076,7 +13126,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>E</step>
           <octave>2</octave>
@@ -13214,7 +13264,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>E</step>
           <octave>2</octave>
@@ -13351,7 +13401,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>B</step>
           <octave>1</octave>
@@ -13402,6 +13452,9 @@
       </note>
     </measure>
     <measure number="104">
+      <barline location="left">
+        <ending number="1" type="start" />
+      </barline>
       <note>
         <pitch>
           <step>C</step>
@@ -13414,7 +13467,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -13425,7 +13478,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>1</voice>
         <type>quarter</type>
@@ -13445,14 +13498,21 @@
         <staff>2</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>2</voice>
         <type>quarter</type>
         <staff>2</staff>
       </note>
+      <barline location="right">
+        <ending number="1" type="stop" />
+        <repeat direction="backward" />
+      </barline>
     </measure>
     <measure number="105">
+      <barline location="left">
+        <ending number="2" type="start" />
+      </barline>
       <note>
         <pitch>
           <step>C</step>
@@ -13465,7 +13525,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -13483,7 +13543,7 @@
         <duration>18</duration>
         <voice>1</voice>
         <type>eighth</type>
-        <dot/>
+        <dot />
         <staff>1</staff>
       </note>
       <note>
@@ -13521,7 +13581,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>E</step>
           <octave>2</octave>
@@ -13570,6 +13630,9 @@
         <type>eighth</type>
         <staff>2</staff>
       </note>
+      <barline location="right">
+        <ending number="2" type="stop" />
+      </barline>
     </measure>
     <measure number="106">
       <note>
@@ -13582,11 +13645,11 @@
         <type>quarter</type>
         <staff>1</staff>
         <notations>
-          <arpeggiate/>
+          <arpeggiate />
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -13597,11 +13660,11 @@
         <type>quarter</type>
         <staff>1</staff>
         <notations>
-          <arpeggiate/>
+          <arpeggiate />
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>5</octave>
@@ -13611,11 +13674,11 @@
         <type>quarter</type>
         <staff>1</staff>
         <notations>
-          <arpeggiate/>
+          <arpeggiate />
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -13625,11 +13688,11 @@
         <type>quarter</type>
         <staff>1</staff>
         <notations>
-          <arpeggiate/>
+          <arpeggiate />
         </notations>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>1</voice>
         <type>quarter</type>
@@ -13639,7 +13702,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>E</step>
           <octave>2</octave>
@@ -13700,11 +13763,11 @@
         <type>quarter</type>
         <staff>1</staff>
         <notations>
-          <arpeggiate/>
+          <arpeggiate />
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -13715,11 +13778,11 @@
         <type>quarter</type>
         <staff>1</staff>
         <notations>
-          <arpeggiate/>
+          <arpeggiate />
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>5</octave>
@@ -13729,11 +13792,11 @@
         <type>quarter</type>
         <staff>1</staff>
         <notations>
-          <arpeggiate/>
+          <arpeggiate />
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -13743,11 +13806,11 @@
         <type>quarter</type>
         <staff>1</staff>
         <notations>
-          <arpeggiate/>
+          <arpeggiate />
         </notations>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>1</voice>
         <type>quarter</type>
@@ -13757,7 +13820,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>E</step>
           <octave>2</octave>
@@ -13894,7 +13957,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>E</step>
           <octave>2</octave>
@@ -13957,7 +14020,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>4</octave>
@@ -13968,7 +14031,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>5</octave>
@@ -13979,7 +14042,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>G</step>
           <alter>1</alter>
@@ -13994,7 +14057,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>B</step>
           <octave>1</octave>
@@ -14046,7 +14109,7 @@
     </measure>
     <measure number="110">
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -14067,12 +14130,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -14083,7 +14146,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -14104,12 +14167,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -14120,7 +14183,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -14141,12 +14204,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -14157,7 +14220,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -14178,12 +14241,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -14197,7 +14260,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>E</step>
           <octave>2</octave>
@@ -14259,7 +14322,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>G</step>
           <alter>1</alter>
@@ -14271,7 +14334,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>5</octave>
@@ -14306,7 +14369,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>B</step>
           <octave>1</octave>
@@ -14367,11 +14430,11 @@
         <type>quarter</type>
         <staff>1</staff>
         <notations>
-          <arpeggiate/>
+          <arpeggiate />
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -14382,11 +14445,11 @@
         <type>quarter</type>
         <staff>1</staff>
         <notations>
-          <arpeggiate/>
+          <arpeggiate />
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>5</octave>
@@ -14396,11 +14459,11 @@
         <type>quarter</type>
         <staff>1</staff>
         <notations>
-          <arpeggiate/>
+          <arpeggiate />
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -14410,11 +14473,11 @@
         <type>quarter</type>
         <staff>1</staff>
         <notations>
-          <arpeggiate/>
+          <arpeggiate />
         </notations>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>1</voice>
         <type>quarter</type>
@@ -14424,7 +14487,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>E</step>
           <octave>2</octave>
@@ -14485,11 +14548,11 @@
         <type>quarter</type>
         <staff>1</staff>
         <notations>
-          <arpeggiate/>
+          <arpeggiate />
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -14500,11 +14563,11 @@
         <type>quarter</type>
         <staff>1</staff>
         <notations>
-          <arpeggiate/>
+          <arpeggiate />
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>5</octave>
@@ -14514,11 +14577,11 @@
         <type>quarter</type>
         <staff>1</staff>
         <notations>
-          <arpeggiate/>
+          <arpeggiate />
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -14528,11 +14591,11 @@
         <type>quarter</type>
         <staff>1</staff>
         <notations>
-          <arpeggiate/>
+          <arpeggiate />
         </notations>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>1</voice>
         <type>quarter</type>
@@ -14542,7 +14605,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>E</step>
           <octave>2</octave>
@@ -14679,7 +14742,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>E</step>
           <octave>2</octave>
@@ -14742,7 +14805,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>4</octave>
@@ -14753,9 +14816,21 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
+          <octave>5</octave>
+        </pitch>
+        <duration>48</duration>
+        <voice>1</voice>
+        <type>half</type>
+        <staff>1</staff>
+      </note>
+      <note>
+        <chord />
+        <pitch>
+          <step>G</step>
+          <alter>1</alter>
           <octave>5</octave>
         </pitch>
         <duration>48</duration>
@@ -14767,7 +14842,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>B</step>
           <octave>1</octave>
@@ -14819,7 +14894,7 @@
     </measure>
     <measure number="116">
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -14840,7 +14915,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>5</octave>
@@ -14851,7 +14926,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -14865,7 +14940,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>E</step>
           <octave>2</octave>
@@ -14917,7 +14992,7 @@
     </measure>
     <measure number="117">
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -14938,12 +15013,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -14954,7 +15029,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -14975,12 +15050,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -14991,7 +15066,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -15012,12 +15087,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -15028,7 +15103,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -15049,12 +15124,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -15068,7 +15143,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>E</step>
           <octave>2</octave>
@@ -15137,7 +15212,7 @@
         <duration>18</duration>
         <voice>1</voice>
         <type>eighth</type>
-        <dot/>
+        <dot />
         <staff>1</staff>
       </note>
       <note>
@@ -15249,7 +15324,7 @@
     </measure>
     <measure number="119">
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -15259,7 +15334,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>B</step>
           <octave>5</octave>
@@ -15367,7 +15442,7 @@
     </measure>
     <measure number="120">
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -15377,7 +15452,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>B</step>
           <octave>5</octave>
@@ -15753,7 +15828,7 @@
     </measure>
     <measure number="123">
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -15774,7 +15849,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -15786,7 +15861,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>B</step>
           <octave>5</octave>
@@ -15807,7 +15882,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>5</octave>
@@ -15818,7 +15893,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -15839,7 +15914,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -15850,7 +15925,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>G</step>
           <alter>1</alter>
@@ -15871,7 +15946,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>G</step>
           <alter>1</alter>
@@ -15980,7 +16055,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>5</octave>
@@ -15991,7 +16066,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>G</step>
           <alter>1</alter>
@@ -16117,11 +16192,11 @@
         <type>quarter</type>
         <staff>1</staff>
         <notations>
-          <arpeggiate/>
+          <arpeggiate />
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -16132,11 +16207,11 @@
         <type>quarter</type>
         <staff>1</staff>
         <notations>
-          <arpeggiate/>
+          <arpeggiate />
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>5</octave>
@@ -16146,11 +16221,11 @@
         <type>quarter</type>
         <staff>1</staff>
         <notations>
-          <arpeggiate/>
+          <arpeggiate />
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -16160,11 +16235,11 @@
         <type>quarter</type>
         <staff>1</staff>
         <notations>
-          <arpeggiate/>
+          <arpeggiate />
         </notations>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>1</voice>
         <type>quarter</type>
@@ -16174,7 +16249,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>E</step>
           <octave>2</octave>
@@ -16235,11 +16310,11 @@
         <type>quarter</type>
         <staff>1</staff>
         <notations>
-          <arpeggiate/>
+          <arpeggiate />
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -16250,11 +16325,11 @@
         <type>quarter</type>
         <staff>1</staff>
         <notations>
-          <arpeggiate/>
+          <arpeggiate />
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>5</octave>
@@ -16264,11 +16339,11 @@
         <type>quarter</type>
         <staff>1</staff>
         <notations>
-          <arpeggiate/>
+          <arpeggiate />
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -16278,11 +16353,11 @@
         <type>quarter</type>
         <staff>1</staff>
         <notations>
-          <arpeggiate/>
+          <arpeggiate />
         </notations>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>24</duration>
         <voice>1</voice>
         <type>quarter</type>
@@ -16292,7 +16367,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>E</step>
           <octave>2</octave>
@@ -16429,7 +16504,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>E</step>
           <octave>2</octave>
@@ -16492,7 +16567,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>4</octave>
@@ -16503,9 +16578,21 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
+          <octave>5</octave>
+        </pitch>
+        <duration>48</duration>
+        <voice>1</voice>
+        <type>half</type>
+        <staff>1</staff>
+      </note>
+      <note>
+        <chord />
+        <pitch>
+          <step>G</step>
+          <alter>1</alter>
           <octave>5</octave>
         </pitch>
         <duration>48</duration>
@@ -16517,7 +16604,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>B</step>
           <octave>1</octave>
@@ -16569,7 +16656,7 @@
     </measure>
     <measure number="129">
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -16590,7 +16677,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>5</octave>
@@ -16601,7 +16688,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -16615,7 +16702,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>E</step>
           <octave>2</octave>
@@ -16667,7 +16754,7 @@
     </measure>
     <measure number="130">
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -16688,12 +16775,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -16704,7 +16791,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -16725,12 +16812,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -16741,7 +16828,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -16762,12 +16849,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -16778,7 +16865,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -16799,12 +16886,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -16818,7 +16905,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>E</step>
           <octave>2</octave>
@@ -16877,11 +16964,11 @@
         <duration>36</duration>
         <voice>1</voice>
         <type>quarter</type>
-        <dot/>
+        <dot />
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -16890,11 +16977,11 @@
         <duration>36</duration>
         <voice>1</voice>
         <type>quarter</type>
-        <dot/>
+        <dot />
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>5</octave>
@@ -16902,11 +16989,11 @@
         <duration>36</duration>
         <voice>1</voice>
         <type>quarter</type>
-        <dot/>
+        <dot />
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -16914,7 +17001,7 @@
         <duration>36</duration>
         <voice>1</voice>
         <type>quarter</type>
-        <dot/>
+        <dot />
         <staff>1</staff>
       </note>
       <note>
@@ -16928,7 +17015,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>6</octave>
@@ -16942,7 +17029,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>E</step>
           <octave>2</octave>
@@ -17001,11 +17088,11 @@
         <duration>36</duration>
         <voice>1</voice>
         <type>quarter</type>
-        <dot/>
+        <dot />
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>D</step>
           <octave>6</octave>
@@ -17013,7 +17100,7 @@
         <duration>36</duration>
         <voice>1</voice>
         <type>quarter</type>
-        <dot/>
+        <dot />
         <staff>1</staff>
       </note>
       <note>
@@ -17028,7 +17115,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>F</step>
           <alter>1</alter>
@@ -17043,7 +17130,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>E</step>
           <octave>2</octave>
@@ -17103,11 +17190,11 @@
         <duration>36</duration>
         <voice>1</voice>
         <type>quarter</type>
-        <dot/>
+        <dot />
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -17116,7 +17203,7 @@
         <duration>36</duration>
         <voice>1</voice>
         <type>quarter</type>
-        <dot/>
+        <dot />
         <staff>1</staff>
       </note>
       <note>
@@ -17130,7 +17217,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>6</octave>
@@ -17144,7 +17231,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>E</step>
           <octave>2</octave>
@@ -17206,12 +17293,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>B</step>
           <octave>5</octave>
@@ -17232,12 +17319,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>6</octave>
@@ -17259,12 +17346,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>G</step>
           <alter>1</alter>
@@ -17286,12 +17373,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>6</octave>
@@ -17305,7 +17392,7 @@
         <duration>48</duration>
       </backup>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>B</step>
           <octave>2</octave>
@@ -17335,7 +17422,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <grace slash="yes"/>
+        <grace slash="yes" />
         <pitch>
           <step>B</step>
           <octave>2</octave>
@@ -17377,12 +17464,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -17403,12 +17490,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <accent/>
+            <accent />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -17420,7 +17507,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>5</octave>
@@ -17431,7 +17518,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -17452,12 +17539,12 @@
         <staff>1</staff>
         <notations>
           <articulations>
-            <accent/>
+            <accent />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -17469,7 +17556,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>5</octave>
@@ -17480,7 +17567,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>5</octave>
@@ -17491,7 +17578,7 @@
         <staff>1</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>12</duration>
         <voice>1</voice>
         <type>eighth</type>
@@ -17511,7 +17598,7 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <staccato/>
+            <staccato />
           </articulations>
         </notations>
       </note>
@@ -17526,12 +17613,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <accent/>
+            <accent />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -17543,7 +17630,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>3</octave>
@@ -17554,7 +17641,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>3</octave>
@@ -17575,12 +17662,12 @@
         <staff>2</staff>
         <notations>
           <articulations>
-            <accent/>
+            <accent />
           </articulations>
         </notations>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>C</step>
           <alter>1</alter>
@@ -17592,7 +17679,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>E</step>
           <octave>3</octave>
@@ -17603,7 +17690,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <chord/>
+        <chord />
         <pitch>
           <step>A</step>
           <octave>3</octave>
@@ -17614,7 +17701,7 @@
         <staff>2</staff>
       </note>
       <note>
-        <rest/>
+        <rest />
         <duration>12</duration>
         <voice>2</voice>
         <type>eighth</type>

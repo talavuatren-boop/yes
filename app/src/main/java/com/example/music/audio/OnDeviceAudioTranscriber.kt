@@ -1,10 +1,12 @@
 package com.example.music.audio
 
 import android.content.Context
+import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import com.example.ai.AiTranscriptionReport
 import com.example.music.ScoreSanitizer
@@ -92,6 +94,11 @@ class OnDeviceAudioTranscriber(private val context: Context) {
             var srcChannels = if (format.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
                 format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             } else 1
+            var srcPcmEncoding = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+                format.containsKey(MediaFormat.KEY_PCM_ENCODING)
+            ) {
+                format.getInteger(MediaFormat.KEY_PCM_ENCODING)
+            } else AudioFormat.ENCODING_PCM_16BIT
             val declaredDurationUs = if (format.containsKey(MediaFormat.KEY_DURATION)) {
                 format.getLong(MediaFormat.KEY_DURATION)
             } else 0L
@@ -135,30 +142,72 @@ class OnDeviceAudioTranscriber(private val context: Context) {
                         if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
                             srcChannels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                         }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+                            outFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)
+                        ) {
+                            srcPcmEncoding = outFmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                        }
                     }
                     outIdx >= 0 -> {
                         val outBuf = codec.getOutputBuffer(outIdx)
                         if (outBuf != null && info.size > 0) {
                             outBuf.position(info.offset)
                             outBuf.limit(info.offset + info.size)
-                            val shortBuf = outBuf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                            val shorts = ShortArray(shortBuf.remaining())
-                            shortBuf.get(shorts)
-
                             val ch = srcChannels.coerceAtLeast(1)
-                            val frameCount = shorts.size / ch
-                            if (frameCount > 0) {
-                                val mono = FloatArray(frameCount)
-                                for (f in 0 until frameCount) {
-                                    var sum = 0f
-                                    val base = f * ch
-                                    for (c in 0 until ch) {
-                                        sum += shorts[base + c] / 32768f
-                                    }
-                                    mono[f] = sum / ch
+                            val ordered = outBuf.order(ByteOrder.LITTLE_ENDIAN)
+                            val mono: FloatArray? = when {
+                                srcPcmEncoding == AudioFormat.ENCODING_PCM_FLOAT -> {
+                                    val fb = ordered.asFloatBuffer()
+                                    val floats = FloatArray(fb.remaining())
+                                    fb.get(floats)
+                                    val fc = floats.size / ch
+                                    if (fc > 0) FloatArray(fc) { f ->
+                                        var sum = 0f
+                                        val base = f * ch
+                                        for (c in 0 until ch) sum += floats[base + c]
+                                        (sum / ch).coerceIn(-1f, 1f)
+                                    } else null
                                 }
+                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                                    srcPcmEncoding == AudioFormat.ENCODING_PCM_32BIT -> {
+                                    val ib = ordered.asIntBuffer()
+                                    val ints = IntArray(ib.remaining())
+                                    ib.get(ints)
+                                    val fc = ints.size / ch
+                                    if (fc > 0) FloatArray(fc) { f ->
+                                        var sum = 0f
+                                        val base = f * ch
+                                        for (c in 0 until ch) sum += ints[base + c] / 2_147_483_648f
+                                        (sum / ch).coerceIn(-1f, 1f)
+                                    } else null
+                                }
+                                srcPcmEncoding == AudioFormat.ENCODING_PCM_8BIT -> {
+                                    val bytes = ByteArray(ordered.remaining())
+                                    ordered.get(bytes)
+                                    val fc = bytes.size / ch
+                                    if (fc > 0) FloatArray(fc) { f ->
+                                        var sum = 0f
+                                        val base = f * ch
+                                        for (c in 0 until ch) sum += ((bytes[base + c].toInt() and 0xFF) - 128) / 128f
+                                        (sum / ch).coerceIn(-1f, 1f)
+                                    } else null
+                                }
+                                else -> {
+                                    val sb = ordered.asShortBuffer()
+                                    val shorts = ShortArray(sb.remaining())
+                                    sb.get(shorts)
+                                    val fc = shorts.size / ch
+                                    if (fc > 0) FloatArray(fc) { f ->
+                                        var sum = 0f
+                                        val base = f * ch
+                                        for (c in 0 until ch) sum += shorts[base + c] / 32768f
+                                        (sum / ch).coerceIn(-1f, 1f)
+                                    } else null
+                                }
+                            }
+                            if (mono != null && mono.isNotEmpty()) {
                                 monoChunks.add(mono)
-                                collectedSrcFrames += frameCount
+                                collectedSrcFrames += mono.size
                             }
                         }
                         codec.releaseOutputBuffer(outIdx, false)
@@ -308,11 +357,12 @@ object PolyphonicAudioAnalyzer {
                         // Gate out subharmonic ghosts where fundamental has negligible energy
                         if (fundAmp < 0.08f) continue
 
+                        // Penalize octave-below subharmonic candidates slightly unless their fundamental is substantial
                         var combScore = fundAmp
                         for (h in 2..5) {
                             val hBin = fundBin * h
                             if (hBin >= halfBins - 2) break
-                            val weight = 1f / h.toFloat().pow(0.75f)
+                            val weight = 1f / h.toFloat().pow(0.8f)
                             combScore += weight * sampleInterpolatedBin(residual, hBin)
                         }
 
@@ -325,15 +375,28 @@ object PolyphonicAudioAnalyzer {
                     if (bestMidi < 0 || bestScore < 1.2f) break
                     pitchGrid[frameIdx][bestMidi] = bestScore
 
-                    // Peel off detected pitch's fundamental + harmonics from working spectrum
+                    // Peel off detected pitch's fundamental completely (including Hann mainlobe)
+                    // and subtract expected harmonic energy without wiping out true simultaneous octave doubles.
                     val f0 = 440.0 * 2.0.pow((bestMidi - 69) / 12.0)
+                    val detectedFundAmp = sampleInterpolatedBin(residual, f0 / freqPerBin)
                     for (h in 1..6) {
-                        val centerBin = ((f0 * h) / freqPerBin).roundToInt()
+                        val exactHBin = (f0 * h) / freqPerBin
+                        val centerBin = exactHBin.roundToInt()
                         if (centerBin >= halfBins) break
-                        val radius = if (h == 1) 2 else 3
-                        val atten = (0.92f / h.toFloat().pow(0.35f)).coerceIn(0.25f, 0.95f)
+                        val radius = if (h == 1) 2 else 2
+                        val maxPeel = if (h == 1) {
+                            detectedFundAmp * 1.15f
+                        } else {
+                            detectedFundAmp * (0.68f / h.toFloat().pow(0.85f))
+                        }
                         for (b in max(1, centerBin - radius)..min(halfBins - 1, centerBin + radius)) {
-                            residual[b] = residual[b] * (1f - atten)
+                            val dist = abs(b - exactHBin).toFloat()
+                            val lobeWeight = when {
+                                dist <= 0.75f -> 1.0f
+                                dist <= 1.55f -> 0.78f
+                                else -> 0.45f
+                            }
+                            residual[b] = (residual[b] - maxPeel * lobeWeight).coerceAtLeast(0f)
                         }
                     }
                 }
@@ -371,17 +434,10 @@ object PolyphonicAudioAnalyzer {
     }
 
     private fun sampleInterpolatedBin(mag: FloatArray, exactBin: Double): Float {
-        val lo = exactBin.toInt().coerceIn(1, mag.size - 2)
-        // Take max around +/-1 bin to tolerate slight tuning/inharmonicity, with parabolic boost
-        var peakIdx = lo
-        var peakVal = mag[lo]
-        for (b in max(1, lo - 1)..min(mag.size - 2, lo + 1)) {
-            if (mag[b] > peakVal) {
-                peakVal = mag[b]
-                peakIdx = b
-            }
-        }
-        return peakVal
+        val lo = floor(exactBin).toInt().coerceIn(1, mag.size - 2)
+        val hi = (lo + 1).coerceAtMost(mag.size - 1)
+        val frac = (exactBin - lo).toFloat().coerceIn(0f, 1f)
+        return mag[lo] * (1f - frac) + mag[hi] * frac
     }
 
     private fun segmentNotes(
@@ -498,7 +554,7 @@ object PolyphonicAudioAnalyzer {
         val minStrength = loud * 0.22f
         val strong = merged.filter { it.endSec - it.startSec >= 0.09 && it.peakStrength >= minStrength }
 
-        // 3. Overtone / sub-octave ghosts
+        // 3. Overtone, sub-octave, and adjacent-semitone spectral bleed ghosts
         val kept = strong.filter { n ->
             val dur = (n.endSec - n.startSec).coerceAtLeast(0.001)
             strong.none { m ->
@@ -507,7 +563,8 @@ object PolyphonicAudioAnalyzer {
                 if (overlap < dur * 0.6) return@none false
                 val diff = n.midi - m.midi
                 when (diff) {
-                    12 -> n.peakStrength < m.peakStrength * 0.40f              // octave: only drop if far weaker (real octave doubles are common)
+                    -1, 1 -> n.peakStrength < m.peakStrength * 0.35f           // adjacent-semitone Hann sidelobe bleed
+                    12 -> n.peakStrength < m.peakStrength * 0.35f              // octave overtone ghost
                     19, 24 -> n.peakStrength < m.peakStrength * 0.65f          // 12th / double octave overtone
                     -12 -> n.peakStrength < m.peakStrength * 0.40f             // sub-octave ghost below a clearly stronger note
                     else -> false
@@ -710,20 +767,42 @@ object PolyphonicAudioAnalyzer {
             ScoreMeasure(number = mIdx + 1, notes = deduped)
         }
 
+        val chordProgression = ArrayList<String>()
+        val pedalEvents = ArrayList<PedalEvent>()
+        measures.forEachIndexed { idx, m ->
+            val chord = inferBarChordSymbol(m.notes, keySignature)
+            if (chord != null && chordProgression.lastOrNull() != chord) {
+                chordProgression.add(chord)
+            }
+            val barStart = idx * beatsPerBar
+            val hasHarmony = m.notes.any { !it.isRest && it.hand == Hand.LEFT } ||
+                m.notes.count { !it.isRest } >= 3
+            if (hasHarmony) {
+                pedalEvents.add(PedalEvent(beatGlobal = barStart, isDown = true, pedalType = PedalType.SUSTAIN))
+                pedalEvents.add(
+                    PedalEvent(
+                        beatGlobal = (barStart + beatsPerBar - 0.125).coerceAtLeast(barStart + 0.5),
+                        isDown = false,
+                        pedalType = PedalType.SUSTAIN
+                    )
+                )
+            }
+        }
+
         val cleanTitle = title.substringBeforeLast('.').replace('_', ' ').replace('-', ' ').trim()
-            .ifBlank { "Offline Audio Transcription" }
+            .ifBlank { "On-Device Audio Transcription" }
 
         val prelimDoc = ScoreDocument(
             id = scoreId,
             title = cleanTitle,
-            composer = "On-Device Audio DSP",
-            genre = "Offline Audio",
+            composer = "On-Device AI Audio DSP",
+            genre = "On-Device Transcription",
             difficulty = "Custom",
             keySignature = keySignature,
             timeSignature = timeSig,
             tempoBpm = tempoBpm,
             measures = measures,
-            pedalEvents = emptyList(),
+            pedalEvents = pedalEvents,
             sourceFormat = ScoreFormat.MUSIC_XML,
             isEditable = true
         )
@@ -749,14 +828,50 @@ object PolyphonicAudioAnalyzer {
             tempoBpm = tempoBpm,
             measureCount = finalDoc.measures.size,
             noteCount = totalNotesCount,
-            pedalEventCount = 0,
-            chordProgression = emptyList(),
-            musicalAnalysis = "Đã phân tích âm thanh trực tiếp trên máy (Offline FFT/Harmonic Comb, miễn phí 100%): ${finalDoc.measures.size} ô nhịp, $totalNotesCount nốt nhạc, ${tempoBpm} BPM, giọng ${keySignature.displayName}.",
-            sourceLabel = "Offline Audio DSP (Miễn phí)",
+            pedalEventCount = finalDoc.pedalEvents.size,
+            chordProgression = chordProgression.take(16),
+            musicalAnalysis = "Đã phân tích âm thanh 100% trên thiết bị (4096-pt FFT + Harmonic Comb, không cần mạng hay token): ${finalDoc.measures.size} ô nhịp, $totalNotesCount nốt nhạc, ${tempoBpm} BPM, giọng ${keySignature.displayName}.",
+            sourceLabel = "On-Device AI Audio DSP (100% Free)",
             mediaDurationMs = durationMs,
             usedVisualKeyframes = false
         )
         return finalDoc to report
+    }
+
+    private fun inferBarChordSymbol(notes: List<ScoreNote>, keySig: KeySignature): String? {
+        val sounding = notes.filter { !it.isRest && it.pitch != null }
+        if (sounding.size < 2) return null
+        val pcs = sounding.map { it.pitch!!.midiNumber % 12 }.toSet()
+        val preferFlat = keySig.fifths < 0
+        val names = if (preferFlat) {
+            arrayOf("C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B")
+        } else {
+            arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+        }
+        val bassPc = sounding.minByOrNull { it.pitch!!.midiNumber }?.pitch?.midiNumber?.rem(12)
+        var bestLabel: String? = null
+        var bestScore = -1
+        for (root in pcs) {
+            val hasMaj3 = ((root + 4) % 12) in pcs
+            val hasMin3 = ((root + 3) % 12) in pcs
+            val has5 = ((root + 7) % 12) in pcs
+            val hasMin7 = ((root + 10) % 12) in pcs
+            val bassBonus = if (root == bassPc) 2 else 0
+            if (hasMaj3 && has5 && hasMin7 && 5 + bassBonus > bestScore) {
+                bestScore = 5 + bassBonus
+                bestLabel = "${names[root]}7"
+            } else if (hasMaj3 && has5 && 4 + bassBonus > bestScore) {
+                bestScore = 4 + bassBonus
+                bestLabel = names[root]
+            } else if (hasMin3 && has5 && 4 + bassBonus > bestScore) {
+                bestScore = 4 + bassBonus
+                bestLabel = "${names[root]}m"
+            } else if ((hasMaj3 || has5) && 2 + bassBonus > bestScore) {
+                bestScore = 2 + bassBonus
+                bestLabel = names[root]
+            }
+        }
+        return bestLabel
     }
 
     /**

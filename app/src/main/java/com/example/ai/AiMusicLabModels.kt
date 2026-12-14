@@ -4,14 +4,14 @@ import com.example.music.model.ScoreDocument
 import java.io.File
 
 /**
- * Models and state contracts for AI Music Lab:
- * - 100% On-Device Offline OMR (PDF/Image) & Polyphonic Audio DSP (FFT/Harmonic Comb)
- * - Optional Live Gemini Multimodal Video/Audio/Sheet Transcription (Firebase AI Logic)
+ * Models and state contracts for 100% On-Device AI Music Lab:
+ * - Polyphonic Audio & Video DSP (Hann FFT + Harmonic Comb + Krumhansl Key Inference)
+ * - Sheet Optical Music Recognition (Adaptive Binarization + Staff Removal + Notehead Matching)
+ * Zero Firebase, zero external tokens, zero cloud quota limits.
  */
 
 enum class TranscriptionEngineMode(val label: String, val shortLabel: String) {
-    OFFLINE_FREE("Offline trên máy (Miễn phí)", "Offline · Free"),
-    GEMINI_CLOUD("Gemini Cloud AI", "Gemini AI")
+    OFFLINE_FREE("AI On-Device (100% Free)", "On-Device AI")
 }
 
 enum class StemType(val label: String) {
@@ -103,12 +103,6 @@ sealed interface SheetConversionUiState {
     ) : SheetConversionUiState
 }
 
-interface AudioStemSeparationService {
-    val isConfigured: Boolean
-    val requiredBackendDescription: String
-    suspend fun separateStems(audioFile: File): Result<List<SeparatedStemResult>>
-}
-
 interface AudioToMidiTranscriptionService {
     val isConfigured: Boolean
     val requiredBackendDescription: String
@@ -121,42 +115,20 @@ interface PdfOmrRecognitionService {
     suspend fun recognizePdfToMusicXml(pdfFile: File): Result<ScoreDocument>
 }
 
-interface ScoreVerificationService {
-    val isConfigured: Boolean
-    val requiredBackendDescription: String
-    suspend fun verifyScoreAgainstAudio(score: ScoreDocument, audioFile: File): Result<List<VerificationIssue>>
-}
-
 class UnconfiguredBackendRegistry {
-    val stemSeparation = object : AudioStemSeparationService {
-        override val isConfigured = false
-        override val requiredBackendDescription =
-            "Requires a Python/GPU stem-separation backend (e.g., Demucs v4) via authenticated HTTPS endpoint."
-        override suspend fun separateStems(audioFile: File): Result<List<SeparatedStemResult>> =
-            Result.failure(UnsupportedOperationException(requiredBackendDescription))
-    }
-
     val audioTranscription = object : AudioToMidiTranscriptionService {
         override val isConfigured = true
         override val requiredBackendDescription =
-            "On-Device Polyphonic FFT + Harmonic Comb Engine (Miễn phí 100%) + tùy chọn Gemini Cloud AI."
+            "Chạy trực tiếp trên thiết bị: 4096-pt FFT + Harmonic Comb + nhận diện hợp âm, tempo BPM & pedal tự động."
         override suspend fun transcribeToScore(audioFile: File): Result<Pair<ScoreDocument, MusicAnalysisReport>> =
-            Result.failure(UnsupportedOperationException("Use OnDeviceAudioTranscriber or GeminiPianoTranscriber for URI transcription."))
+            Result.failure(UnsupportedOperationException("Use OnDeviceAudioTranscriber for URI transcription."))
     }
 
     val pdfOmr = object : PdfOmrRecognitionService {
         override val isConfigured = true
         override val requiredBackendDescription =
-            "On-Device Sheet OMR Engine (Staff Removal + Notehead Detection, Miễn phí 100%) + tùy chọn Gemini Cloud OMR."
+            "Quét bản nhạc PDF & ảnh sheet trực tiếp trên thiết bị (không cần mạng, không giới hạn token)."
         override suspend fun recognizePdfToMusicXml(pdfFile: File): Result<ScoreDocument> =
-            Result.failure(UnsupportedOperationException("Use OnDeviceSheetOmrEngine or GeminiPianoTranscriber.transcribeSheetFile."))
-    }
-
-    val scoreVerification = object : ScoreVerificationService {
-        override val isConfigured = false
-        override val requiredBackendDescription =
-            "Requires dynamic time-warping audio-score alignment + Gemini/ML verification service."
-        override suspend fun verifyScoreAgainstAudio(score: ScoreDocument, audioFile: File): Result<List<VerificationIssue>> =
-            Result.failure(UnsupportedOperationException(requiredBackendDescription))
+            Result.failure(UnsupportedOperationException("Use OnDeviceSheetOmrEngine for sheet transcription."))
     }
 }

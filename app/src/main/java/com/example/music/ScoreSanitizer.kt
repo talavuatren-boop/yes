@@ -30,6 +30,9 @@ object ScoreSanitizer {
         val clamped = input.mapNotNull { n ->
             if (!n.isRest && n.pitch == null) return@mapNotNull null
             val start = n.startBeatInMeasure.coerceIn(0.0, maxStart)
+            if (n.isGrace) {
+                return@mapNotNull if (start == n.startBeatInMeasure) n else n.copy(startBeatInMeasure = start)
+            }
             val maxDur = (barBeats - start).coerceAtLeast(0.125)
             if (n.durationBeats <= maxDur + 1e-6 && start == n.startBeatInMeasure) {
                 n
@@ -46,15 +49,16 @@ object ScoreSanitizer {
             }
         }
 
-        // 2. De-duplicate identical (hand, onset, pitch); keep the longest.
-        val seen = HashMap<Triple<Hand, Int, Int>, ScoreNote>()
+        // 2. De-duplicate identical (hand, onset, pitch, isGrace); keep the longest.
+        data class NoteKey(val hand: Hand, val beatSlot: Int, val midi: Int, val grace: Boolean)
+        val seen = HashMap<NoteKey, ScoreNote>()
         val rests = ArrayList<ScoreNote>()
         for (n in clamped) {
             if (n.isRest) {
                 rests.add(n)
                 continue
             }
-            val key = Triple(n.hand, (n.startBeatInMeasure * 48).roundToInt(), n.pitch!!.midiNumber)
+            val key = NoteKey(n.hand, (n.startBeatInMeasure * 48).roundToInt(), n.pitch!!.midiNumber, n.isGrace)
             val prev = seen[key]
             if (prev == null || n.durationBeats > prev.durationBeats) seen[key] = n
         }

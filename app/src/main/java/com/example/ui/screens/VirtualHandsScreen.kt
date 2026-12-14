@@ -111,7 +111,7 @@ fun VirtualHandsScreen(
     val maxEventDurationBeats = remember(events) {
         events.maxOfOrNull { it.durationBeats }?.coerceAtLeast(0.5) ?: 4.0
     }
-    val measureTimelines = remember(score) { score?.measureTimelines ?: emptyList() }
+    val measureTimelines = remember(score) { score?.playbackMeasureTimelines ?: emptyList() }
     val eventById = remember(events) { events.associateBy { it.noteId } }
 
     val transposeOffset = playbackState.transposeSemitones + playbackState.octaveShift * 12
@@ -296,23 +296,24 @@ fun VirtualHandsScreen(
                         color = if (showSettingsSheet) MuseBlue.copy(alpha = 0.22f) else StudioSurfaceElevated,
                         border = BorderStroke(
                             1.dp,
-                            if (showSettingsSheet) MuseBlue.copy(alpha = 0.6f) else StudioBorder.copy(alpha = 0.6f)
+                            if (showSettingsSheet) MuseBlue.copy(alpha = 0.6f) else StudioHairlineGold.copy(alpha = 0.65f)
                         ),
                         shape = RoundedCornerShape(50),
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
                             .clickable { showSettingsSheet = true }
+                            .minimumInteractiveComponentSize()
                             .testTag("hands_settings_button")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
                                 Icons.Outlined.Settings,
                                 contentDescription = "Hands settings",
-                                tint = if (showSettingsSheet) MuseBlueBright else StudioTextPrimary,
+                                tint = if (showSettingsSheet) MuseBlueBright else ChampagneGoldBright,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
@@ -493,8 +494,10 @@ fun VirtualHandsScreen(
                             contentColor = StudioTextPrimary
                         ),
                         shape = RoundedCornerShape(50),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("hands_prev_note")
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("hands_prev_note")
                     ) {
                         Icon(Icons.Default.SkipPrevious, null, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.width(4.dp))
@@ -508,18 +511,18 @@ fun VirtualHandsScreen(
                                 containerColor = StudioSurfaceElevated,
                                 contentColor = StudioTextPrimary
                             ),
-                            modifier = Modifier.size(38.dp)
+                            modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             Icon(Icons.Default.Replay, "Rewind", modifier = Modifier.size(18.dp))
                         }
                         FilledIconButton(
                             onClick = { playbackEngine.togglePlayPause() },
                             colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = MuseBlue,
-                                contentColor = StudioTextPrimary
+                                containerColor = ChampagneGold,
+                                contentColor = StudioBg
                             ),
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(48.dp)
                                 .testTag("hands_play_pause")
                         ) {
                             Icon(
@@ -541,8 +544,10 @@ fun VirtualHandsScreen(
                             contentColor = StudioTextPrimary
                         ),
                         shape = RoundedCornerShape(50),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("hands_next_note")
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("hands_next_note")
                     ) {
                         Text("Next", style = MaterialTheme.typography.labelMedium)
                         Spacer(Modifier.width(4.dp))

@@ -1103,6 +1103,30 @@ object SheetOmrAnalyzer {
             )
         )
 
+        val chords = ArrayList<String>()
+        val chordNames = if (preferFlat) {
+            arrayOf("C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B")
+        } else {
+            arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+        }
+        enriched.measures.forEach { m ->
+            val sounding = m.notes.filter { !it.isRest && it.pitch != null }
+            val pcs = sounding.map { it.pitch!!.midiNumber % 12 }.toSet()
+            if (pcs.size >= 2) {
+                val bassPc = sounding.minByOrNull { it.pitch!!.midiNumber }?.pitch?.midiNumber?.rem(12)
+                var best: String? = null
+                var bestScore = -1
+                for (r in pcs) {
+                    val maj = ((r + 4) % 12) in pcs && ((r + 7) % 12) in pcs
+                    val min = ((r + 3) % 12) in pcs && ((r + 7) % 12) in pcs
+                    val b = if (r == bassPc) 2 else 0
+                    if (maj && 4 + b > bestScore) { bestScore = 4 + b; best = chordNames[r] }
+                    else if (min && 4 + b > bestScore) { bestScore = 4 + b; best = "${chordNames[r]}m" }
+                }
+                if (best != null && chords.lastOrNull() != best) chords.add(best)
+            }
+        }
+
         val report = AiTranscriptionReport(
             scoreId = enriched.id,
             title = enriched.title,
@@ -1114,8 +1138,8 @@ object SheetOmrAnalyzer {
             measureCount = enriched.measures.size,
             noteCount = totalNotesCount,
             pedalEventCount = 0,
-            chordProgression = emptyList(),
-            musicalAnalysis = "Đã nhận diện trực tiếp trên máy (Offline OMR, miễn phí 100%): ${enriched.measures.size} ô nhịp, $totalNotesCount nốt nhạc, giọng ước lượng ${keySig.displayName}. Bạn có thể chỉnh sửa lại nốt bất kỳ trong Score Studio.",
+            chordProgression = chords.take(16),
+            musicalAnalysis = "Đã nhận diện trực tiếp trên máy (On-Device OMR, miễn phí 100%, không cần token): ${enriched.measures.size} ô nhịp, $totalNotesCount nốt nhạc, giọng ước lượng ${keySig.displayName}. Bạn có thể chỉnh sửa lại nốt bất kỳ trong Score Studio.",
             sourceLabel = sourceLabel,
             mediaDurationMs = 0L,
             usedVisualKeyframes = true

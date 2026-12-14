@@ -47,7 +47,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.example.ai.configureAppCheck
 import com.example.audio.PlaybackState
 import com.example.audio.SampleLoadState
 import com.example.data.repository.LoadedScoreContent
@@ -62,8 +61,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Must run immediately after super.onCreate before UI or ViewModels touch Firebase
-        configureAppCheck(this, intent)
         incomingShareUri = extractSharedMediaUri(intent)
         enableEdgeToEdge()
         setContent {
@@ -353,7 +350,7 @@ fun PianoStudioAppShell(
                         Column(modifier = Modifier.fillMaxWidth()) {
                             HorizontalDivider(
                                 thickness = 0.7.dp,
-                                color = StudioHairlineGold.copy(alpha = 0.45f)
+                                color = StudioHairlineGold.copy(alpha = 0.5f)
                             )
                             NavigationBar(
                                 containerColor = Color.Transparent,
@@ -372,7 +369,7 @@ fun PianoStudioAppShell(
                                             Icon(
                                                 imageVector = iconForDestination(dest, selected),
                                                 contentDescription = dest.label,
-                                                modifier = Modifier.size(21.dp)
+                                                modifier = Modifier.size(22.dp)
                                             )
                                         },
                                         label = {
@@ -392,7 +389,7 @@ fun PianoStudioAppShell(
                                         colors = NavigationBarItemDefaults.colors(
                                             selectedIconColor = if (isAiDest) ChampagneGoldBright else MuseBlueBright,
                                             selectedTextColor = if (isAiDest) ChampagneGoldBright else MuseBlueBright,
-                                            indicatorColor = if (isAiDest) ChampagneGold.copy(alpha = 0.2f) else MuseBlue.copy(alpha = 0.18f),
+                                            indicatorColor = if (isAiDest) ChampagneGold.copy(alpha = 0.22f) else MuseBlue.copy(alpha = 0.20f),
                                             unselectedIconColor = StudioTextMuted,
                                             unselectedTextColor = StudioTextMuted
                                         ),
@@ -405,11 +402,63 @@ fun PianoStudioAppShell(
                 }
             }
         ) { innerPadding ->
-            Box(
+            Row(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
+                if (isWideScreen && showChrome) {
+                    NavigationRail(
+                        containerColor = StudioSurface,
+                        contentColor = StudioTextPrimary,
+                        modifier = Modifier.fillMaxHeight()
+                    ) {
+                        Spacer(Modifier.height(10.dp))
+                        StudioDestination.entries.forEach { dest ->
+                            val selected = currentRoute == dest.route
+                            val isAiDest = dest == StudioDestination.AI_LAB
+                            val tabLabel = when (dest) {
+                                StudioDestination.LIBRARY -> "Home"
+                                StudioDestination.STUDIO -> "Score"
+                                StudioDestination.PLAYER -> "Player"
+                                StudioDestination.HANDS -> "Hands"
+                                StudioDestination.AI_LAB -> "AI Lab"
+                            }
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { navigateTo(dest) },
+                                icon = {
+                                    Icon(
+                                        imageVector = iconForDestination(dest, selected),
+                                        contentDescription = tabLabel,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = tabLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1
+                                    )
+                                },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = if (isAiDest) ChampagneGoldBright else MuseBlueBright,
+                                    selectedTextColor = if (isAiDest) ChampagneGoldBright else MuseBlueBright,
+                                    indicatorColor = if (isAiDest) ChampagneGold.copy(alpha = 0.22f) else MuseBlue.copy(alpha = 0.20f),
+                                    unselectedIconColor = StudioTextMuted,
+                                    unselectedTextColor = StudioTextMuted
+                                ),
+                                modifier = Modifier.testTag("rail_${dest.route}")
+                            )
+                        }
+                    }
+                    VerticalDivider(thickness = 0.7.dp, color = StudioHairlineGold.copy(alpha = 0.4f))
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                ) {
                 NavHost(
                     navController = navController,
                     startDestination = StudioDestination.LIBRARY.route,
@@ -569,6 +618,7 @@ fun PianoStudioAppShell(
                         )
                     }
                 }
+                }
             }
         }
     }
@@ -637,53 +687,22 @@ private fun MuseScoreTopWorkspaceBar(
                 }
 
                 if (isWideScreen) {
-                    Text(
-                        text = "Piano Studio",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = StudioTextPrimary,
-                        fontWeight = FontWeight.Bold
-                    )
-                    VerticalDivider(modifier = Modifier.height(18.dp), color = StudioHairlineGold.copy(alpha = 0.65f))
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        StudioDestination.entries.forEach { dest ->
-                            val selected = currentRoute == dest.route
-                            val isAiDest = dest == StudioDestination.AI_LAB
-                            val tabLabel = when (dest) {
-                                StudioDestination.LIBRARY -> "Home"
-                                StudioDestination.STUDIO -> "Score"
-                                StudioDestination.PLAYER -> "Player"
-                                StudioDestination.HANDS -> "Hands"
-                                StudioDestination.AI_LAB -> "AI Lab"
-                            }
-                            val activeAccent = if (isAiDest) ChampagneGoldBright else MuseBlueBright
-                            val activeBg = if (isAiDest) ChampagneGoldContainer else MuseBlue.copy(alpha = 0.18f)
-                            Surface(
-                                color = if (selected) activeBg else Color.Transparent,
-                                shape = RoundedCornerShape(50),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable { onNavigate(dest) }
-                                    .testTag("rail_${dest.route}")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = iconForDestination(dest, selected),
-                                        contentDescription = tabLabel,
-                                        tint = if (selected) activeAccent else StudioTextSecondary,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Text(
-                                        text = tabLabel,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (selected) activeAccent else StudioTextSecondary
-                                    )
-                                }
-                            }
-                        }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Piano Studio · $activeScoreTitle",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = StudioTextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Concert Atelier · ${playbackState.effectiveBpm} BPM",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ChampagneGoldBright.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 } else {
                     Column(modifier = Modifier.weight(1f)) {

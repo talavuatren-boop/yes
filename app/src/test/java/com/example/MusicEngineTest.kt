@@ -625,26 +625,26 @@ class MusicEngineTest {
     }
 
     @Test
-    fun `online sheet repository extracts mutopia files, subdirs, and github fallback paths`() {
+    fun `online sheet repository exposes ready-to-play sheets only and parses github paths`() {
         val repo = com.example.data.repository.OnlineSheetRepository()
-        val catalog = repo.getVerifiedMutopiaCatalog()
-        assertTrue(catalog.any { it.format == com.example.data.repository.OnlineItemFormat.MIDI })
-        assertTrue(catalog.any { it.format == com.example.data.repository.OnlineItemFormat.PDF })
-        assertTrue(catalog.all { it.downloadUrl.startsWith("https://") })
+        val mutopiaCatalog = repo.getVerifiedMutopiaCatalog()
+        assertTrue(mutopiaCatalog.isNotEmpty())
+        assertTrue(mutopiaCatalog.all { it.format == com.example.data.repository.OnlineItemFormat.MIDI })
+        assertTrue(mutopiaCatalog.all { it.downloadUrl.startsWith("https://") })
+
+        val readyCatalog = repo.getReadyCatalog()
+        assertTrue(readyCatalog.any { it.format == com.example.data.repository.OnlineItemFormat.MUSIC_XML })
+        assertTrue(readyCatalog.any { it.format == com.example.data.repository.OnlineItemFormat.MIDI })
+        assertTrue(readyCatalog.none { it.downloadUrl.lowercase().endsWith(".pdf") })
 
         val dirHtml = """
             <html><body>
               <a href="../">Parent Directory</a>
               <a href="fur_elise-let.pdf">Letter</a>
-              <a href="fur_elise-a4.pdf">A4</a>
               <a href="fur_elise.mid">MIDI</a>
               <a href="sub_piece/">sub_piece/</a>
             </body></html>
         """.trimIndent()
-        assertEquals(
-            "https://www.mutopiaproject.org/ftp/BeethovenLv/WoO59/fur_elise-a4.pdf",
-            repo.extractPreferredFileUrlFromHtml("https://www.mutopiaproject.org/ftp/BeethovenLv/WoO59/", dirHtml, ".pdf", "elise")
-        )
         assertEquals(
             "https://www.mutopiaproject.org/ftp/BeethovenLv/WoO59/fur_elise.mid",
             repo.extractPreferredFileUrlFromHtml("https://www.mutopiaproject.org/ftp/BeethovenLv/WoO59/", dirHtml, ".mid", "elise")
@@ -656,11 +656,13 @@ class MusicEngineTest {
 
         val ghHtml = """
             <a href="/musetrainer/library/blob/master/Bach/Minuet%20in%20G.musicxml">Minuet</a>
+            <a href="/musetrainer/library/blob/master/Docs/Manual.pdf">Manual</a>
             <script>{"path":"Chopin/Waltz.mxl"}</script>
         """.trimIndent()
         val ghPaths = repo.extractScorePathsFromGitHubHtml(ghHtml)
         assertTrue(ghPaths.contains("Bach/Minuet in G.musicxml"))
         assertTrue(ghPaths.contains("Chopin/Waltz.mxl"))
+        assertFalse(ghPaths.any { it.endsWith(".pdf", ignoreCase = true) })
     }
 
     @Test
@@ -776,5 +778,88 @@ class MusicEngineTest {
         assertTrue("Expected C4 (60) in $detectedMidis", 60 in detectedMidis)
         assertTrue("Expected E4 (64) in $detectedMidis", 64 in detectedMidis)
         assertTrue("Expected G4 (67) in $detectedMidis", 67 in detectedMidis)
+    }
+
+    @Test
+    fun `bundled scores expand repeats and voltas cleanly for turkish march, fur elise, and minuet`() {
+        val assetDir = listOf(
+            File("src/main/assets/scores"),
+            File("app/src/main/assets/scores")
+        ).firstOrNull { it.exists() } ?: error("Could not locate assets/scores directory")
+
+        val turkish = MusicXmlParser.parseBytes(File(assetDir, "turkish_march.musicxml").readBytes(), "turkish_march.musicxml")
+        val turkishSeq = turkish.playbackSegments.map { it.writtenMeasureIndex }
+        assertTrue("Turkish March must expand repeats", turkishSeq.size > turkish.measures.size)
+        // Opening section (measures 0..8) plays twice before measure 9 (measure 10)
+        assertEquals((0..8).toList() + (0..8).toList() + listOf(9), turkishSeq.take(19))
+
+        val furElise = MusicXmlParser.parseBytes(File(assetDir, "fur_elise.musicxml").readBytes(), "fur_elise.musicxml")
+        val eliseSeq = furElise.playbackSegments.map { it.writtenMeasureIndex }
+        assertTrue("Für Elise must expand opening repeat with voltas", eliseSeq.size > furElise.measures.size)
+        // Measure 1 (idx 0) is the pickup; forward repeat starts at measure 2 (idx 1).
+        // Pass 1 plays 0..8 (volta 1), Pass 2 repeats 1..7 then skips to volta 2 (idx 9).
+        assertEquals((0..8).toList() + (1..7).toList() + listOf(9), eliseSeq.take(17))
+
+        val minuet = MusicXmlParser.parseBytes(File(assetDir, "minuet_in_g.musicxml").readBytes(), "minuet_in_g.musicxml")
+        assertEquals(32, minuet.measures.size)
+        assertEquals(64, minuet.playbackSegments.size)
+    }
+
+    @Test
+    fun `musicxml roundtrip and cursor mapping preserve repeats, voltas, and grace notes`() {
+        val m1 = ScoreMeasure(
+            number = 1,
+            repeatStart = true,
+            notes = listOf(
+                ScoreNote("g1", Pitch('B', 0, 4), false, Hand.RIGHT, 1, 1, 0.0, 0.0, NoteType.SIXTEENTH, isGrace = true),
+                ScoreNote("n1", Pitch('C', 0, 5), false, Hand.RIGHT, 1, 1, 0.0, 4.0, NoteType.WHOLE),
+                ScoreNote("b1", Pitch('C', 0, 3), false, Hand.LEFT, 2, 2, 0.0, 4.0, NoteType.WHOLE)
+            )
+        )
+        val m2 = ScoreMeasure(
+            number = 2,
+            repeatEnd = true,
+            endingNumbers = listOf(1),
+            endingStop = true,
+            notes = listOf(
+                ScoreNote("n2", Pitch('D', 0, 5), false, Hand.RIGHT, 1, 1, 0.0, 4.0, NoteType.WHOLE),
+                ScoreNote("b2", Pitch('G', 0, 2), false, Hand.LEFT, 2, 2, 0.0, 4.0, NoteType.WHOLE)
+            )
+        )
+        val m3 = ScoreMeasure(
+            number = 3,
+            endingNumbers = listOf(2),
+            endingStop = true,
+            navigationMarker = "Fine",
+            notes = listOf(
+                ScoreNote("n3", Pitch('E', 0, 5), false, Hand.RIGHT, 1, 1, 0.0, 4.0, NoteType.WHOLE),
+                ScoreNote("b3", Pitch('C', 0, 3), false, Hand.LEFT, 2, 2, 0.0, 4.0, NoteType.WHOLE)
+            )
+        )
+        val doc = ScoreDocument(
+            id = "repeat_roundtrip",
+            title = "Repeat Study",
+            composer = "Tester",
+            measures = listOf(m1, m2, m3)
+        )
+
+        val xml = MusicXmlSerializer.serialize(doc)
+        val parsed = MusicXmlParser.parseXmlString(xml, doc.id)
+
+        assertTrue(parsed.measures[0].repeatStart)
+        assertTrue(parsed.measures[0].notes.any { it.isGrace })
+        assertTrue(parsed.measures[1].repeatEnd)
+        assertEquals(listOf(1), parsed.measures[1].endingNumbers)
+        assertEquals(listOf(2), parsed.measures[2].endingNumbers)
+        assertEquals("Fine", parsed.measures[2].navigationMarker)
+
+        // Pass 1: m1 (beat 0..4), m2 (beat 4..8); Pass 2: m1 (beat 8..12), m3 (beat 12..16)
+        assertEquals(listOf(0, 1, 0, 2), parsed.playbackSegments.map { it.writtenMeasureIndex })
+
+        val plan = NotationLayoutEngine.layout(parsed, measuresPerSystem = 4)
+        assertEquals(0, plan.cursorPositionAtBeat(1.0)?.measureIndex)
+        assertEquals(1, plan.cursorPositionAtBeat(5.0)?.measureIndex)
+        assertEquals(0, plan.cursorPositionAtBeat(9.0)?.measureIndex)
+        assertEquals(2, plan.cursorPositionAtBeat(13.0)?.measureIndex)
     }
 }

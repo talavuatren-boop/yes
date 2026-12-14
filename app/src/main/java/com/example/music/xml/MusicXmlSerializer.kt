@@ -25,8 +25,24 @@ object MusicXmlSerializer {
         val timelines = score.measureTimelines
         var activeTime = score.timeSignature
         score.measures.forEachIndexed { index, measure ->
+            val prevMeasure = score.measures.getOrNull(index - 1)
+            val nextMeasure = score.measures.getOrNull(index + 1)
             val mStartBeat = timelines.getOrNull(index)?.startBeatGlobal ?: 0.0
             sb.appendLine("""    <measure number="${measure.number}">""")
+
+            val startEndingHere = measure.endingNumbers.isNotEmpty() &&
+                (prevMeasure == null || prevMeasure.endingStop || prevMeasure.endingNumbers != measure.endingNumbers)
+            if (measure.repeatStart || startEndingHere) {
+                sb.appendLine("""      <barline location="left">""")
+                if (measure.repeatStart) {
+                    sb.appendLine("""        <repeat direction="forward"/>""")
+                }
+                if (startEndingHere) {
+                    sb.appendLine("""        <ending number="${measure.endingNumbers.joinToString(",")}" type="start"/>""")
+                }
+                sb.appendLine("""      </barline>""")
+            }
+
             val emitAttributes = index == 0 || measure.keySignature != null || measure.timeSignature != null
             if (emitAttributes) {
                 sb.appendLine("""      <attributes>""")
@@ -53,6 +69,9 @@ object MusicXmlSerializer {
             val tempo = measure.tempoBpm ?: if (index == 0) score.tempoBpm else null
             if (tempo != null) {
                 sb.appendLine("""      <direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>$tempo</per-minute></metronome></direction-type><sound tempo="$tempo"/></direction>""")
+            }
+            if (!measure.navigationMarker.isNullOrBlank()) {
+                sb.appendLine("""      <direction placement="above"><direction-type><words font-style="italic">${escapeXml(measure.navigationMarker)}</words></direction-type></direction>""")
             }
 
             val mDur = activeTime.measureQuarterBeats
@@ -87,6 +106,21 @@ object MusicXmlSerializer {
                 appendStaffNotes(sb, leftNotes, staff = 2, voice = 2, measureTicks = measureTicks)
             }
 
+            val stopEndingHere = measure.endingNumbers.isNotEmpty() &&
+                (measure.endingStop || nextMeasure == null || nextMeasure.endingNumbers != measure.endingNumbers)
+            if (stopEndingHere || measure.repeatEnd) {
+                sb.appendLine("""      <barline location="right">""")
+                if (stopEndingHere) {
+                    val stopType = if (measure.repeatEnd) "stop" else "discontinue"
+                    sb.appendLine("""        <ending number="${measure.endingNumbers.joinToString(",")}" type="$stopType"/>""")
+                }
+                if (measure.repeatEnd) {
+                    val timesAttr = if (measure.repeatTimes > 2) """ times="${measure.repeatTimes}"""" else ""
+                    sb.appendLine("""        <repeat direction="backward"$timesAttr/>""")
+                }
+                sb.appendLine("""      </barline>""")
+            }
+
             sb.appendLine("""    </measure>""")
         }
 
@@ -103,13 +137,13 @@ object MusicXmlSerializer {
         measureTicks: Int
     ) {
         if (notes.isEmpty()) return
-        val sorted = notes.sortedBy { it.startBeatInMeasure }
+        val sorted = notes.sortedWith(compareBy({ it.startBeatInMeasure }, { if (it.isGrace) 0 else 1 }))
         var cursorTicks = 0
         var lastStartTicks = -1
 
         for (note in sorted) {
             val startTicks = (note.startBeatInMeasure * DIVISIONS).roundToInt().coerceIn(0, measureTicks)
-            val isChord = startTicks == lastStartTicks && !note.isRest
+            val isChord = startTicks == lastStartTicks && !note.isRest && !note.isGrace
             if (!isChord && startTicks > cursorTicks) {
                 val gap = startTicks - cursorTicks
                 sb.appendLine("""      <forward><duration>$gap</duration></forward>""")
@@ -118,6 +152,7 @@ object MusicXmlSerializer {
             val durTicks = (note.durationBeats * DIVISIONS).roundToInt().coerceAtLeast(1)
 
             sb.appendLine("""      <note>""")
+            if (note.isGrace) sb.appendLine("""        <grace slash="yes"/>""")
             if (isChord) sb.appendLine("""        <chord/>""")
             if (note.isRest || note.pitch == null) {
                 sb.appendLine("""        <rest/>""")
@@ -130,12 +165,14 @@ object MusicXmlSerializer {
                 sb.appendLine("""          <octave>${note.pitch.octave}</octave>""")
                 sb.appendLine("""        </pitch>""")
             }
-            sb.appendLine("""        <duration>$durTicks</duration>""")
+            if (!note.isGrace) {
+                sb.appendLine("""        <duration>$durTicks</duration>""")
+            }
             if (note.tieStop) sb.appendLine("""        <tie type="stop"/>""")
             if (note.tieStart) sb.appendLine("""        <tie type="start"/>""")
             sb.appendLine("""        <voice>$voice</voice>""")
-            sb.appendLine("""        <type>${note.noteType.xmlName}</type>""")
-            if (note.dotted) sb.appendLine("""        <dot/>""")
+            sb.appendLine("""        <type>${if (note.isGrace) "eighth" else note.noteType.xmlName}</type>""")
+            if (note.dotted && !note.isGrace) sb.appendLine("""        <dot/>""")
             val accText = when (note.accidental) {
                 Accidental.SHARP -> "sharp"
                 Accidental.FLAT -> "flat"
@@ -151,7 +188,7 @@ object MusicXmlSerializer {
             }
             sb.appendLine("""      </note>""")
 
-            if (!isChord) {
+            if (!isChord && !note.isGrace) {
                 lastStartTicks = startTicks
                 cursorTicks = (startTicks + durTicks).coerceAtMost(measureTicks)
             }

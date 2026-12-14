@@ -18,6 +18,8 @@ private val PianoStudioDarkColorScheme = darkColorScheme(
     onSecondaryContainer = ChampagneGoldBright,
     tertiary = AccentIceBlue,
     onTertiary = StudioBg,
+    tertiaryContainer = AccentCobaltContainer,
+    onTertiaryContainer = AccentIceBlue,
     background = StudioBg,
     onBackground = StudioTextPrimary,
     surface = StudioSurface,
@@ -28,10 +30,13 @@ private val PianoStudioDarkColorScheme = darkColorScheme(
     surfaceContainerLow = StudioSurface,
     surfaceContainer = StudioSurfaceElevated,
     surfaceContainerHigh = StudioSurfaceHighest,
+    surfaceContainerHighest = StudioSurfaceHighest,
     outline = StudioBorder,
     outlineVariant = StudioBorder.copy(alpha = 0.55f),
     error = StudioError,
-    onError = StudioBg
+    onError = StudioBg,
+    errorContainer = StudioErrorSurface,
+    onErrorContainer = StudioError
 )
 
 val StudioShapes = Shapes(

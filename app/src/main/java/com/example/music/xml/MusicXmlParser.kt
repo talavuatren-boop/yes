@@ -135,6 +135,7 @@ object MusicXmlParser {
             var currentDivisions = 1
             var currentStaves = 1
             var activeKey = globalKey
+            var openEndingNumbers: List<Int> = emptyList()
 
             partEl.childElements("measure").forEachIndexed { mIdx, measureEl ->
                 val numStr = measureEl.getAttribute("number")
@@ -145,6 +146,11 @@ object MusicXmlParser {
                     measureMetaMap[measureNum] = MeasureMeta()
                 } else {
                     measureMetaMap[measureNum]?.keySignature?.let { activeKey = it }
+                }
+                if (partIndex == 0 && openEndingNumbers.isNotEmpty()) {
+                    measureMetaMap[measureNum]?.let { meta ->
+                        if (meta.endingNumbers.isEmpty()) meta.endingNumbers = openEndingNumbers
+                    }
                 }
 
                 var cursorTicks = 0
@@ -241,8 +247,9 @@ object MusicXmlParser {
                                     }
                                 }
                             } else {
-                                // Check <words> for pedal text markings (Ped., *, Sost., una corda, tre corde)
-                                val wordsText = dirTypeEl?.firstChildElement("words")?.textContent?.trim()?.lowercase().orEmpty()
+                                // Check <words> for pedal text markings or navigation markers
+                                val rawWords = dirTypeEl?.firstChildElement("words")?.textContent?.trim().orEmpty()
+                                val wordsText = rawWords.lowercase()
                                 when {
                                     wordsText.contains("una corda") || wordsText.contains("con sordino") ->
                                         rawPedals.add(RawPedal(measureNum, dirBeat, isDown = true, PedalType.UNA_CORDA))
@@ -254,6 +261,58 @@ object MusicXmlParser {
                                         rawPedals.add(RawPedal(measureNum, dirBeat, isDown = true, PedalType.SUSTAIN))
                                     wordsText == "*" ->
                                         rawPedals.add(RawPedal(measureNum, dirBeat, isDown = false, PedalType.SUSTAIN))
+                                    wordsText.contains("d.c. al fine") ->
+                                        measureMetaMap[measureNum]?.navigationMarker = "D.C. al Fine"
+                                    wordsText.contains("d.c. al coda") ->
+                                        measureMetaMap[measureNum]?.navigationMarker = "D.C. al Coda"
+                                    wordsText.contains("d.s. al fine") ->
+                                        measureMetaMap[measureNum]?.navigationMarker = "D.S. al Fine"
+                                    wordsText.contains("d.s. al coda") ->
+                                        measureMetaMap[measureNum]?.navigationMarker = "D.S. al Coda"
+                                    wordsText == "fine" ->
+                                        measureMetaMap[measureNum]?.navigationMarker = "Fine"
+                                    wordsText == "da capo" ->
+                                        measureMetaMap[measureNum]?.navigationMarker = "D.C. al Fine"
+                                }
+                                if (dirTypeEl?.firstChildElement("segno") != null && measureMetaMap[measureNum]?.navigationMarker == null) {
+                                    measureMetaMap[measureNum]?.navigationMarker = "Segno"
+                                }
+                                if (dirTypeEl?.firstChildElement("coda") != null && measureMetaMap[measureNum]?.navigationMarker == null) {
+                                    measureMetaMap[measureNum]?.navigationMarker = "Coda"
+                                }
+                            }
+                        }
+                        "barline" -> {
+                            el.firstChildElement("repeat")?.let { repEl ->
+                                when (repEl.getAttribute("direction").lowercase()) {
+                                    "forward" -> measureMetaMap[measureNum]?.repeatStart = true
+                                    "backward" -> {
+                                        measureMetaMap[measureNum]?.repeatEnd = true
+                                        val times = repEl.getAttribute("times").toIntOrNull()?.coerceIn(2, 16) ?: 2
+                                        measureMetaMap[measureNum]?.repeatTimes = times
+                                    }
+                                }
+                            }
+                            el.firstChildElement("ending")?.let { endEl ->
+                                val nums = endEl.getAttribute("number")
+                                    .split(',')
+                                    .mapNotNull { it.trim().toIntOrNull() }
+                                    .distinct()
+                                    .sorted()
+                                when (endEl.getAttribute("type").lowercase()) {
+                                    "start" -> {
+                                        val resolved = nums.ifEmpty { listOf(1) }
+                                        measureMetaMap[measureNum]?.endingNumbers = resolved
+                                        openEndingNumbers = resolved
+                                    }
+                                    "stop", "discontinue" -> {
+                                        val resolved = nums.ifEmpty { openEndingNumbers }
+                                        if (resolved.isNotEmpty()) {
+                                            measureMetaMap[measureNum]?.endingNumbers = resolved
+                                        }
+                                        measureMetaMap[measureNum]?.endingStop = true
+                                        openEndingNumbers = emptyList()
+                                    }
                                 }
                             }
                         }
@@ -365,7 +424,8 @@ object MusicXmlParser {
                                     tieStart = tieStart,
                                     tieStop = tieStop,
                                     chordWithPrevious = isChord,
-                                    finger = finger
+                                    finger = finger,
+                                    isGrace = isGrace
                                 )
                             )
                         }
@@ -392,7 +452,13 @@ object MusicXmlParser {
                 notes = notes.sortedWith(compareBy({ it.startBeatInMeasure }, { it.staff }, { -(it.pitch?.midiNumber ?: 0) })),
                 keySignature = meta?.keySignature,
                 timeSignature = meta?.timeSignature,
-                tempoBpm = meta?.tempoBpm
+                tempoBpm = meta?.tempoBpm,
+                repeatStart = meta?.repeatStart ?: false,
+                repeatEnd = meta?.repeatEnd ?: false,
+                repeatTimes = meta?.repeatTimes ?: 2,
+                endingNumbers = meta?.endingNumbers ?: emptyList(),
+                endingStop = meta?.endingStop ?: false,
+                navigationMarker = meta?.navigationMarker
             )
         }.ifEmpty {
             listOf(
@@ -483,7 +549,13 @@ object MusicXmlParser {
     private data class MeasureMeta(
         var keySignature: KeySignature? = null,
         var timeSignature: TimeSignature? = null,
-        var tempoBpm: Int? = null
+        var tempoBpm: Int? = null,
+        var repeatStart: Boolean = false,
+        var repeatEnd: Boolean = false,
+        var repeatTimes: Int = 2,
+        var endingNumbers: List<Int> = emptyList(),
+        var endingStop: Boolean = false,
+        var navigationMarker: String? = null
     )
 
     private data class RawPedal(

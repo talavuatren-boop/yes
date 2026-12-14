@@ -191,9 +191,10 @@ fun PianoPlayerScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
                                 .clickable(onClick = onNavigateToScore)
+                                .minimumInteractiveComponentSize()
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
@@ -217,10 +218,11 @@ fun PianoPlayerScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
                                 .clickable { showSettingsSheet = true }
+                                .minimumInteractiveComponentSize()
                                 .testTag("audio_settings_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
@@ -318,9 +320,9 @@ fun PianoPlayerScreen(
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                Color(0xFF931B29),
-                                Color(0xFF560C15),
-                                Color(0xFF180306)
+                                VelvetCrimsonTop,
+                                VelvetCrimsonMid,
+                                VelvetCrimsonBottom
                             )
                         )
                     )
@@ -794,7 +796,7 @@ fun WaterfallCanvas(
     val maxEventDuration = remember(events) {
         (events.maxOfOrNull { it.durationBeats } ?: 4.0).coerceAtLeast(1.0)
     }
-    val measureTimelines = remember(score) { score?.measureTimelines ?: emptyList() }
+    val measureTimelines = remember(score) { score?.playbackMeasureTimelines ?: emptyList() }
     val measureLabels = remember(measureTimelines) {
         Array(measureTimelines.size) { idx -> "M.${measureTimelines[idx].measureNumber}" }
     }
@@ -1169,7 +1171,7 @@ fun InteractivePianoKeyboard(
 
     Canvas(
         modifier = modifier
-            .background(Color(0xFF07090F))
+            .background(StudioKeybedBg)
             .pointerInput(keys) {
                 awaitPointerEventScope {
                     while (true) {
@@ -1401,13 +1403,14 @@ private fun WaterfallTransportFooter(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
                             .clickable { playbackEngine.setSustainPedal(!playbackState.sustainPedal) }
+                            .minimumInteractiveComponentSize()
                     ) {
                         Text(
                             text = if (playbackState.fullPedalPiece) "Full Ped." else "Ped.",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = if (sustainOn) ChampagneGoldBright else StudioTextSecondary,
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         )
                     }
 
@@ -1421,7 +1424,7 @@ private fun WaterfallTransportFooter(
                                 containerColor = StudioSurfaceElevated,
                                 contentColor = StudioTextPrimary
                             ),
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             Icon(Icons.Filled.FastRewind, "Rewind", modifier = Modifier.size(18.dp))
                         }
@@ -1433,7 +1436,7 @@ private fun WaterfallTransportFooter(
                                 contentColor = StudioBg
                             ),
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(48.dp)
                                 .testTag("waterfall_play_pause_button")
                         ) {
                             Icon(
@@ -1449,7 +1452,7 @@ private fun WaterfallTransportFooter(
                                 containerColor = StudioSurfaceElevated,
                                 contentColor = StudioTextPrimary
                             ),
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             Icon(Icons.Filled.Stop, "Stop", modifier = Modifier.size(18.dp))
                         }
@@ -1457,28 +1460,28 @@ private fun WaterfallTransportFooter(
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         IconButton(
                             onClick = { playbackEngine.setMetronomeEnabled(!playbackState.metronomeEnabled) },
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             Icon(
                                 Icons.Outlined.Timer,
                                 contentDescription = "Metronome",
                                 tint = if (playbackState.metronomeEnabled) ChampagneGoldBright else StudioTextMuted,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                         IconButton(
                             onClick = onOpenLoopDialog,
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             Icon(
                                 Icons.Outlined.Repeat,
                                 contentDescription = "Loop",
                                 tint = if (playbackState.loopEnabled) MuseBlueBright else StudioTextMuted,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }

@@ -232,7 +232,8 @@ data class ScoreNote(
     val tieStop: Boolean = false,
     val chordWithPrevious: Boolean = false,
     val finger: Int? = null,
-    val velocity: Int = 84
+    val velocity: Int = 84,
+    val isGrace: Boolean = false
 )
 
 data class ScoreMeasure(
@@ -240,7 +241,13 @@ data class ScoreMeasure(
     val notes: List<ScoreNote>,
     val keySignature: KeySignature? = null,
     val timeSignature: TimeSignature? = null,
-    val tempoBpm: Int? = null
+    val tempoBpm: Int? = null,
+    val repeatStart: Boolean = false,
+    val repeatEnd: Boolean = false,
+    val repeatTimes: Int = 2,
+    val endingNumbers: List<Int> = emptyList(),
+    val endingStop: Boolean = false,
+    val navigationMarker: String? = null
 )
 
 data class PlaybackNoteEvent(
@@ -252,7 +259,8 @@ data class PlaybackNoteEvent(
     val velocity: Int,
     val measureIndex: Int,
     val pitchLabel: String,
-    val finger: Int? = null
+    val finger: Int? = null,
+    val playbackInstanceId: String = noteId
 )
 
 data class MeasureTimeline(
@@ -263,6 +271,17 @@ data class MeasureTimeline(
     val tempoBpm: Int,
     val timeSignature: TimeSignature,
     val keySignature: KeySignature
+)
+
+data class PlaybackSegment(
+    val writtenMeasureIndex: Int,
+    val measureNumber: Int,
+    val startBeatGlobal: Double,
+    val durationBeats: Double,
+    val tempoBpm: Int,
+    val timeSignature: TimeSignature,
+    val keySignature: KeySignature,
+    val passNumber: Int = 1
 )
 
 enum class PedalType(val ccNumber: Int, val label: String, val startMark: String, val stopMark: String) {
@@ -292,6 +311,9 @@ data class ScoreDocument(
     val isEditable: Boolean = true,
     val pageCount: Int = 1
 ) {
+    /**
+     * Written 1-to-1 measure timeline used for engraving layout, MusicXML serialization, and written offsets.
+     */
     val measureTimelines: List<MeasureTimeline> by lazy {
         var cursorBeat = 0.0
         var activeTime = timeSignature
@@ -316,29 +338,175 @@ data class ScoreDocument(
         }
     }
 
+    /**
+     * Performed timeline expanding forward/backward repeat barlines, [1./[2. volta brackets,
+     * and D.C. al Fine markers cleanly with infinite-loop protection.
+     */
+    val playbackSegments: List<PlaybackSegment> by lazy {
+        if (measures.isEmpty()) return@lazy emptyList()
+        val written = measureTimelines
+        val hasRepeatsOrNav = measures.any {
+            it.repeatEnd || it.endingNumbers.isNotEmpty() || !it.navigationMarker.isNullOrBlank()
+        }
+        if (!hasRepeatsOrNav) {
+            return@lazy written.map { tl ->
+                PlaybackSegment(
+                    writtenMeasureIndex = tl.measureIndex,
+                    measureNumber = tl.measureNumber,
+                    startBeatGlobal = tl.startBeatGlobal,
+                    durationBeats = tl.durationBeats,
+                    tempoBpm = tl.tempoBpm,
+                    timeSignature = tl.timeSignature,
+                    keySignature = tl.keySignature,
+                    passNumber = 1
+                )
+            }
+        }
+
+        val out = ArrayList<PlaybackSegment>(measures.size * 2)
+        val repeatPassesDone = HashMap<Int, Int>()
+        var repeatStartIdx = 0
+        var currentPass = 1
+        var daCapoTriggered = false
+        var beatCursor = 0.0
+        var idx = 0
+        val maxSegments = maxOf(64, measures.size * 6)
+
+        while (idx in measures.indices && out.size < maxSegments) {
+            val m = measures[idx]
+            val tl = written[idx]
+
+            if (m.repeatStart && !daCapoTriggered) {
+                repeatStartIdx = idx
+            }
+
+            if (!daCapoTriggered && m.endingNumbers.isNotEmpty() && currentPass !in m.endingNumbers) {
+                idx++
+                continue
+            }
+
+            out.add(
+                PlaybackSegment(
+                    writtenMeasureIndex = idx,
+                    measureNumber = m.number,
+                    startBeatGlobal = beatCursor,
+                    durationBeats = tl.durationBeats,
+                    tempoBpm = tl.tempoBpm,
+                    timeSignature = tl.timeSignature,
+                    keySignature = tl.keySignature,
+                    passNumber = currentPass
+                )
+            )
+            beatCursor += tl.durationBeats
+
+            val nav = m.navigationMarker?.trim().orEmpty()
+            if (daCapoTriggered && nav.equals("Fine", ignoreCase = true)) {
+                break
+            }
+            if (!daCapoTriggered && nav.contains("D.C.", ignoreCase = true)) {
+                daCapoTriggered = true
+                currentPass = 1
+                repeatStartIdx = 0
+                idx = 0
+                continue
+            }
+
+            if (!daCapoTriggered && m.repeatEnd) {
+                val done = repeatPassesDone[idx] ?: 0
+                val needed = (m.repeatTimes.coerceIn(2, 8)) - 1
+                if (done < needed) {
+                    repeatPassesDone[idx] = done + 1
+                    currentPass = done + 2
+                    idx = repeatStartIdx.coerceIn(0, measures.lastIndex)
+                    continue
+                } else {
+                    currentPass = 1
+                    repeatStartIdx = (idx + 1).coerceAtMost(measures.size)
+                }
+            } else if (m.endingNumbers.isNotEmpty()) {
+                val nextEnding = measures.getOrNull(idx + 1)?.endingNumbers.orEmpty()
+                if (m.endingStop || nextEnding != m.endingNumbers) {
+                    currentPass = 1
+                    if (!m.repeatEnd) {
+                        repeatStartIdx = (idx + 1).coerceAtMost(measures.size)
+                    }
+                }
+            }
+
+            idx++
+        }
+        out
+    }
+
+    val playbackMeasureTimelines: List<MeasureTimeline> by lazy {
+        playbackSegments.map { seg ->
+            MeasureTimeline(
+                measureIndex = seg.writtenMeasureIndex,
+                measureNumber = seg.measureNumber,
+                startBeatGlobal = seg.startBeatGlobal,
+                durationBeats = seg.durationBeats,
+                tempoBpm = seg.tempoBpm,
+                timeSignature = seg.timeSignature,
+                keySignature = seg.keySignature
+            )
+        }
+    }
+
     val totalBeats: Double by lazy {
-        measureTimelines.sumOf { it.durationBeats }.coerceAtLeast(4.0)
+        playbackSegments.sumOf { it.durationBeats }.coerceAtLeast(4.0)
+    }
+
+    val performedPedalEvents: List<PedalEvent> by lazy {
+        if (pedalEvents.isEmpty() || measures.isEmpty()) return@lazy pedalEvents
+        val segs = playbackSegments
+        if (segs.size == measures.size && segs.indices.all { segs[it].writtenMeasureIndex == it }) {
+            return@lazy pedalEvents
+        }
+        val written = measureTimelines
+        val segsByMeasure = segs.groupBy { it.writtenMeasureIndex }
+        val expanded = ArrayList<PedalEvent>(pedalEvents.size * 2)
+        for (ped in pedalEvents) {
+            val wIdx = written.indexOfLast { it.startBeatGlobal <= ped.beatGlobal + 1e-6 }.coerceAtLeast(0)
+            val wTl = written.getOrNull(wIdx) ?: continue
+            val localOffset = (ped.beatGlobal - wTl.startBeatGlobal).coerceAtLeast(0.0)
+            segsByMeasure[wIdx].orEmpty().forEach { seg ->
+                expanded.add(ped.copy(beatGlobal = seg.startBeatGlobal + localOffset))
+            }
+        }
+        expanded.sortedWith(compareBy({ it.beatGlobal }, { if (it.isDown) 1 else 0 }))
     }
 
     val playbackEvents: List<PlaybackNoteEvent> by lazy {
-        val timelines = measureTimelines
+        val segs = playbackSegments
         val events = mutableListOf<PlaybackNoteEvent>()
         val openTies = mutableMapOf<Pair<Int, Hand>, MutableList<PlaybackNoteEvent>>()
+        var prevWrittenIdx = -1
 
-        measures.forEachIndexed { mIdx, measure ->
-            val mStart = timelines.getOrNull(mIdx)?.startBeatGlobal ?: 0.0
+        segs.forEachIndexed { segIdx, seg ->
+            val mIdx = seg.writtenMeasureIndex
+            if (segIdx > 0 && mIdx != prevWrittenIdx + 1) {
+                openTies.clear()
+            }
+            prevWrittenIdx = mIdx
+            val measure = measures[mIdx]
+            val mStart = seg.startBeatGlobal
             measure.notes.forEach { note ->
                 if (!note.isRest && note.pitch != null) {
                     val midi = note.pitch.midiNumber
-                    val globalStart = mStart + note.startBeatInMeasure
+                    val globalStart = if (note.isGrace) {
+                        (mStart + note.startBeatInMeasure - 0.055).coerceAtLeast(mStart)
+                    } else {
+                        mStart + note.startBeatInMeasure
+                    }
+                    val noteDur = if (note.isGrace) 0.065 else note.durationBeats.coerceAtLeast(0.125)
                     val key = midi to note.hand
-                    if (note.tieStop) {
+                    if (!note.isGrace && note.tieStop) {
                         val pending = openTies[key]?.removeFirstOrNull()
                         if (pending != null) {
                             val merged = pending.copy(
-                                durationBeats = ((globalStart + note.durationBeats) - pending.startBeatGlobal).coerceAtLeast(0.125)
+                                durationBeats = ((globalStart + noteDur) - pending.startBeatGlobal).coerceAtLeast(0.125)
                             )
-                            val idx = events.indexOfFirst { it.noteId == pending.noteId }
+                            val idx = events.indexOfFirst { it.playbackInstanceId == pending.playbackInstanceId }
                             if (idx >= 0) events[idx] = merged
                             if (note.tieStart) {
                                 openTies.getOrPut(key) { mutableListOf() }.add(merged)
@@ -350,15 +518,16 @@ data class ScoreDocument(
                         noteId = note.id,
                         midiNumber = midi,
                         startBeatGlobal = globalStart,
-                        durationBeats = note.durationBeats.coerceAtLeast(0.125),
+                        durationBeats = noteDur,
                         hand = note.hand,
-                        velocity = note.velocity,
+                        velocity = if (note.isGrace) (note.velocity * 0.85f).roundToInt().coerceIn(20, 127) else note.velocity,
                         measureIndex = mIdx,
                         pitchLabel = note.pitch.label,
-                        finger = note.finger
+                        finger = note.finger,
+                        playbackInstanceId = "${note.id}_seg$segIdx"
                     )
                     events.add(ev)
-                    if (note.tieStart) {
+                    if (!note.isGrace && note.tieStart) {
                         openTies.getOrPut(key) { mutableListOf() }.add(ev)
                     }
                 }
@@ -367,14 +536,29 @@ data class ScoreDocument(
         events.sortedBy { it.startBeatGlobal }
     }
 
+    fun firstPlaybackBeatForMeasure(measureIndex: Int): Double {
+        return playbackSegments.firstOrNull { it.writtenMeasureIndex == measureIndex }?.startBeatGlobal
+            ?: measureTimelines.getOrNull(measureIndex)?.startBeatGlobal
+            ?: 0.0
+    }
+
+    fun measureEndBeatInPlayback(endMeasureIndex: Int, minStartBeat: Double = 0.0): Double {
+        val seg = playbackSegments.firstOrNull {
+            it.writtenMeasureIndex == endMeasureIndex && it.startBeatGlobal + it.durationBeats > minStartBeat + 1e-6
+        } ?: playbackSegments.lastOrNull { it.writtenMeasureIndex == endMeasureIndex }
+        if (seg != null) return seg.startBeatGlobal + seg.durationBeats
+        val tl = measureTimelines.getOrNull(endMeasureIndex) ?: return 4.0
+        return tl.startBeatGlobal + tl.durationBeats
+    }
+
     fun effectiveTempoAtBeat(globalBeat: Double): Int {
-        val m = measureTimelines.lastOrNull { it.startBeatGlobal <= globalBeat + 1e-6 }
-        return m?.tempoBpm ?: tempoBpm
+        val seg = playbackSegments.lastOrNull { it.startBeatGlobal <= globalBeat + 1e-6 }
+        return seg?.tempoBpm ?: tempoBpm
     }
 
     fun measureIndexAtBeat(globalBeat: Double): Int {
-        val idx = measureTimelines.indexOfLast { it.startBeatGlobal <= globalBeat + 1e-6 }
-        return idx.coerceAtLeast(0)
+        val seg = playbackSegments.lastOrNull { it.startBeatGlobal <= globalBeat + 1e-6 }
+        return seg?.writtenMeasureIndex ?: 0
     }
 
     /**
@@ -382,17 +566,17 @@ data class ScoreDocument(
      * Returns (globalTickIndex, beatIndexInMeasure) where beatIndexInMeasure == 0 is the downbeat.
      */
     fun metronomeTickAtBeat(globalBeat: Double): Pair<Int, Int> {
-        val timelines = measureTimelines
-        if (timelines.isEmpty()) return 0 to 0
-        val mIdx = measureIndexAtBeat(globalBeat)
+        val segs = playbackSegments
+        if (segs.isEmpty()) return 0 to 0
+        val segIdx = segs.indexOfLast { it.startBeatGlobal <= globalBeat + 1e-6 }.coerceAtLeast(0)
         var ticksBefore = 0
-        for (i in 0 until mIdx) {
-            ticksBefore += timelines[i].timeSignature.metronomeBeatsPerBar
+        for (i in 0 until segIdx) {
+            ticksBefore += segs[i].timeSignature.metronomeBeatsPerBar
         }
-        val tl = timelines[mIdx]
-        val step = tl.timeSignature.metronomeStepQuarterBeats.coerceAtLeast(0.25)
-        val maxIdx = (tl.timeSignature.metronomeBeatsPerBar - 1).coerceAtLeast(0)
-        val beatInBar = kotlin.math.floor(((globalBeat - tl.startBeatGlobal) + 1e-6) / step)
+        val seg = segs[segIdx]
+        val step = seg.timeSignature.metronomeStepQuarterBeats.coerceAtLeast(0.25)
+        val maxIdx = (seg.timeSignature.metronomeBeatsPerBar - 1).coerceAtLeast(0)
+        val beatInBar = kotlin.math.floor(((globalBeat - seg.startBeatGlobal) + 1e-6) / step)
             .toInt()
             .coerceIn(0, maxIdx)
         return (ticksBefore + beatInBar) to beatInBar

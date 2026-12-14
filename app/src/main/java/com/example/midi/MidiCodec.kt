@@ -426,7 +426,7 @@ object MidiCodec {
         writeHandTrack(
             out = out,
             events = events.filter { it.hand == Hand.RIGHT },
-            pedalEvents = score.pedalEvents,
+            pedalEvents = score.performedPedalEvents,
             channel = 0,
             ppq = ppq,
             name = "Right Hand"

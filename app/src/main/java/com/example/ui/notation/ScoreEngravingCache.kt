@@ -111,7 +111,7 @@ fun buildPageEngravingCache(
         val shiftMults = HashMap<String, Float>()
         listOf(Hand.RIGHT, Hand.LEFT).forEach { hand ->
             val byBucket = m.noteLayouts
-                .filter { it.note.hand == hand && !it.note.isRest && it.note.pitch != null }
+                .filter { it.note.hand == hand && !it.note.isRest && !it.note.isGrace && it.note.pitch != null }
                 .groupBy { (it.note.startBeatInMeasure * 48.0).roundToInt() }
             byBucket.values.forEach { chord ->
                 if (chord.size >= 2) {
@@ -148,6 +148,7 @@ fun buildPageEngravingCache(
         voiceGroups.forEach { (handVoice, voiceNotes) ->
             val hand = handVoice.first
             val beatBuckets = voiceNotes
+                .filter { !it.note.isGrace }
                 .groupBy { (it.note.startBeatInMeasure * 48.0).roundToInt() }
                 .entries
                 .sortedBy { it.key }
@@ -158,7 +159,7 @@ fun buildPageEngravingCache(
 
             for ((_, bucketNotes) in beatBuckets) {
                 val anchor = bucketNotes.first()
-                val isBeamable = !anchor.note.isRest && anchor.note.noteType.beamCount > 0
+                val isBeamable = !anchor.note.isRest && !anchor.note.isGrace && anchor.note.noteType.beamCount > 0
                 val grpIdx = floor(anchor.note.startBeatInMeasure / groupSpan).toInt()
                 if (isBeamable) {
                     val prevBeat = currentRun.lastOrNull()?.first()?.note?.startBeatInMeasure
@@ -236,12 +237,13 @@ fun buildPageEngravingCache(
 
     val ties = ArrayList<PrecomputedTieArc>()
     allNotes.forEachIndexed { idx, startNl ->
-        if (startNl.note.tieStart && startNl.note.pitch != null) {
+        if (!startNl.note.isGrace && startNl.note.tieStart && startNl.note.pitch != null) {
             var endNl: NoteLayout? = null
             for (j in (idx + 1) until allNotes.size) {
                 val cand = allNotes[j]
                 if (cand.measureIndex > startNl.measureIndex + 1) break
-                if (cand.note.tieStop &&
+                if (!cand.note.isGrace &&
+                    cand.note.tieStop &&
                     cand.note.hand == startNl.note.hand &&
                     cand.note.pitch?.midiNumber == startNl.note.pitch.midiNumber
                 ) {

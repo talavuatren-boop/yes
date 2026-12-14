@@ -154,7 +154,7 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
     private var sheetConversionJob: Job? = null
 
     private val _onlineCatalog = MutableStateFlow(
-        OnlineCatalogState(items = onlineRepository.getVerifiedMutopiaCatalog())
+        OnlineCatalogState(items = onlineRepository.getReadyCatalog())
     )
     val onlineCatalog: StateFlow<OnlineCatalogState> = _onlineCatalog.asStateFlow()
 
@@ -312,7 +312,7 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             _onlineCatalog.update { it.copy(downloadingId = item.id, error = null) }
             try {
-                val (bytes, fileName) = onlineRepository.downloadItemBytes(item)
+                val (bytes, fileName) = onlineRepository.downloadItemBytes(item, getApplication())
                 val entity = repository.importDownloadedBytes(
                     bytes = bytes,
                     fileName = fileName,
@@ -320,20 +320,9 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
                     customComposer = item.composer,
                     customGenre = item.genre
                 )
-                _statusMessage.value = if (entity.sourceFormat == ScoreFormat.PDF_REFERENCE.name ||
-                    entity.sourceFormat == ScoreFormat.IMAGE_REFERENCE.name
-                ) {
-                    "Đã tải \"${entity.title}\" — đang chuyển sang Waterfall, Sheet & Bàn tay..."
-                } else {
-                    "Đã tải \"${entity.title}\" (sẵn sàng chơi ngay)"
-                }
+                _statusMessage.value = "Đã thêm \"${entity.title}\" (sẵn sàng chơi ngay)"
                 openScore(entity.id) {
                     onImported()
-                }
-                if (entity.sourceFormat == ScoreFormat.PDF_REFERENCE.name ||
-                    entity.sourceFormat == ScoreFormat.IMAGE_REFERENCE.name
-                ) {
-                    convertEntityToNotation(entity)
                 }
             } catch (e: Exception) {
                 _statusMessage.value = "Download failed: ${e.message ?: "Network error"}"
@@ -427,13 +416,10 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
 
         sheetConversionJob?.cancel()
         sheetConversionJob = viewModelScope.launch {
-            val initialDetail = when (mode) {
-                TranscriptionEngineMode.OFFLINE_FREE ->
-                    if (isPdf) "Đang quét khuông nhạc PDF trực tiếp trên máy (Offline)..."
-                    else "Đang quét nốt nhạc từ ảnh trực tiếp trên máy (Offline)..."
-                TranscriptionEngineMode.GEMINI_CLOUD ->
-                    if (isPdf) "Đang quét các trang PDF bằng AI OMR..."
-                    else "Đang nhận diện khuông nhạc từ ảnh..."
+            val initialDetail = if (isPdf) {
+                "Đang quét khuông nhạc PDF trực tiếp trên máy (On-Device OMR)..."
+            } else {
+                "Đang quét nốt nhạc từ ảnh trực tiếp trên máy (On-Device OMR)..."
             }
             _sheetConversionState.value = SheetConversionUiState.Converting(
                 entityId = entity.id,
@@ -442,33 +428,17 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
                 streamedChars = 0
             )
             try {
-                val (scoreDoc, report) = when (mode) {
-                    TranscriptionEngineMode.OFFLINE_FREE -> {
-                        offlineOmrEngine.transcribeSheetFile(
-                            file = file,
-                            title = entity.title,
-                            isPdf = isPdf
-                        ) { stageDetail, pct ->
-                            val current = _sheetConversionState.value
-                            if (current is SheetConversionUiState.Converting && current.entityId == entity.id) {
-                                _sheetConversionState.value = current.copy(
-                                    detail = stageDetail,
-                                    streamedChars = pct
-                                )
-                            }
-                        }
-                    }
-                    TranscriptionEngineMode.GEMINI_CLOUD -> {
-                        transcriber.transcribeSheetFile(
-                            file = file,
-                            title = entity.title,
-                            isPdf = isPdf
-                        ) { chars ->
-                            val current = _sheetConversionState.value
-                            if (current is SheetConversionUiState.Converting && current.entityId == entity.id) {
-                                _sheetConversionState.value = current.copy(streamedChars = chars)
-                            }
-                        }
+                val (scoreDoc, report) = offlineOmrEngine.transcribeSheetFile(
+                    file = file,
+                    title = entity.title,
+                    isPdf = isPdf
+                ) { stageDetail, pct ->
+                    val current = _sheetConversionState.value
+                    if (current is SheetConversionUiState.Converting && current.entityId == entity.id) {
+                        _sheetConversionState.value = current.copy(
+                            detail = stageDetail,
+                            streamedChars = pct
+                        )
                     }
                 }
                 val finalDoc = scoreDoc.copy(
@@ -709,6 +679,41 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    fun toggleMeasureRepeatStart(measureIndex: Int) {
+        updateActiveNotation { doc ->
+            val measures = doc.measures.toMutableList()
+            val m = measures.getOrNull(measureIndex) ?: return@updateActiveNotation doc
+            measures[measureIndex] = m.copy(repeatStart = !m.repeatStart)
+            doc.copy(measures = measures)
+        }
+    }
+
+    fun toggleMeasureRepeatEnd(measureIndex: Int) {
+        updateActiveNotation { doc ->
+            val measures = doc.measures.toMutableList()
+            val m = measures.getOrNull(measureIndex) ?: return@updateActiveNotation doc
+            measures[measureIndex] = m.copy(repeatEnd = !m.repeatEnd)
+            doc.copy(measures = measures)
+        }
+    }
+
+    fun cycleMeasureVolta(measureIndex: Int) {
+        updateActiveNotation { doc ->
+            val measures = doc.measures.toMutableList()
+            val m = measures.getOrNull(measureIndex) ?: return@updateActiveNotation doc
+            val nextEndings = when {
+                m.endingNumbers.isEmpty() -> listOf(1)
+                m.endingNumbers == listOf(1) -> listOf(2)
+                else -> emptyList()
+            }
+            measures[measureIndex] = m.copy(
+                endingNumbers = nextEndings,
+                endingStop = nextEndings.isNotEmpty()
+            )
+            doc.copy(measures = measures)
+        }
+    }
+
     fun stampPedalOnMeasure(
         measureIndex: Int,
         beatInMeasure: Double,
@@ -881,37 +886,15 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
         transcriptionJob = viewModelScope.launch {
             _transcriptionState.value = AiTranscriptionUiState.PreparingMedia(
                 fileName = fileName,
-                detail = if (mode == TranscriptionEngineMode.OFFLINE_FREE) {
-                    "Đang giải mã âm thanh trực tiếp trên máy (Offline)..."
-                } else {
-                    "Đang trích xuất âm thanh & khung hình phím đàn..."
-                }
+                detail = "Đang giải mã âm thanh trực tiếp trên máy (On-Device AI)..."
             )
             try {
-                val (scoreDoc, report) = when (mode) {
-                    TranscriptionEngineMode.OFFLINE_FREE -> {
-                        offlineAudioTranscriber.transcribeUri(uri) { stage, pct ->
-                            _transcriptionState.value = AiTranscriptionUiState.Transcribing(
-                                fileName = fileName,
-                                stageLabel = stage,
-                                streamedChars = pct
-                            )
-                        }
-                    }
-                    TranscriptionEngineMode.GEMINI_CLOUD -> {
-                        val payload = transcriber.prepareMediaPayload(uri)
-                        _transcriptionState.value = AiTranscriptionUiState.Transcribing(
-                            fileName = payload.fileName,
-                            stageLabel = "AI đang phân tích cao độ, key, nhịp, hợp âm & ký hiệu piano...",
-                            streamedChars = 0
-                        )
-                        transcriber.transcribe(payload) { chars ->
-                            val current = _transcriptionState.value
-                            if (current is AiTranscriptionUiState.Transcribing) {
-                                _transcriptionState.value = current.copy(streamedChars = chars)
-                            }
-                        }
-                    }
+                val (scoreDoc, report) = offlineAudioTranscriber.transcribeUri(uri) { stage, pct ->
+                    _transcriptionState.value = AiTranscriptionUiState.Transcribing(
+                        fileName = fileName,
+                        stageLabel = stage,
+                        streamedChars = pct
+                    )
                 }
                 val savedEntity = repository.saveEditedScore(scoreDoc)
                 _activeContent.value = LoadedScoreContent.Notation(scoreDoc, savedEntity)

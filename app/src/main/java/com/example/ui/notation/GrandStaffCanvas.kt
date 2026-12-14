@@ -109,6 +109,7 @@ fun SheetMusicPageCanvas(
         LiveSheetPlaybackOverlay(
             page = page,
             pageCache = pageCache,
+            playbackSegments = score.playbackSegments,
             isLastScorePage = isLastScorePage,
             activeNoteIdsSnapshot = activeNoteIds,
             activeNoteIdsProvider = activeNoteIdsProvider,
@@ -318,7 +319,35 @@ private fun StaticSheetEngravingLayer(
                     }
                 }
 
-                if (isLastMeasureInScore) {
+                if (m.repeatEnd) {
+                    drawLine(
+                        color = MusicInk,
+                        start = Offset(mRight - 4.5f * scale, trebleTop),
+                        end = Offset(mRight - 4.5f * scale, sysBottom),
+                        strokeWidth = (1.1f * scale).coerceAtLeast(0.8f)
+                    )
+                    drawLine(
+                        color = MusicInk,
+                        start = Offset(mRight, trebleTop),
+                        end = Offset(mRight, sysBottom),
+                        strokeWidth = (3.4f * scale).coerceAtLeast(2.0f)
+                    )
+                    val dotX = mRight - 8.8f * scale
+                    val dotR = (1.75f * scale).coerceAtLeast(1.2f)
+                    drawCircle(color = MusicInk, radius = dotR, center = Offset(dotX, trebleTop + 3f * step))
+                    drawCircle(color = MusicInk, radius = dotR, center = Offset(dotX, trebleTop + 5f * step))
+                    drawCircle(color = MusicInk, radius = dotR, center = Offset(dotX, bassTop + 3f * step))
+                    drawCircle(color = MusicInk, radius = dotR, center = Offset(dotX, bassTop + 5f * step))
+                    if (m.repeatTimes > 2) {
+                        drawIntoCanvas { canvas ->
+                            textPaint.typeface = sansBold
+                            textPaint.color = inkArgb
+                            textPaint.textSize = 9.5f * scale
+                            textPaint.textAlign = Paint.Align.RIGHT
+                            canvas.nativeCanvas.drawText("×${m.repeatTimes}", mRight - 3f * scale, trebleTop - 8f * scale, textPaint)
+                        }
+                    }
+                } else if (isLastMeasureInScore) {
                     drawLine(
                         color = MusicInk,
                         start = Offset(mRight - 4.5f * scale, trebleTop),
@@ -363,7 +392,8 @@ private fun StaticSheetEngravingLayer(
                     xOffset += 29f * scale
                 }
 
-                if (m.showClefAndKey || (measureKeySignatures.getOrNull(m.measureIndex) == true)) {
+                val hasKeyOnBar = m.showClefAndKey || (measureKeySignatures.getOrNull(m.measureIndex) == true)
+                if (hasKeyOnBar) {
                     val keyWidth = drawKeySignatureSmufl(
                         musicPaint = musicPaint,
                         fifths = m.keySignature.fifths.coerceIn(-7, 7),
@@ -387,6 +417,79 @@ private fun StaticSheetEngravingLayer(
                         step = step,
                         inkArgb = inkArgb
                     )
+                    xOffset += 22f * scale
+                }
+
+                if (m.repeatStart) {
+                    val forwardX = if (posInSys == 0 || hasKeyOnBar || m.showTimeSignature) xOffset + 1f * scale else mLeft
+                    drawLine(
+                        color = MusicInk,
+                        start = Offset(forwardX, trebleTop),
+                        end = Offset(forwardX, sysBottom),
+                        strokeWidth = (3.2f * scale).coerceAtLeast(1.9f)
+                    )
+                    drawLine(
+                        color = MusicInk,
+                        start = Offset(forwardX + 4.3f * scale, trebleTop),
+                        end = Offset(forwardX + 4.3f * scale, sysBottom),
+                        strokeWidth = (1.1f * scale).coerceAtLeast(0.8f)
+                    )
+                    val dotX = forwardX + 8.6f * scale
+                    val dotR = (1.75f * scale).coerceAtLeast(1.2f)
+                    drawCircle(color = MusicInk, radius = dotR, center = Offset(dotX, trebleTop + 3f * step))
+                    drawCircle(color = MusicInk, radius = dotR, center = Offset(dotX, trebleTop + 5f * step))
+                    drawCircle(color = MusicInk, radius = dotR, center = Offset(dotX, bassTop + 3f * step))
+                    drawCircle(color = MusicInk, radius = dotR, center = Offset(dotX, bassTop + 5f * step))
+                }
+
+                if (m.endingNumbers.isNotEmpty()) {
+                    val bracketY = trebleTop - 18f * scale
+                    val bLeft = mLeft + 2f * scale
+                    val bRight = mRight - 2f * scale
+                    val bStroke = (1.15f * scale).coerceAtLeast(0.85f)
+                    drawLine(
+                        color = MusicInk,
+                        start = Offset(bLeft, bracketY),
+                        end = Offset(bRight, bracketY),
+                        strokeWidth = bStroke
+                    )
+                    val prevM = sysMeasures.getOrNull(posInSys - 1)
+                    val startsVolta = prevM == null || prevM.endingStop || prevM.endingNumbers != m.endingNumbers
+                    if (startsVolta) {
+                        drawLine(
+                            color = MusicInk,
+                            start = Offset(bLeft, bracketY),
+                            end = Offset(bLeft, bracketY + 10f * scale),
+                            strokeWidth = bStroke
+                        )
+                        drawIntoCanvas { canvas ->
+                            textPaint.typeface = sansBold
+                            textPaint.color = inkArgb
+                            textPaint.textSize = 9.5f * scale
+                            textPaint.textAlign = Paint.Align.LEFT
+                            val label = m.endingNumbers.joinToString("., ") + "."
+                            canvas.nativeCanvas.drawText(label, bLeft + 4f * scale, bracketY + 10f * scale, textPaint)
+                        }
+                    }
+                    if (m.endingStop || m.repeatEnd) {
+                        drawLine(
+                            color = MusicInk,
+                            start = Offset(bRight, bracketY),
+                            end = Offset(bRight, bracketY + 10f * scale),
+                            strokeWidth = bStroke
+                        )
+                    }
+                }
+
+                if (!m.navigationMarker.isNullOrBlank()) {
+                    drawIntoCanvas { canvas ->
+                        textPaint.typeface = playfairBoldItalic
+                        textPaint.color = inkArgb
+                        textPaint.textSize = 11f * scale
+                        textPaint.textAlign = Paint.Align.RIGHT
+                        val navY = if (m.endingNumbers.isNotEmpty()) trebleTop - 24f * scale else trebleTop - 10f * scale
+                        canvas.nativeCanvas.drawText(m.navigationMarker, mRight - 3f * scale, navY, textPaint)
+                    }
                 }
 
                 drawStaticMeasureNotesSmufl(
@@ -428,6 +531,7 @@ private fun StaticSheetEngravingLayer(
 private fun LiveSheetPlaybackOverlay(
     page: PageLayout,
     pageCache: PageEngravingCache,
+    playbackSegments: List<PlaybackSegment>,
     isLastScorePage: Boolean,
     activeNoteIdsSnapshot: Set<String>,
     activeNoteIdsProvider: (() -> Set<String>)?,
@@ -487,52 +591,78 @@ private fun LiveSheetPlaybackOverlay(
             }
         }
 
+        val activeSeg = if (playbackSegments.isNotEmpty()) {
+            playbackSegments.lastOrNull { it.startBeatGlobal <= nowBeat + 1e-6 }
+        } else null
+        val activeSegMeasure = activeSeg?.let { seg ->
+            page.measures.firstOrNull { it.measureIndex == seg.writtenMeasureIndex }
+        }
+        val writtenNowBeat = when {
+            activeSeg != null && activeSegMeasure != null ->
+                activeSegMeasure.startBeatGlobal + (nowBeat - activeSeg.startBeatGlobal).coerceIn(0.0, activeSeg.durationBeats)
+            activeSeg != null -> -1.0
+            else -> nowBeat
+        }
+
         // Precomputed pedal spans (zero O(N*M) scanning)
         val spans = pageCache.pedalSpans
-        for (i in spans.indices) {
-            val sp = spans[i]
-            if (nowBeat in sp.startBeat..sp.endBeat) {
-                val basePedY = sp.baseSystemBottomY * scale + 24f * scale
-                val px = sp.x * scale
-                val rowY = when (sp.pedalType) {
-                    PedalType.SUSTAIN -> basePedY
-                    PedalType.SOSTENUTO -> basePedY + 13f * scale
-                    PedalType.UNA_CORDA -> basePedY + 25f * scale
-                }
-                drawCircle(
-                    color = pedalGold.copy(alpha = 0.34f),
-                    radius = 11f * scale,
-                    center = Offset(px + 3f * scale, rowY - 3f * scale)
-                )
-                val endPx = sp.endX?.times(scale)?.minus(4f * scale)
-                if (endPx != null && endPx > px + 22f * scale) {
-                    val lineStart = px + if (sp.pedalType == PedalType.UNA_CORDA) 42f * scale else 20f * scale
-                    if (endPx > lineStart + 6f * scale) {
-                        drawLine(
-                            color = pedalGold.copy(alpha = 0.78f),
-                            start = Offset(lineStart, rowY - 2f * scale),
-                            end = Offset(endPx, rowY - 2f * scale),
-                            strokeWidth = (2.2f * scale).coerceAtLeast(1.4f)
-                        )
+        if (writtenNowBeat >= 0.0) {
+            for (i in spans.indices) {
+                val sp = spans[i]
+                if (writtenNowBeat in sp.startBeat..sp.endBeat) {
+                    val basePedY = sp.baseSystemBottomY * scale + 24f * scale
+                    val px = sp.x * scale
+                    val rowY = when (sp.pedalType) {
+                        PedalType.SUSTAIN -> basePedY
+                        PedalType.SOSTENUTO -> basePedY + 13f * scale
+                        PedalType.UNA_CORDA -> basePedY + 25f * scale
+                    }
+                    drawCircle(
+                        color = pedalGold.copy(alpha = 0.34f),
+                        radius = 11f * scale,
+                        center = Offset(px + 3f * scale, rowY - 3f * scale)
+                    )
+                    val endPx = sp.endX?.times(scale)?.minus(4f * scale)
+                    if (endPx != null && endPx > px + 22f * scale) {
+                        val lineStart = px + if (sp.pedalType == PedalType.UNA_CORDA) 42f * scale else 20f * scale
+                        if (endPx > lineStart + 6f * scale) {
+                            drawLine(
+                                color = pedalGold.copy(alpha = 0.78f),
+                                start = Offset(lineStart, rowY - 2f * scale),
+                                end = Offset(endPx, rowY - 2f * scale),
+                                strokeWidth = (2.2f * scale).coerceAtLeast(1.4f)
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Smooth VSync vertical playback cursor line
+        // Smooth VSync vertical playback cursor line (repeat-segment aware)
         if (page.measures.isEmpty()) return@Canvas
-        val onThisPage = if (isLastScorePage) {
-            nowBeat >= firstStart - 1e-6 && nowBeat <= pageEnd + 1e-6
+        val resolvedMeasure: MeasureLayout?
+        val resolvedLocalBeat: Double
+        if (activeSeg != null) {
+            resolvedMeasure = activeSegMeasure
+            resolvedLocalBeat = (nowBeat - activeSeg.startBeatGlobal).coerceIn(0.0, activeSeg.durationBeats)
         } else {
-            nowBeat >= firstStart - 1e-6 && nowBeat < pageEnd - 1e-6
+            val onThisPage = if (isLastScorePage) {
+                nowBeat >= firstStart - 1e-6 && nowBeat <= pageEnd + 1e-6
+            } else {
+                nowBeat >= firstStart - 1e-6 && nowBeat < pageEnd - 1e-6
+            }
+            resolvedMeasure = if (onThisPage) {
+                page.measures.lastOrNull { it.startBeatGlobal <= nowBeat + 1e-6 } ?: page.measures.first()
+            } else null
+            resolvedLocalBeat = if (resolvedMeasure != null) {
+                (nowBeat - resolvedMeasure.startBeatGlobal).coerceIn(0.0, resolvedMeasure.durationBeats)
+            } else 0.0
         }
-        if (onThisPage) {
-            val activeMeasure = page.measures.lastOrNull { it.startBeatGlobal <= nowBeat + 1e-6 }
-                ?: page.measures.first()
-            val localBeat = (nowBeat - activeMeasure.startBeatGlobal).coerceIn(0.0, activeMeasure.durationBeats)
-            val cx = activeMeasure.xForBeatInMeasure(localBeat) * scale
-            val cyTop = (activeMeasure.trebleTopY - 16f) * scale
-            val cyBottom = (activeMeasure.bassTopY + NotationLayoutEngine.STAFF_HEIGHT + 16f) * scale
+
+        if (resolvedMeasure != null) {
+            val cx = resolvedMeasure.xForBeatInMeasure(resolvedLocalBeat) * scale
+            val cyTop = (resolvedMeasure.trebleTopY - 16f) * scale
+            val cyBottom = (resolvedMeasure.bassTopY + NotationLayoutEngine.STAFF_HEIGHT + 16f) * scale
 
             drawLine(
                 color = ChampagneGold.copy(alpha = 0.25f),
@@ -850,6 +980,51 @@ private fun DrawScope.drawStaticMeasureNotesSmufl(
             )
         }
 
+        if (note.isGrace) {
+            val graceEmPx = emPx * 0.64f
+            musicPaint.textSize = graceEmPx
+            val graceW = musicPaint.measureText(SmuflGlyphs.NOTEHEAD_BLACK).coerceAtLeast(4f * scale)
+            val graceHalfW = graceW * 0.5f
+
+            val gAcc = SmuflGlyphs.accidental(note.accidental)
+            if (gAcc != null) {
+                drawIntoCanvas { canvas ->
+                    musicPaint.color = inkArgb
+                    musicPaint.textSize = graceEmPx
+                    musicPaint.textAlign = Paint.Align.RIGHT
+                    canvas.nativeCanvas.drawText(gAcc, nx - graceHalfW - 1.5f * scale, ny, musicPaint)
+                    musicPaint.textAlign = Paint.Align.LEFT
+                }
+            }
+            drawIntoCanvas { canvas ->
+                musicPaint.color = inkArgb
+                musicPaint.textSize = graceEmPx
+                musicPaint.textAlign = Paint.Align.LEFT
+                canvas.nativeCanvas.drawText(SmuflGlyphs.NOTEHEAD_BLACK, nx - graceHalfW, ny, musicPaint)
+            }
+            val gStemX = nx + graceHalfW - 0.35f * scale
+            val gStemTop = ny - 13.5f * scale
+            drawLine(
+                color = MusicInk,
+                start = Offset(gStemX, ny),
+                end = Offset(gStemX, gStemTop),
+                strokeWidth = (0.9f * scale).coerceAtLeast(0.7f)
+            )
+            drawLine(
+                color = MusicInk,
+                start = Offset(gStemX - 3.5f * scale, gStemTop + 7f * scale),
+                end = Offset(gStemX + 4.5f * scale, gStemTop + 2f * scale),
+                strokeWidth = (0.9f * scale).coerceAtLeast(0.7f)
+            )
+            drawIntoCanvas { canvas ->
+                musicPaint.color = inkArgb
+                musicPaint.textSize = graceEmPx
+                musicPaint.textAlign = Paint.Align.LEFT
+                canvas.nativeCanvas.drawText(SmuflGlyphs.FLAG_8_UP, gStemX - 0.3f * scale, gStemTop, musicPaint)
+            }
+            return@forEach
+        }
+
         val accGlyph = SmuflGlyphs.accidental(note.accidental)
         if (accGlyph != null) {
             drawIntoCanvas { canvas ->
@@ -888,7 +1063,7 @@ private fun DrawScope.drawStaticMeasureNotesSmufl(
         val beatBucket = (note.startBeatInMeasure * 48.0).roundToInt()
         if (note.noteType != NoteType.WHOLE && note.id !in beamedIds && drawnChordStems.add(Triple(note.hand, note.voice, beatBucket))) {
             val chordNotes = measure.noteLayouts.filter {
-                !it.note.isRest && it.note.hand == note.hand && it.note.voice == note.voice &&
+                !it.note.isRest && !it.note.isGrace && it.note.hand == note.hand && it.note.voice == note.voice &&
                     (it.note.startBeatInMeasure * 48.0).roundToInt() == beatBucket
             }
             val topY = chordNotes.minOf { it.y * scale }

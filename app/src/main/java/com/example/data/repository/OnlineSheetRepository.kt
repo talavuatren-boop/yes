@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -9,7 +10,6 @@ import java.net.URL
 import java.net.URLEncoder
 
 enum class OnlineItemFormat(val label: String) {
-    PDF("PDF"),
     MUSIC_XML("MusicXML"),
     MIDI("MIDI")
 }
@@ -24,7 +24,8 @@ data class OnlineSheetItem(
     val format: OnlineItemFormat,
     val downloadUrl: String,
     val directoryResolveSuffix: String? = null,
-    val directoryPreferKeyword: String? = null
+    val directoryPreferKeyword: String? = null,
+    val assetPath: String? = null
 )
 
 data class OnlineCatalogState(
@@ -48,14 +49,152 @@ class OnlineSheetRepository {
     }
 
     /**
-     * Curated public-domain Mutopia Project FTP directories & direct verified archives.
-     * Directory entries use breadth-first HTML directory traversal so nested subdirectories
-     * on mutopiaproject.org/ftp/ resolve reliably to real .pdf or .mid files.
+     * Curated ready-to-play Studio Urtext MusicXML arrangements (complete with repeats,
+     * voltas, fingerings, and corrected rhythms/voices).
+     */
+    fun getStudioRepertoireCatalog(): List<OnlineSheetItem> = listOf(
+        OnlineSheetItem(
+            id = "studio_turkish_march",
+            title = "Turkish March (Rondo Alla Turca)",
+            composer = "Wolfgang Amadeus Mozart",
+            genre = "Classical",
+            keyLabel = "A Minor / Major",
+            sourceName = "Studio Urtext",
+            format = OnlineItemFormat.MUSIC_XML,
+            downloadUrl = "https://www.mutopiaproject.org/ftp/MozartWA/KV331/",
+            assetPath = "scores/turkish_march.musicxml"
+        ),
+        OnlineSheetItem(
+            id = "studio_fur_elise",
+            title = "Für Elise, WoO 59 (Complete)",
+            composer = "Ludwig van Beethoven",
+            genre = "Classical",
+            keyLabel = "A Minor",
+            sourceName = "Studio Urtext",
+            format = OnlineItemFormat.MUSIC_XML,
+            downloadUrl = "https://www.mutopiaproject.org/ftp/BeethovenLv/WoO59/",
+            assetPath = "scores/fur_elise.musicxml"
+        ),
+        OnlineSheetItem(
+            id = "studio_river_flows",
+            title = "River Flows in You",
+            composer = "Yiruma",
+            genre = "Piano Arrangements",
+            keyLabel = "A Major",
+            sourceName = "Studio Urtext",
+            format = OnlineItemFormat.MUSIC_XML,
+            downloadUrl = "https://github.com/musetrainer/library",
+            assetPath = "scores/river_flows_in_you.musicxml"
+        ),
+        OnlineSheetItem(
+            id = "studio_moonlight",
+            title = "Moonlight Sonata, Op. 27 No. 2 (1st Mvt)",
+            composer = "Ludwig van Beethoven",
+            genre = "Classical",
+            keyLabel = "C# Minor",
+            sourceName = "Studio Urtext",
+            format = OnlineItemFormat.MUSIC_XML,
+            downloadUrl = "https://www.mutopiaproject.org/ftp/BeethovenLv/O27/",
+            assetPath = "scores/moonlight_sonata.musicxml"
+        ),
+        OnlineSheetItem(
+            id = "studio_canon_d",
+            title = "Canon in D Major",
+            composer = "Johann Pachelbel",
+            genre = "Classical",
+            keyLabel = "D Major",
+            sourceName = "Studio Urtext",
+            format = OnlineItemFormat.MUSIC_XML,
+            downloadUrl = "https://github.com/musetrainer/library",
+            assetPath = "scores/canon_in_d.musicxml"
+        ),
+        OnlineSheetItem(
+            id = "studio_canon_ab",
+            title = "Canon in Ab Major (Concert Arr.)",
+            composer = "Johann Pachelbel",
+            genre = "Piano Arrangements",
+            keyLabel = "Ab Major",
+            sourceName = "Studio Urtext",
+            format = OnlineItemFormat.MUSIC_XML,
+            downloadUrl = "https://github.com/musetrainer/library",
+            assetPath = "scores/canon_in_ab_major.musicxml"
+        ),
+        OnlineSheetItem(
+            id = "studio_minuet_g",
+            title = "Minuet in G Major, BWV Anh. 114",
+            composer = "Christian Petzold / J.S. Bach",
+            genre = "Classical",
+            keyLabel = "G Major",
+            sourceName = "Studio Urtext",
+            format = OnlineItemFormat.MUSIC_XML,
+            downloadUrl = "https://www.mutopiaproject.org/ftp/BachJS/BWVAnh114/",
+            assetPath = "scores/minuet_in_g.musicxml"
+        ),
+        OnlineSheetItem(
+            id = "studio_prelude_c",
+            title = "Prelude in C Major, BWV 846",
+            composer = "Johann Sebastian Bach",
+            genre = "Classical",
+            keyLabel = "C Major",
+            sourceName = "Studio Urtext",
+            format = OnlineItemFormat.MUSIC_XML,
+            downloadUrl = "https://www.mutopiaproject.org/ftp/BachJS/BWV846/",
+            assetPath = "scores/prelude_c_major.musicxml"
+        ),
+        OnlineSheetItem(
+            id = "studio_gymnopedie_1",
+            title = "Gymnopédie No. 1",
+            composer = "Erik Satie",
+            genre = "Ballads",
+            keyLabel = "D Major",
+            sourceName = "Studio Urtext",
+            format = OnlineItemFormat.MUSIC_XML,
+            downloadUrl = "https://www.mutopiaproject.org/ftp/SatieE/",
+            assetPath = "scores/gymnopedie_1.musicxml"
+        ),
+        OnlineSheetItem(
+            id = "studio_ode_to_joy",
+            title = "Ode to Joy (Concert Arrangement)",
+            composer = "Ludwig van Beethoven",
+            genre = "Piano Arrangements",
+            keyLabel = "C / Eb Major",
+            sourceName = "Studio Urtext",
+            format = OnlineItemFormat.MUSIC_XML,
+            downloadUrl = "https://github.com/musetrainer/library",
+            assetPath = "scores/ode_to_joy_arranged.musicxml"
+        ),
+        OnlineSheetItem(
+            id = "studio_patchubun_ab",
+            title = "Sonata in Ab Major, Op. 18 No. 1",
+            composer = "Patchubun",
+            genre = "Classical",
+            keyLabel = "Ab Major",
+            sourceName = "Studio Urtext",
+            format = OnlineItemFormat.MUSIC_XML,
+            downloadUrl = "https://github.com/musetrainer/library",
+            assetPath = "scores/patchubun_sonata_ab.musicxml"
+        ),
+        OnlineSheetItem(
+            id = "studio_sonata_op26",
+            title = "Piano Sonata No. 12, Op. 26 (Andante)",
+            composer = "Ludwig van Beethoven",
+            genre = "Classical",
+            keyLabel = "Ab Major",
+            sourceName = "Studio Urtext",
+            format = OnlineItemFormat.MUSIC_XML,
+            downloadUrl = "https://github.com/musetrainer/library",
+            assetPath = "scores/sonata_ab_op26.musicxml"
+        )
+    )
+
+    /**
+     * Curated public-domain Mutopia Project ready-to-play MIDI scores.
+     * Directory entries resolve directly to .mid files without requiring PDF conversion.
      */
     fun getVerifiedMutopiaCatalog(): List<OnlineSheetItem> = listOf(
         OnlineSheetItem(
             id = "mutopia_fur_elise_midi",
-            title = "Für Elise, WoO 59 (Playable MIDI)",
+            title = "Für Elise, WoO 59 (Mutopia MIDI)",
             composer = "Ludwig van Beethoven",
             genre = "Classical",
             keyLabel = "A Minor",
@@ -63,23 +202,11 @@ class OnlineSheetRepository {
             format = OnlineItemFormat.MIDI,
             downloadUrl = "https://www.mutopiaproject.org/ftp/BeethovenLv/WoO59/",
             directoryResolveSuffix = ".mid",
-            directoryPreferKeyword = "elise"
-        ),
-        OnlineSheetItem(
-            id = "mutopia_fur_elise_pdf",
-            title = "Für Elise, WoO 59 (Urtext PDF)",
-            composer = "Ludwig van Beethoven",
-            genre = "Classical",
-            keyLabel = "A Minor",
-            sourceName = "Mutopia Project",
-            format = OnlineItemFormat.PDF,
-            downloadUrl = "https://www.mutopiaproject.org/ftp/BeethovenLv/WoO59/",
-            directoryResolveSuffix = ".pdf",
             directoryPreferKeyword = "elise"
         ),
         OnlineSheetItem(
             id = "mutopia_moonlight_midi",
-            title = "Moonlight Sonata, Op. 27 No. 2 (Playable MIDI)",
+            title = "Moonlight Sonata, Op. 27 No. 2 (Mutopia MIDI)",
             composer = "Ludwig van Beethoven",
             genre = "Classical",
             keyLabel = "C# Minor",
@@ -87,23 +214,11 @@ class OnlineSheetRepository {
             format = OnlineItemFormat.MIDI,
             downloadUrl = "https://www.mutopiaproject.org/ftp/BeethovenLv/O27/",
             directoryResolveSuffix = ".mid",
-            directoryPreferKeyword = "moonlight"
-        ),
-        OnlineSheetItem(
-            id = "mutopia_moonlight_pdf",
-            title = "Moonlight Sonata, Op. 27 No. 2 (Urtext PDF)",
-            composer = "Ludwig van Beethoven",
-            genre = "Classical",
-            keyLabel = "C# Minor",
-            sourceName = "Mutopia Project",
-            format = OnlineItemFormat.PDF,
-            downloadUrl = "https://www.mutopiaproject.org/ftp/BeethovenLv/O27/",
-            directoryResolveSuffix = ".pdf",
             directoryPreferKeyword = "moonlight"
         ),
         OnlineSheetItem(
             id = "mutopia_bwv846_midi",
-            title = "Prelude in C Major, BWV 846 (Playable MIDI)",
+            title = "Prelude in C Major, BWV 846 (Mutopia MIDI)",
             composer = "Johann Sebastian Bach",
             genre = "Classical",
             keyLabel = "C Major",
@@ -111,21 +226,10 @@ class OnlineSheetRepository {
             format = OnlineItemFormat.MIDI,
             downloadUrl = "https://www.mutopiaproject.org/ftp/BachJS/BWV846/",
             directoryResolveSuffix = ".mid"
-        ),
-        OnlineSheetItem(
-            id = "mutopia_bwv846_pdf",
-            title = "Prelude in C Major, BWV 846 (Full PDF)",
-            composer = "Johann Sebastian Bach",
-            genre = "Classical",
-            keyLabel = "C Major",
-            sourceName = "Mutopia Project",
-            format = OnlineItemFormat.PDF,
-            downloadUrl = "https://www.mutopiaproject.org/ftp/BachJS/BWV846/",
-            directoryResolveSuffix = ".pdf"
         ),
         OnlineSheetItem(
             id = "mutopia_minuet_g_midi",
-            title = "Minuet in G Major, BWV Anh. 114 (Playable MIDI)",
+            title = "Minuet in G Major, BWV Anh. 114 (Mutopia MIDI)",
             composer = "Christian Petzold / J.S. Bach",
             genre = "Classical",
             keyLabel = "G Major",
@@ -133,21 +237,10 @@ class OnlineSheetRepository {
             format = OnlineItemFormat.MIDI,
             downloadUrl = "https://www.mutopiaproject.org/ftp/BachJS/BWVAnh114/",
             directoryResolveSuffix = ".mid"
-        ),
-        OnlineSheetItem(
-            id = "mutopia_minuet_g_pdf",
-            title = "Minuet in G Major, BWV Anh. 114 (PDF)",
-            composer = "Christian Petzold / J.S. Bach",
-            genre = "Classical",
-            keyLabel = "G Major",
-            sourceName = "Mutopia Project",
-            format = OnlineItemFormat.PDF,
-            downloadUrl = "https://www.mutopiaproject.org/ftp/BachJS/BWVAnh114/",
-            directoryResolveSuffix = ".pdf"
         ),
         OnlineSheetItem(
             id = "mutopia_chopin_nocturne_midi",
-            title = "Nocturne, Op. 9 No. 2 (Playable MIDI)",
+            title = "Nocturne, Op. 9 No. 2 (Mutopia MIDI)",
             composer = "Frédéric Chopin",
             genre = "Classical",
             keyLabel = "Eb Major",
@@ -157,19 +250,8 @@ class OnlineSheetRepository {
             directoryResolveSuffix = ".mid"
         ),
         OnlineSheetItem(
-            id = "mutopia_chopin_nocturne_pdf",
-            title = "Nocturne, Op. 9 (Urtext PDF)",
-            composer = "Frédéric Chopin",
-            genre = "Classical",
-            keyLabel = "Eb Major",
-            sourceName = "Mutopia Project",
-            format = OnlineItemFormat.PDF,
-            downloadUrl = "https://www.mutopiaproject.org/ftp/ChopinFF/O9/",
-            directoryResolveSuffix = ".pdf"
-        ),
-        OnlineSheetItem(
             id = "mutopia_satie_gymnopedie_midi",
-            title = "Gymnopédie (Playable MIDI)",
+            title = "Gymnopédie (Mutopia MIDI)",
             composer = "Erik Satie",
             genre = "Ballads",
             keyLabel = "D / C Major",
@@ -180,32 +262,8 @@ class OnlineSheetRepository {
             directoryPreferKeyword = "gymnopedie"
         ),
         OnlineSheetItem(
-            id = "mutopia_satie_gymnopedie_pdf",
-            title = "Gymnopédie (Urtext PDF)",
-            composer = "Erik Satie",
-            genre = "Ballads",
-            keyLabel = "D / C Major",
-            sourceName = "Mutopia Project",
-            format = OnlineItemFormat.PDF,
-            downloadUrl = "https://www.mutopiaproject.org/ftp/SatieE/",
-            directoryResolveSuffix = ".pdf",
-            directoryPreferKeyword = "gymnopedie"
-        ),
-        OnlineSheetItem(
-            id = "mutopia_satie_gnossienne_pdf",
-            title = "Gnossienne (Urtext PDF)",
-            composer = "Erik Satie",
-            genre = "Classical",
-            keyLabel = "F Minor",
-            sourceName = "Mutopia Project",
-            format = OnlineItemFormat.PDF,
-            downloadUrl = "https://www.mutopiaproject.org/ftp/SatieE/",
-            directoryResolveSuffix = ".pdf",
-            directoryPreferKeyword = "gnossienne"
-        ),
-        OnlineSheetItem(
             id = "mutopia_mozart_turkish_midi",
-            title = "Sonata K. 331 / Alla Turca (Playable MIDI)",
+            title = "Sonata K. 331 / Alla Turca (Mutopia MIDI)",
             composer = "Wolfgang Amadeus Mozart",
             genre = "Classical",
             keyLabel = "A Major/Minor",
@@ -213,22 +271,14 @@ class OnlineSheetRepository {
             format = OnlineItemFormat.MIDI,
             downloadUrl = "https://www.mutopiaproject.org/ftp/MozartWA/KV331/",
             directoryResolveSuffix = ".mid"
-        ),
-        OnlineSheetItem(
-            id = "mutopia_mozart_turkish_pdf",
-            title = "Sonata K. 331 / Alla Turca (Urtext PDF)",
-            composer = "Wolfgang Amadeus Mozart",
-            genre = "Classical",
-            keyLabel = "A Major/Minor",
-            sourceName = "Mutopia Project",
-            format = OnlineItemFormat.PDF,
-            downloadUrl = "https://www.mutopiaproject.org/ftp/MozartWA/KV331/",
-            directoryResolveSuffix = ".pdf"
         )
     )
 
+    fun getReadyCatalog(): List<OnlineSheetItem> =
+        getStudioRepertoireCatalog() + getVerifiedMutopiaCatalog()
+
     suspend fun fetchLiveCatalog(): List<OnlineSheetItem> = withContext(Dispatchers.IO) {
-        val base = getVerifiedMutopiaCatalog().toMutableList()
+        val base = getReadyCatalog().toMutableList()
         val githubItems = fetchMusetrainerTree()
         base.addAll(githubItems)
         base
@@ -279,7 +329,7 @@ class OnlineSheetRepository {
                 .getOrDefault(m.groupValues[1])
             if (isSupportedScoreExtension(decoded)) out.add(decoded)
         }
-        val pathJsonRegex = Regex(""""path"\s*:\s*"([^"]+\.(?:mxl|musicxml|xml|mid|midi|pdf))"""", RegexOption.IGNORE_CASE)
+        val pathJsonRegex = Regex(""""path"\s*:\s*"([^"]+\.(?:mxl|musicxml|xml|mid|midi))"""", RegexOption.IGNORE_CASE)
         pathJsonRegex.findAll(html).forEach { m ->
             val p = m.groupValues[1]
             if (isSupportedScoreExtension(p)) out.add(p)
@@ -293,8 +343,7 @@ class OnlineSheetRepository {
             lower.endsWith(".musicxml") ||
             lower.endsWith(".xml") ||
             lower.endsWith(".mid") ||
-            lower.endsWith(".midi") ||
-            lower.endsWith(".pdf")) &&
+            lower.endsWith(".midi")) &&
             !lower.contains("readme") &&
             !lower.startsWith(".")
     }
@@ -307,7 +356,6 @@ class OnlineSheetRepository {
             val format = when {
                 lower.endsWith(".mxl") || lower.endsWith(".musicxml") || lower.endsWith(".xml") -> OnlineItemFormat.MUSIC_XML
                 lower.endsWith(".mid") || lower.endsWith(".midi") -> OnlineItemFormat.MIDI
-                lower.endsWith(".pdf") -> OnlineItemFormat.PDF
                 else -> null
             } ?: continue
 
@@ -345,7 +393,17 @@ class OnlineSheetRepository {
         return results
     }
 
-    suspend fun downloadItemBytes(item: OnlineSheetItem): Pair<ByteArray, String> = withContext(Dispatchers.IO) {
+    suspend fun downloadItemBytes(
+        item: OnlineSheetItem,
+        context: Context? = null
+    ): Pair<ByteArray, String> = withContext(Dispatchers.IO) {
+        val bundledPath = item.assetPath
+        if (!bundledPath.isNullOrBlank() && context != null) {
+            val bytes = context.assets.open(bundledPath).use { it.readBytes() }
+            val fileName = bundledPath.substringAfterLast('/').ifBlank { "${item.title}.musicxml" }
+            return@withContext bytes to fileName
+        }
+
         val targetUrl = if (item.directoryResolveSuffix != null) {
             resolveFirstFileInDirectory(
                 dirUrl = item.downloadUrl,
@@ -359,7 +417,6 @@ class OnlineSheetRepository {
         validateDownloadedPayload(bytes, item.format, targetUrl)
         val fileName = targetUrl.substringAfterLast('/').substringBefore('?').ifBlank {
             val ext = when (item.format) {
-                OnlineItemFormat.PDF -> "pdf"
                 OnlineItemFormat.MIDI -> "mid"
                 OnlineItemFormat.MUSIC_XML -> "musicxml"
             }
@@ -389,12 +446,6 @@ class OnlineSheetRepository {
             throw IllegalStateException("Máy chủ trả về trang web lỗi thay vì tệp ${format.label}.")
         }
         when (format) {
-            OnlineItemFormat.PDF -> {
-                val head = bytes.copyOfRange(0, bytes.size.coerceAtMost(1024)).toString(Charsets.US_ASCII)
-                if (!head.contains("%PDF-")) {
-                    throw IllegalStateException("Dữ liệu tải về không phải tệp PDF hợp lệ.")
-                }
-            }
             OnlineItemFormat.MIDI -> {
                 val head = bytes.copyOfRange(0, bytes.size.coerceAtMost(256)).toString(Charsets.US_ASCII)
                 if (!head.startsWith("MThd") && !(head.startsWith("RIFF") && head.contains("MThd"))) {

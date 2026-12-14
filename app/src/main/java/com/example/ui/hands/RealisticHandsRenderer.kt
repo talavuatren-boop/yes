@@ -433,6 +433,8 @@ private fun colorFilterForPreset(skin: HandSkinPreset): ColorFilter? = when (ski
             )
         )
     )
+    HandSkinPreset.WHITE_GLOVE,
+    HandSkinPreset.SANTA_GLOVE -> null
 }
 
 /**

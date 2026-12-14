@@ -121,7 +121,7 @@ class PlaybackEngine(
         currentScore = score
         events = score.playbackEvents
         maxNoteDurationBeats = (events.maxOfOrNull { it.durationBeats } ?: 4.0).coerceAtLeast(1.0)
-        pedalEvents = score.pedalEvents
+        pedalEvents = score.performedPedalEvents
         scoreSustainDown = false
         scoreSostenutoDown = false
         scoreSoftDown = false
@@ -511,7 +511,7 @@ class PlaybackEngine(
         // Check loop bounds
         if (st.loopEnabled) {
             val loopStartBeat = measureStartBeat(st.loopStartMeasure)
-            val loopEndBeat = measureEndBeat(st.loopEndMeasure)
+            val loopEndBeat = measureEndBeat(st.loopEndMeasure, minStartBeat = loopStartBeat)
             if (nextBeat >= loopEndBeat) {
                 releaseAllScoreVoices()
                 nextBeat = loopStartBeat + (nextBeat - loopEndBeat).coerceIn(0.0, 0.08)
@@ -580,6 +580,7 @@ class PlaybackEngine(
         }
 
         val shouldSoundIds = HashSet<String>(16)
+        val shouldSoundInstances = HashSet<String>(16)
         val midiHands = HashMap<Int, Hand>(16)
         val activeEvents = ArrayList<PlaybackNoteEvent>(16)
 
@@ -595,6 +596,7 @@ class PlaybackEngine(
                 }
                 if (allowed) {
                     shouldSoundIds.add(ev.noteId)
+                    shouldSoundInstances.add(ev.playbackInstanceId)
                     activeEvents.add(ev)
                     val transposed = (ev.midiNumber + pitchOffset).coerceIn(21, 108)
                     midiHands[transposed] = ev.hand
@@ -602,17 +604,17 @@ class PlaybackEngine(
             }
         }
 
-        val endedIds = soundingScoreVoices.keys.filter { it !in shouldSoundIds }
+        val endedIds = soundingScoreVoices.keys.filter { it !in shouldSoundInstances }
         for (id in endedIds) {
             audioEngine.noteOff("score_$id")
             soundingScoreVoices.remove(id)
         }
 
         for (ev in activeEvents) {
-            if (!soundingScoreVoices.containsKey(ev.noteId)) {
+            if (!soundingScoreVoices.containsKey(ev.playbackInstanceId)) {
                 val transposed = (ev.midiNumber + pitchOffset).coerceIn(21, 108)
-                soundingScoreVoices[ev.noteId] = transposed
-                audioEngine.noteOn("score_${ev.noteId}", transposed, ev.velocity)
+                soundingScoreVoices[ev.playbackInstanceId] = transposed
+                audioEngine.noteOn("score_${ev.playbackInstanceId}", transposed, ev.velocity)
             }
         }
 
@@ -699,14 +701,15 @@ class PlaybackEngine(
     }
 
     private fun measureStartBeat(measureIndex: Int): Double {
-        val tls = currentScore?.measureTimelines ?: return 0.0
-        return tls.getOrNull(measureIndex.coerceIn(0, (tls.size - 1).coerceAtLeast(0)))?.startBeatGlobal ?: 0.0
+        val score = currentScore ?: return 0.0
+        val maxIdx = (score.measures.size - 1).coerceAtLeast(0)
+        return score.firstPlaybackBeatForMeasure(measureIndex.coerceIn(0, maxIdx))
     }
 
-    private fun measureEndBeat(measureIndex: Int): Double {
-        val tls = currentScore?.measureTimelines ?: return 4.0
-        val tl = tls.getOrNull(measureIndex.coerceIn(0, (tls.size - 1).coerceAtLeast(0))) ?: return 4.0
-        return tl.startBeatGlobal + tl.durationBeats
+    private fun measureEndBeat(measureIndex: Int, minStartBeat: Double = 0.0): Double {
+        val score = currentScore ?: return 4.0
+        val maxIdx = (score.measures.size - 1).coerceAtLeast(0)
+        return score.measureEndBeatInPlayback(measureIndex.coerceIn(0, maxIdx), minStartBeat)
     }
 
     fun release() {
