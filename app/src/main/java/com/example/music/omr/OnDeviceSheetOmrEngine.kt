@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import com.example.ai.AiTranscriptionReport
+import com.example.music.ScoreSanitizer
 import com.example.music.fingering.FingeringAnalyzer
 import com.example.music.model.*
 import kotlinx.coroutines.Dispatchers
@@ -164,8 +165,13 @@ data class RawOmrMeasure(
     val notes: List<RawOmrNote>,
     val xStart: Int,
     val xEnd: Int,
-    val staffSpace: Float
+    val staffSpace: Float,
+    /** Key signature (circle of fifths) read from the clef/key header of the system; only set on a system's first bar. */
+    val keyFifthsHint: Int? = null
 )
+
+/** Where the clef + key signature + time signature block of a system ends, and the key it spells. */
+data class HeaderInfo(val endX: Int, val fifths: Int?)
 
 object SheetOmrAnalyzer {
 
@@ -436,7 +442,12 @@ object SheetOmrAnalyzer {
         }
 
         // Skip clef & initial key signature zone (~6.5 * d from leftX) for the first bar
-        val contentStart = (leftX + (d * 5.8f).roundToInt()).coerceAtMost(rightX - 10)
+        val header = (treble ?: bass)?.let { detectHeader(cleaned, width, height, it) }
+        val defaultStart = leftX + (d * 5.8f).roundToInt()
+        val headerStart = (header?.endX ?: 0) + (d * 0.9f).roundToInt()
+        val contentStart = max(defaultStart, headerStart)
+            .coerceAtMost(leftX + (d * 20f).roundToInt())
+            .coerceAtMost(rightX - 10)
         val filteredBars = mutableListOf<Int>()
         for (bx in barXs) {
             if (bx <= contentStart) continue
@@ -472,7 +483,8 @@ object SheetOmrAnalyzer {
         val stemless = stripVerticalStems(cleaned, width, height, sysTop, sysBot, d)
 
         val outMeasures = mutableListOf<RawOmrMeasure>()
-        for ((mx0, mx1) in measureBounds) {
+        for ((measureIdx, bounds) in measureBounds.withIndex()) {
+            val (mx0, mx1) = bounds
             val measureNotes = mutableListOf<RawOmrNote>()
             if (treble != null) {
                 measureNotes.addAll(
@@ -502,9 +514,144 @@ object SheetOmrAnalyzer {
                     )
                 )
             }
-            outMeasures.add(RawOmrMeasure(notes = measureNotes, xStart = mx0, xEnd = mx1, staffSpace = d))
+            outMeasures.add(
+                RawOmrMeasure(
+                    notes = measureNotes,
+                    xStart = mx0,
+                    xEnd = mx1,
+                    staffSpace = d,
+                    keyFifthsHint = if (measureIdx == 0) header?.fifths else null
+                )
+            )
         }
         return outMeasures
+    }
+
+    /**
+     * Reads the block at the start of a system (clef, key signature, time signature) so none of those
+     * glyphs get mistaken for notes, and counts the key-signature accidentals to get the key.
+     */
+    private fun detectHeader(cleaned: BooleanArray, width: Int, height: Int, staff: DetectedStaff): HeaderInfo {
+        val d = staff.staffSpace
+        val fallback = HeaderInfo(staff.leftX + (d * 5.8f).roundToInt(), null)
+        val yTop = max(0, staff.topY - (d * 1.5f).roundToInt())
+        val yBot = min(height - 1, staff.bottomY + (d * 1.5f).roundToInt())
+        val xFrom = staff.leftX.coerceIn(0, width - 1)
+        val xTo = min(min(staff.rightX, width - 1), staff.leftX + (d * 22f).roundToInt())
+        if (xFrom >= xTo) return fallback
+
+        val minGap = max(2, (d * 0.15f).roundToInt())
+        val midY = (staff.topY + staff.bottomY) / 2
+
+        class Group(val x0: Int, val x1: Int, val y0: Int, val y1: Int, val upper: Int, val lower: Int) {
+            val w: Int get() = x1 - x0 + 1
+            val h: Int get() = y1 - y0 + 1
+        }
+
+        val groups = mutableListOf<Group>()
+        var gx0 = -1
+        var lastInk = -1
+        var gy0 = Int.MAX_VALUE
+        var gy1 = -1
+        var upper = 0
+        var lower = 0
+        for (x in xFrom..xTo) {
+            var has = false
+            for (y in yTop..yBot) {
+                if (cleaned[y * width + x]) {
+                    has = true
+                    if (gx0 < 0) {
+                        gx0 = x
+                        gy0 = Int.MAX_VALUE
+                        gy1 = -1
+                        upper = 0
+                        lower = 0
+                    }
+                    if (y < gy0) gy0 = y
+                    if (y > gy1) gy1 = y
+                    if (y < midY) upper++ else lower++
+                }
+            }
+            if (has) {
+                lastInk = x
+            } else if (gx0 >= 0 && x - lastInk >= minGap) {
+                groups.add(Group(gx0, lastInk, gy0, gy1, upper, lower))
+                gx0 = -1
+            }
+        }
+        if (gx0 >= 0) groups.add(Group(gx0, lastInk, gy0, gy1, upper, lower))
+        if (groups.isEmpty()) return fallback
+
+        var idx = 0
+        // Skip the thin system barline / brace in front of the staff.
+        while (idx < groups.size && groups[idx].w <= max(2, (d * 0.4f).roundToInt())) idx++
+        if (idx >= groups.size) return fallback
+        val clef = groups[idx]
+        // A clef is a big glyph; anything else means the header could not be read reliably.
+        if (clef.w < d * 1.2f || clef.w > d * 6f) return fallback
+
+        var endX = clef.x1
+        var prevEnd = clef.x1
+        var sharps = 0
+        var flats = 0
+        var sawTime = false
+        idx++
+        while (idx < groups.size && !sawTime) {
+            val g = groups[idx]
+            if (g.x0 - prevEnd > d * 1.6f) break
+            if (g.w > d * 1.9f) break
+            val isTimeDigits = g.h >= d * 3.3f &&
+                g.y0 <= staff.topY + d * 0.7f && g.y1 >= staff.bottomY - d * 0.7f
+            val isAccidental = g.h >= d * 1.6f && g.h < d * 3.4f && g.w <= d * 1.6f
+            when {
+                isTimeDigits -> sawTime = true
+                isAccidental -> if (g.lower > g.upper * 1.45f) flats++ else sharps++
+                else -> break
+            }
+            endX = g.x1
+            prevEnd = g.x1
+            idx++
+        }
+        val count = sharps + flats
+        val fifths = when {
+            count == 0 -> 0
+            count > 7 -> null
+            flats > sharps -> -count
+            else -> count
+        }
+        return HeaderInfo(endX, fifths)
+    }
+
+    /** Notes above/below the staff must sit on or next to a ledger line; otherwise the "note" is a stray symbol. */
+    private fun hasLedgerSupport(
+        cleanedWithStems: BooleanArray,
+        width: Int,
+        height: Int,
+        cx: Int,
+        cy: Int,
+        staff: DetectedStaff
+    ): Boolean {
+        val d = staff.staffSpace
+        val half = d / 2f
+        val halfSteps = ((cy - staff.lineYs[0]) / half).roundToInt() // 0 = top line, 8 = bottom line
+        if (halfSteps in -1..9) return true
+        val ledgerHs = when {
+            halfSteps < 0 -> if (halfSteps % 2 == 0) halfSteps else halfSteps + 1
+            else -> if (halfSteps % 2 == 0) halfSteps else halfSteps - 1
+        }
+        val ly = (staff.lineYs[0] + ledgerHs * half).roundToInt()
+        fun inkAround(xa: Int, xb: Int): Boolean {
+            for (x in min(xa, xb)..max(xa, xb)) {
+                if (x !in 0 until width) continue
+                for (y in (ly - 1)..(ly + 1)) {
+                    if (y in 0 until height && cleanedWithStems[y * width + x]) return true
+                }
+            }
+            return false
+        }
+        val left = inkAround((cx - d * 1.05f).roundToInt(), (cx - d * 0.8f).roundToInt())
+        val right = inkAround((cx + d * 0.8f).roundToInt(), (cx + d * 1.05f).roundToInt())
+        return left && right
     }
 
     private fun stripVerticalStems(
@@ -660,12 +807,16 @@ object SheetOmrAnalyzer {
         }
 
         // Convert surviving notehead hits into RawOmrNote with stem/beam/accidental checks
-        return kept.sortedBy { it.x }.map { h ->
+        return kept.sortedBy { it.x }.filter { h ->
+            hasLedgerSupport(cleanedWithStems, width, height, h.x, h.y, staff)
+        }.mapNotNull { h ->
             val halfSteps = ((h.y - topLineY) / halfSpace).roundToInt()
             val diatonic = (topRefDiatonic - halfSteps).coerceIn(5, 75)
             val hasStem = checkAdjacentStem(cleanedWithStems, width, height, h.x, h.y, d)
             val hasBeam = checkBeamInColumn(cleanedWithStems, width, height, h.x, yTop, yBot, d)
             val accidentalAlter = checkLeftAccidental(stemless, width, height, h.x, h.y, d)
+            // A solid black blob with no stem is a flat's bowl, a dot, a rest or a letter - not a note.
+            if (!h.hollow && !hasStem) return@mapNotNull null
             RawOmrNote(
                 xCenter = h.x.toFloat(),
                 yCenter = h.y.toFloat(),
@@ -784,7 +935,7 @@ object SheetOmrAnalyzer {
         sourceLabel: String
     ): Pair<ScoreDocument, AiTranscriptionReport> {
         val scoreId = "omr_${UUID.randomUUID().toString().take(8)}"
-        val timeSig = TimeSignature(4, 4)
+        val timeSig = inferTimeSignature(rawMeasures)
         val tempoBpm = 100
 
         // Estimate key signature from diatonic pitch classes + detected accidentals via Krumhansl profiles
@@ -830,8 +981,14 @@ object SheetOmrAnalyzer {
                     }
                 }
 
+                // If the written note shapes (whole/half/quarter/beamed) fill the bar exactly, trust them over x-spacing.
+                val shapeDurations = clusters.map { shapeBeats(it.first()) }
+                val shapesFillBar = abs(shapeDurations.sum() - timeSig.measureQuarterBeats) < 0.01
                 val beatGrid = 0.5
-                val mappedBeats = clusters.map { cluster ->
+                val mappedBeats = if (shapesFillBar) {
+                    var acc = 0.0
+                    shapeDurations.map { dur -> val b = acc; acc += dur; b }.toMutableList()
+                } else clusters.map { cluster ->
                     val avgX = cluster.map { it.xCenter }.average().toFloat()
                     val ratio = ((avgX - raw.xStart) / measureSpan).coerceIn(0f, 0.92f)
                     val rawBeat = ratio * timeSig.measureQuarterBeats
@@ -840,7 +997,7 @@ object SheetOmrAnalyzer {
                 }.toMutableList()
 
                 // Ensure monotonically increasing beat columns where possible
-                for (cIdx in 1 until mappedBeats.size) {
+                for (cIdx in (if (shapesFillBar) mappedBeats.size else 1) until mappedBeats.size) {
                     if (mappedBeats[cIdx] <= mappedBeats[cIdx - 1]) {
                         mappedBeats[cIdx] = (mappedBeats[cIdx - 1] + 0.5).coerceAtMost(timeSig.measureQuarterBeats - 0.25)
                     }
@@ -853,7 +1010,7 @@ object SheetOmrAnalyzer {
                     val gapBeats = (nextBeat - beat).coerceIn(0.25, timeSig.measureQuarterBeats)
 
                     val rep = cluster.first()
-                    val targetBeats = when {
+                    val targetBeats = if (shapesFillBar) shapeDurations[cIdx] else when {
                         rep.isHollow && !rep.hasStem -> 4.0
                         rep.isHollow -> min(2.0, gapBeats.coerceAtLeast(1.5))
                         rep.hasFlagOrBeam -> min(0.5, gapBeats)
@@ -869,7 +1026,12 @@ object SheetOmrAnalyzer {
                         if (!seenDiatonic.add(rn.diatonicIndex)) return@forEachIndexed
                         val basePitch = Pitch.fromDiatonicIndex(rn.diatonicIndex, alter = 0)
                         val keyAlter = keySig.keyAlterForStep(basePitch.step)
-                        val alter = rn.detectedAlter ?: keyAlter
+                        // A sign printed on a note whose letter is already altered by the key is almost always a natural.
+                        val alter = when {
+                            rn.detectedAlter == null -> keyAlter
+                            keyAlter != 0 -> 0
+                            else -> rn.detectedAlter
+                        }
                         val pitch = Pitch(step = basePitch.step, alter = alter, octave = basePitch.octave)
                         val stepOct = pitch.step to pitch.octave
                         val prevailing = activeMeasureAlters[stepOct] ?: keyAlter
@@ -931,12 +1093,14 @@ object SheetOmrAnalyzer {
         )
 
         val autoFingers = FingeringAnalyzer.assignFingers(prelimDoc.playbackEvents)
-        val enriched = prelimDoc.copy(
-            measures = prelimDoc.measures.map { m ->
-                m.copy(notes = m.notes.map { n ->
-                    if (!n.isRest && n.finger == null) n.copy(finger = autoFingers[n.id]) else n
-                })
-            }
+        val enriched = ScoreSanitizer.clean(
+            prelimDoc.copy(
+                measures = prelimDoc.measures.map { m ->
+                    m.copy(notes = m.notes.map { n ->
+                        if (!n.isRest && n.finger == null) n.copy(finger = autoFingers[n.id]) else n
+                    })
+                }
+            )
         )
 
         val report = AiTranscriptionReport(
@@ -959,7 +1123,45 @@ object SheetOmrAnalyzer {
         return enriched to report
     }
 
+    private fun shapeBeats(n: RawOmrNote): Double = when {
+        n.isHollow && !n.hasStem -> 4.0
+        n.isHollow -> 2.0
+        n.hasFlagOrBeam -> 0.5
+        else -> 1.0
+    }
+
+    private fun clusterByX(handRaw: List<RawOmrNote>, tol: Float): List<List<RawOmrNote>> {
+        val clusters = mutableListOf<MutableList<RawOmrNote>>()
+        for (n in handRaw) {
+            val last = clusters.lastOrNull()
+            if (last != null && abs(last.first().xCenter - n.xCenter) <= tol) last.add(n) else clusters.add(mutableListOf(n))
+        }
+        return clusters
+    }
+
+    /** Picks 4/4, 3/4 or 2/4 by which bar length the written note shapes add up to most often. */
+    private fun inferTimeSignature(measures: List<RawOmrMeasure>): TimeSignature {
+        val candidates = listOf(4 to 4.0, 3 to 3.0, 2 to 2.0)
+        val votes = IntArray(candidates.size)
+        for (m in measures) {
+            for (hand in listOf(Hand.RIGHT, Hand.LEFT)) {
+                val handRaw = m.notes.filter { it.hand == hand }.sortedBy { it.xCenter }
+                if (handRaw.size < 2) continue
+                val sum = clusterByX(handRaw, m.staffSpace * 0.9f).sumOf { shapeBeats(it.first()) }
+                candidates.forEachIndexed { i, (_, len) -> if (abs(sum - len) < 0.01) votes[i]++ }
+            }
+        }
+        val best = votes.indices.maxByOrNull { votes[it] } ?: 0
+        return if (votes[best] == 0 || votes[best] <= votes[0]) TimeSignature(4, 4) else TimeSignature(candidates[best].first, 4)
+    }
+
     private fun estimateKeySignature(measures: List<RawOmrMeasure>): KeySignature {
+        // Best source: the key signature printed at the start of each system.
+        val hints = measures.mapNotNull { it.keyFifthsHint }
+        if (hints.isNotEmpty()) {
+            val mode = hints.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+            if (mode != null) return KeySignature(fifths = mode.coerceIn(-7, 7), mode = "major")
+        }
         val sharpHist = DoubleArray(12)
         var sharpSigns = 0
         var flatSigns = 0
