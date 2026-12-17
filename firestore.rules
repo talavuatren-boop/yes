@@ -1,0 +1,114 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && !id.matches('.*[/\\\\].*');
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidTier(tier) {
+      return tier in ['FREE', 'BASIC', 'PRO', 'ULTRA'];
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+               'userId', 'email', 'displayName', 'subscriptionTier',
+               'monthlyAiTranscriptions', 'preferredGuiMode', 'preferredHandSkin',
+               'createdAt', 'updatedAt'
+             ])
+          && data.keys().hasOnly([
+               'userId', 'email', 'displayName', 'subscriptionTier',
+               'monthlyAiTranscriptions', 'preferredGuiMode', 'preferredHandSkin',
+               'createdAt', 'updatedAt'
+             ])
+          && data.userId == userId
+          && isValidString(data.email, 0, 160)
+          && isValidString(data.displayName, 1, 80)
+          && isValidTier(data.subscriptionTier)
+          && data.monthlyAiTranscriptions is int
+          && data.monthlyAiTranscriptions >= 0
+          && data.monthlyAiTranscriptions <= 10000
+          && data.preferredGuiMode in ['LUXURY_NOIR', 'FALLING_NOTE']
+          && isValidString(data.preferredHandSkin, 1, 40)
+          && data.createdAt is timestamp
+          && data.updatedAt is timestamp
+          && data.createdAt <= request.time
+          && data.updatedAt <= request.time;
+    }
+
+    function isValidUserCloudScore(data, userId, scoreId) {
+      return data.keys().hasAll([
+               'userId', 'scoreId', 'title', 'composer', 'keyName',
+               'timeSignature', 'tempoBpm', 'measureCount', 'aiArrangement',
+               'sourceProvenance', 'musicXmlContent', 'createdAt', 'updatedAt'
+             ])
+          && data.keys().hasOnly([
+               'userId', 'scoreId', 'title', 'composer', 'keyName',
+               'timeSignature', 'tempoBpm', 'measureCount', 'aiArrangement',
+               'sourceProvenance', 'musicXmlContent', 'createdAt', 'updatedAt'
+             ])
+          && data.userId == userId
+          && data.scoreId == scoreId
+          && isValidString(data.title, 1, 140)
+          && isValidString(data.composer, 0, 100)
+          && isValidString(data.keyName, 1, 30)
+          && isValidString(data.timeSignature, 1, 12)
+          && data.tempoBpm is int && data.tempoBpm >= 20 && data.tempoBpm <= 300
+          && data.measureCount is int && data.measureCount >= 0 && data.measureCount <= 2000
+          && data.aiArrangement is bool
+          && isValidString(data.sourceProvenance, 1, 80)
+          && isValidString(data.musicXmlContent, 1, 500000)
+          && data.createdAt is timestamp
+          && data.updatedAt is timestamp
+          && data.createdAt <= request.time
+          && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+                    && isValidId(userId)
+                    && isValidUserProfile(request.resource.data, userId);
+      allow update: if isOwner(userId)
+                    && isValidUserProfile(request.resource.data, userId)
+                    && request.resource.data.userId == resource.data.userId
+                    && request.resource.data.createdAt == resource.data.createdAt
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                         'email', 'displayName', 'subscriptionTier',
+                         'monthlyAiTranscriptions', 'preferredGuiMode', 'preferredHandSkin',
+                         'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId);
+
+      match /scores/{scoreId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId)
+                      && isValidId(scoreId)
+                      && isValidUserCloudScore(request.resource.data, userId, scoreId);
+        allow update: if isOwner(userId)
+                      && isValidUserCloudScore(request.resource.data, userId, scoreId)
+                      && request.resource.data.userId == resource.data.userId
+                      && request.resource.data.scoreId == resource.data.scoreId
+                      && request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

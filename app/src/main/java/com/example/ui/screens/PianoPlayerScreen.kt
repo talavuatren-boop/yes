@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.animation.animateColorAsState
@@ -50,6 +54,9 @@ import com.example.audio.SampleLoadState
 import com.example.data.repository.LoadedScoreContent
 import com.example.music.model.*
 import com.example.ui.components.ConcertPedalConsole
+import com.example.ui.components.GuiAndHandAppearanceSection
+import com.example.ui.components.StageAppearanceSettings
+import com.example.ui.components.StageBackgroundPreset
 import com.example.ui.piano.KeyRect
 import com.example.ui.piano.KeyboardRangePreset
 import com.example.ui.piano.PianoKeyboardGeometry
@@ -57,12 +64,23 @@ import com.example.ui.theme.*
 import kotlinx.coroutines.isActive
 import kotlin.math.abs
 
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PianoPlayerScreen(
     activeContent: LoadedScoreContent?,
     playbackState: PlaybackState,
     playbackEngine: PlaybackEngine,
+    guiMode: AppGuiMode = AppGuiMode.LUXURY_NOIR,
+    stageAppearanceSettings: StageAppearanceSettings = StageAppearanceSettings(),
+    onGuiModeChange: (AppGuiMode) -> Unit = {},
+    onStageAppearanceChange: (StageAppearanceSettings) -> Unit = {},
+    onPickCustomBackground: () -> Unit = {},
     sampleLoadState: SampleLoadState = SampleLoadState.Idle,
     connectedMidiDevices: List<String> = emptyList(),
     sheetConversionState: SheetConversionUiState = SheetConversionUiState.Idle,
@@ -72,10 +90,25 @@ fun PianoPlayerScreen(
     onConvertActiveReference: () -> Unit = {},
     onNavigateToScore: () -> Unit
 ) {
+    val c = StudioTheme.colors
+    val context = LocalContext.current
+    val hostActivity = remember(context) { context.findHostActivity() }
     val score = (activeContent as? LoadedScoreContent.Notation)?.score
     var rangePreset by remember { mutableStateOf(KeyboardRangePreset.CENTER_61) }
     var showKeyLabels by remember { mutableStateOf(true) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+
+    // Honor Waterfall Landscape Requirement when enabled in settings
+    DisposableEffect(hostActivity, stageAppearanceSettings.waterfallRequireLandscape) {
+        if (stageAppearanceSettings.waterfallRequireLandscape) {
+            hostActivity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            hostActivity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        onDispose {
+            hostActivity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
 
     LaunchedEffect(score?.id) {
         val evs = score?.playbackEvents ?: return@LaunchedEffect
@@ -94,15 +127,17 @@ fun PianoPlayerScreen(
     val beatProvider: () -> Double = remember(playbackEngine) {
         { playbackEngine.interpolatedBeat() }
     }
+    val hasStageBackdrop = stageAppearanceSettings.backgroundPreset != StageBackgroundPreset.NONE ||
+        stageAppearanceSettings.particlesEnabled
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(StudioBg)
+            .background(if (hasStageBackdrop) Color.Transparent else c.bg)
     ) {
-        // Luxury Concert Grand Stage Header
+        // Synthesia Pro Stage Header
         Surface(
-            color = StudioSurface,
+            color = c.surface,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -111,7 +146,7 @@ fun PianoPlayerScreen(
                         .fillMaxWidth()
                         .background(
                             Brush.horizontalGradient(
-                                listOf(StudioHeroTop.copy(alpha = 0.72f), StudioSurface)
+                                listOf(c.heroTop.copy(alpha = 0.78f), c.surface)
                             )
                         )
                         .padding(horizontal = 8.dp, vertical = 6.dp),
@@ -132,14 +167,14 @@ fun PianoPlayerScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "Quay về",
-                                tint = StudioTextPrimary
+                                tint = c.textPrimary
                             )
                         }
                         val dotColor = when (sampleLoadState) {
-                            is SampleLoadState.Ready -> StudioSuccess
-                            is SampleLoadState.Error -> ChampagneGold
-                            is SampleLoadState.Loading -> ChampagneGoldBright
-                            SampleLoadState.Idle -> StudioTextMuted
+                            is SampleLoadState.Ready -> c.success
+                            is SampleLoadState.Error -> c.secondary
+                            is SampleLoadState.Loading -> c.secondary
+                            SampleLoadState.Idle -> c.textMuted
                         }
                         Box(
                             modifier = Modifier
@@ -154,7 +189,7 @@ fun PianoPlayerScreen(
                             Text(
                                 text = score?.title ?: "Concert Grand Free Play",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = StudioTextPrimary,
+                                color = c.textPrimary,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -173,7 +208,7 @@ fun PianoPlayerScreen(
                             Text(
                                 text = meta,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (sampleLoadState is SampleLoadState.Error) ChampagneGoldBright else StudioTextMuted,
+                                color = if (sampleLoadState is SampleLoadState.Error) c.secondary else c.textMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -181,61 +216,95 @@ fun PianoPlayerScreen(
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val isLand = stageAppearanceSettings.waterfallRequireLandscape
                         Surface(
-                            color = StudioSurfaceElevated,
-                            border = BorderStroke(0.8.dp, StudioBorder.copy(alpha = 0.7f)),
-                            shape = RoundedCornerShape(50),
+                            color = if (isLand) c.secondaryContainer else c.surfaceElevated,
+                            border = BorderStroke(0.8.dp, if (isLand) c.secondary else c.border),
+                            shape = RoundedCornerShape(6.dp),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(50))
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    onStageAppearanceChange(
+                                        stageAppearanceSettings.copy(waterfallRequireLandscape = !isLand)
+                                    )
+                                }
+                                .minimumInteractiveComponentSize()
+                                .testTag("player_landscape_toggle")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    Icons.Outlined.ScreenRotation,
+                                    contentDescription = "Landscape lock",
+                                    tint = if (isLand) c.secondary else c.textSecondary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    "Wide",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isLand) c.onSecondaryContainer else c.textPrimary
+                                )
+                            }
+                        }
+
+                        Surface(
+                            color = c.surfaceElevated,
+                            border = BorderStroke(0.8.dp, c.border.copy(alpha = 0.8f)),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
                                 .clickable(onClick = onNavigateToScore)
                                 .minimumInteractiveComponentSize()
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Icon(
                                     Icons.AutoMirrored.Outlined.Article,
                                     contentDescription = "Open sheet score",
-                                    tint = StudioTextSecondary,
+                                    tint = c.textSecondary,
                                     modifier = Modifier.size(16.dp)
                                 )
-                                Text("Score", style = MaterialTheme.typography.labelMedium, color = StudioTextPrimary)
+                                Text("Score", style = MaterialTheme.typography.labelMedium, color = c.textPrimary)
                             }
                         }
 
                         Surface(
-                            color = if (showSettingsSheet) MuseBlue.copy(alpha = 0.22f) else StudioSurfaceElevated,
+                            color = if (showSettingsSheet) c.primaryContainer else c.surfaceElevated,
                             border = BorderStroke(
                                 1.dp,
-                                if (showSettingsSheet) MuseBlue.copy(alpha = 0.65f) else StudioHairlineGold.copy(alpha = 0.7f)
+                                if (showSettingsSheet) c.secondary else c.hairlineAccent.copy(alpha = 0.65f)
                             ),
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(6.dp),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(50))
+                                .clip(RoundedCornerShape(6.dp))
                                 .clickable { showSettingsSheet = true }
                                 .minimumInteractiveComponentSize()
                                 .testTag("audio_settings_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Icon(
                                     Icons.Outlined.Settings,
                                     contentDescription = "Player settings",
-                                    tint = if (showSettingsSheet) MuseBlueBright else ChampagneGoldBright,
+                                    tint = c.secondary,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    "Settings",
+                                    "Audio",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = if (showSettingsSheet) MuseBlueBright else StudioTextPrimary
+                                    color = c.textPrimary
                                 )
                             }
                         }
@@ -245,12 +314,12 @@ fun PianoPlayerScreen(
                 if (sampleLoadState is SampleLoadState.Loading && sampleLoadState.totalCount > 0) {
                     LinearProgressIndicator(
                         progress = { (sampleLoadState.loadedCount.toFloat() / sampleLoadState.totalCount).coerceIn(0f, 1f) },
-                        color = ChampagneGoldBright,
-                        trackColor = StudioBg,
+                        color = c.secondary,
+                        trackColor = c.bg,
                         modifier = Modifier.fillMaxWidth().height(2.dp)
                     )
                 }
-                HorizontalDivider(thickness = 0.6.dp, color = StudioBorder.copy(alpha = 0.65f))
+                HorizontalDivider(thickness = 0.7.dp, color = c.border.copy(alpha = 0.75f))
             }
         }
 
@@ -258,8 +327,8 @@ fun PianoPlayerScreen(
         if (score == null && (activeContent is LoadedScoreContent.PdfReference || activeContent is LoadedScoreContent.ImageReference)) {
             val isConverting = sheetConversionState is SheetConversionUiState.Converting
             Surface(
-                color = ChampagneGoldContainer.copy(alpha = 0.85f),
-                border = BorderStroke(0.8.dp, ChampagneGold.copy(alpha = 0.6f)),
+                color = c.secondaryContainer.copy(alpha = 0.9f),
+                border = BorderStroke(0.8.dp, c.secondary.copy(alpha = 0.6f)),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -271,9 +340,9 @@ fun PianoPlayerScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (isConverting) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = ChampagneGoldBright)
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = c.secondary)
                     } else {
-                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = ChampagneGoldBright, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = c.secondary, modifier = Modifier.size(16.dp))
                     }
                     Text(
                         text = if (isConverting) {
@@ -282,12 +351,12 @@ fun PianoPlayerScreen(
                             "Bản PDF/Ảnh chưa có dữ liệu nốt nhạc Waterfall."
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = StudioTextPrimary,
+                        color = c.textPrimary,
                         modifier = Modifier.weight(1f)
                     )
                     if (!isConverting) {
                         TextButton(onClick = onConvertActiveReference, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                            Text("Chuyển AI", style = MaterialTheme.typography.labelMedium, color = ChampagneGoldBright, fontWeight = FontWeight.Bold)
+                            Text("Chuyển AI", style = MaterialTheme.typography.labelMedium, color = c.secondary, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -304,26 +373,28 @@ fun PianoPlayerScreen(
                 score = score,
                 keys = keys,
                 playbackState = playbackState,
+                guiMode = guiMode,
                 beatProvider = beatProvider,
                 pausedBeatSnapshot = if (playbackState.isPlaying) 0.0 else playbackState.currentBeat,
+                translucentBackdrop = hasStageBackdrop,
                 modifier = Modifier
                     .weight(0.65f)
                     .fillMaxWidth()
                     .testTag("waterfall_canvas")
             )
 
-            // Concert Grand Crimson Velvet Felt + Luminous Brass Hairline
+            // Concert Grand Felt / Crisp Divider Line
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(6.dp)
+                    .height(if (guiMode == AppGuiMode.FALLING_NOTE) 3.dp else 6.dp)
                     .background(
                         Brush.verticalGradient(
-                            listOf(
-                                VelvetCrimsonTop,
-                                VelvetCrimsonMid,
-                                VelvetCrimsonBottom
-                            )
+                            if (guiMode == AppGuiMode.FALLING_NOTE) {
+                                listOf(Color(0xFF1F222A), Color(0xFF343A46))
+                            } else {
+                                listOf(c.feltTop, c.feltMid, c.feltBot)
+                            }
                         )
                     )
             ) {
@@ -334,9 +405,9 @@ fun PianoPlayerScreen(
                         .align(Alignment.TopCenter)
                         .background(
                             if (playbackState.sustainPedal || playbackState.fullPedalPiece) {
-                                ChampagneGoldBright.copy(alpha = 0.90f)
+                                c.secondary.copy(alpha = 0.92f)
                             } else {
-                                ChampagneGold.copy(alpha = 0.45f)
+                                c.hairlineAccent.copy(alpha = 0.45f)
                             }
                         )
                 )
@@ -347,6 +418,7 @@ fun PianoPlayerScreen(
                 activeMidiHands = playbackState.activeMidiHands,
                 manualMidiKeys = playbackState.manualMidiKeys,
                 showLabels = showKeyLabels,
+                guiMode = guiMode,
                 onKeyDown = { midi -> playbackEngine.triggerManualKeyDown(midi) },
                 onKeyUp = { midi -> playbackEngine.triggerManualKeyUp(midi) },
                 modifier = Modifier
@@ -367,14 +439,19 @@ fun PianoPlayerScreen(
     if (showSettingsSheet) {
         ModalBottomSheet(
             onDismissRequest = { showSettingsSheet = false },
-            containerColor = StudioSurface,
-            contentColor = StudioTextPrimary,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            dragHandle = { BottomSheetDefaults.DragHandle(color = StudioBorder) }
+            containerColor = c.surface,
+            contentColor = c.textPrimary,
+            shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
+            dragHandle = { BottomSheetDefaults.DragHandle(color = c.border) }
         ) {
             PlayerSettingsSheetContent(
                 playbackState = playbackState,
                 playbackEngine = playbackEngine,
+                guiMode = guiMode,
+                onGuiModeChange = onGuiModeChange,
+                stageSettings = stageAppearanceSettings,
+                onStageSettingsChange = onStageAppearanceChange,
+                onPickCustomBackground = onPickCustomBackground,
                 rangePreset = rangePreset,
                 onRangePresetChange = { rangePreset = it },
                 showKeyLabels = showKeyLabels,
@@ -392,25 +469,39 @@ fun PianoPlayerScreen(
 private fun PlayerSettingsSheetContent(
     playbackState: PlaybackState,
     playbackEngine: PlaybackEngine,
+    guiMode: AppGuiMode,
+    onGuiModeChange: (AppGuiMode) -> Unit,
+    stageSettings: StageAppearanceSettings,
+    onStageSettingsChange: (StageAppearanceSettings) -> Unit,
+    onPickCustomBackground: () -> Unit,
     rangePreset: KeyboardRangePreset,
     onRangePresetChange: (KeyboardRangePreset) -> Unit,
     showKeyLabels: Boolean,
     onToggleKeyLabels: () -> Unit,
     onOpenLoopDialog: () -> Unit
 ) {
+    val c = StudioTheme.colors
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
+            .padding(horizontal = 18.dp)
             .padding(bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = "Player & Piano Settings",
+            text = "Synthesia Player & Piano Rig",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
-            color = StudioTextPrimary
+            color = c.textPrimary
+        )
+
+        GuiAndHandAppearanceSection(
+            guiMode = guiMode,
+            onGuiModeChange = onGuiModeChange,
+            stageSettings = stageSettings,
+            onStageSettingsChange = onStageSettingsChange,
+            onPickCustomBackground = onPickCustomBackground
         )
 
         SettingsSectionCard(title = "Pedal Lyre & Sustain") {
@@ -428,7 +519,7 @@ private fun PlayerSettingsSheetContent(
         }
 
         SettingsSectionCard(title = "Keyboard & Practice") {
-            Text("Keyboard Range", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondary)
+            Text("Keyboard Range", style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -443,7 +534,7 @@ private fun PlayerSettingsSheetContent(
                 }
             }
 
-            Text("Hand Mode", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondary)
+            Text("Hand Mode", style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -467,7 +558,7 @@ private fun PlayerSettingsSheetContent(
                 }
             }
 
-            Text("Playback Speed", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondary)
+            Text("Playback Speed", style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -625,7 +716,7 @@ private fun PlayerSettingsSheetContent(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Touch:", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondary)
+                Text("Touch:", style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
                 listOf(0.6f to "Soft", 1.0f to "Normal", 1.4f to "Concert").forEach { (sens, label) ->
                     FilterChip(
                         selected = abs(playbackState.velocitySensitivity - sens) < 0.15f,
@@ -634,7 +725,7 @@ private fun PlayerSettingsSheetContent(
                         label = { Text(label, style = MaterialTheme.typography.labelSmall) }
                     )
                 }
-                Text("Voices:", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondary)
+                Text("Voices:", style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
                 listOf(32, 64, 128).forEach { count ->
                     FilterChip(
                         selected = playbackState.maxPolyphony == count,
@@ -653,23 +744,24 @@ internal fun SettingsSectionCard(
     title: String,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val c = StudioTheme.colors
     Surface(
-        color = StudioSurfaceElevated,
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(0.8.dp, StudioBorder.copy(alpha = 0.65f)),
+        color = c.surfaceElevated,
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(if (c.isLight) 1.dp else 0.8.dp, c.border.copy(alpha = 0.8f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             content = {
                 Text(
                     text = title.uppercase(),
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
-                    color = ChampagneGoldBright
+                    color = c.secondary
                 )
                 content()
             }
@@ -685,6 +777,7 @@ private fun AudioSliderRow(
     valueRange: ClosedFloatingPointRange<Float>,
     onValueChange: (Float) -> Unit
 ) {
+    val c = StudioTheme.colors
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -693,20 +786,24 @@ private fun AudioSliderRow(
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = StudioTextSecondary,
+            color = c.textSecondary,
             modifier = Modifier.width(92.dp)
         )
         Slider(
             value = value,
             onValueChange = onValueChange,
             valueRange = valueRange,
-            colors = SliderDefaults.colors(thumbColor = MuseBlueBright, activeTrackColor = MuseBlue),
+            colors = SliderDefaults.colors(
+                thumbColor = c.secondary,
+                activeTrackColor = c.secondary,
+                inactiveTrackColor = c.surfaceHighest
+            ),
             modifier = Modifier.weight(1f).height(26.dp)
         )
         Text(
             text = valueLabel,
             style = MaterialTheme.typography.labelSmall,
-            color = ChampagneGoldBright,
+            color = c.secondary,
             modifier = Modifier.width(64.dp)
         )
     }
@@ -719,23 +816,24 @@ private fun StepperPill(
     onMinus: () -> Unit,
     onPlus: () -> Unit
 ) {
+    val c = StudioTheme.colors
     Surface(
-        color = StudioSurface,
+        color = c.surface,
         shape = RoundedCornerShape(50),
-        border = BorderStroke(0.8.dp, StudioBorder.copy(alpha = 0.6f))
+        border = BorderStroke(0.8.dp, c.border.copy(alpha = 0.7f))
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(3.dp),
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
         ) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = StudioTextMuted)
+            Text(label, style = MaterialTheme.typography.labelSmall, color = c.textMuted)
             IconButton(onClick = onMinus, modifier = Modifier.size(28.dp)) {
-                Icon(Icons.Default.Remove, contentDescription = "Decrease $label", modifier = Modifier.size(13.dp))
+                Icon(Icons.Default.Remove, contentDescription = "Decrease $label", modifier = Modifier.size(13.dp), tint = c.textPrimary)
             }
-            Text(value, style = MaterialTheme.typography.labelMedium, color = ChampagneGoldBright)
+            Text(value, style = MaterialTheme.typography.labelMedium, color = c.secondary)
             IconButton(onClick = onPlus, modifier = Modifier.size(28.dp)) {
-                Icon(Icons.Default.Add, contentDescription = "Increase $label", modifier = Modifier.size(13.dp))
+                Icon(Icons.Default.Add, contentDescription = "Increase $label", modifier = Modifier.size(13.dp), tint = c.textPrimary)
             }
         }
     }
@@ -746,10 +844,14 @@ fun WaterfallCanvas(
     score: ScoreDocument?,
     keys: List<KeyRect>,
     playbackState: PlaybackState,
+    guiMode: AppGuiMode = AppGuiMode.LUXURY_NOIR,
     beatProvider: () -> Double = { playbackState.currentBeat },
     modifier: Modifier = Modifier,
-    pausedBeatSnapshot: Double = playbackState.currentBeat
+    pausedBeatSnapshot: Double = playbackState.currentBeat,
+    translucentBackdrop: Boolean = false
 ) {
+    val c = StudioTheme.colors
+    val isFallingNoteGui = guiMode == AppGuiMode.FALLING_NOTE
     val context = LocalContext.current
     val monoTypeface = remember(context) {
         runCatching { ResourcesCompat.getFont(context, R.font.jetbrains_mono) }.getOrNull() ?: Typeface.MONOSPACE
@@ -761,30 +863,63 @@ fun WaterfallCanvas(
             textAlign = Paint.Align.LEFT
         }
     }
+    val centerLabelPaint = remember(monoBold) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = monoBold
+            textAlign = Paint.Align.CENTER
+        }
+    }
     val noteNames = remember { Array(128) { midiNoteName(it) } }
+    val pitchLetters = remember {
+        val names = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+        Array(128) { midi -> names[midi % 12] }
+    }
 
     // Pre-allocate integer ARGB colors & Compose Brushes outside DrawScope
-    val middleCLabelArgb = remember { ChampagneGold.copy(alpha = 0.65f).toArgb() }
-    val octaveCLabelArgb = remember { Color.White.copy(alpha = 0.25f).toArgb() }
-    val measureLabelArgb = remember { Color.White.copy(alpha = 0.40f).toArgb() }
-    val noteLabelArgb = remember { Color(0xFF0A0D14).toArgb() }
-    val bgBrush = remember {
-        Brush.verticalGradient(
-            listOf(Color(0xFF04070E), Color(0xFF09101E), Color(0xFF0E172B))
-        )
+    val middleCLabelArgb = remember(c.secondary) { c.secondary.copy(alpha = 0.78f).toArgb() }
+    val octaveCLabelArgb = remember(c.textMuted, isFallingNoteGui) {
+        (if (isFallingNoteGui) Color(0xFF4F5666) else Color.White.copy(alpha = 0.28f)).toArgb()
     }
-    val goldShimmerColors = remember { listOf(Color.Transparent, ChampagneGold.copy(alpha = 0.28f)) }
-    val blueShimmerColors = remember { listOf(Color.Transparent, MuseBlueBright.copy(alpha = 0.28f)) }
-    val blackLaneColor = remember { Color(0xFF03050A).copy(alpha = 0.45f) }
-    val middleCLineColor = remember { ChampagneGold.copy(alpha = 0.24f) }
-    val octaveCLineColor = remember { Color.White.copy(alpha = 0.10f) }
-    val whiteLaneLineColor = remember { Color.White.copy(alpha = 0.025f) }
-    val subBeatLineColor = remember { Color.White.copy(alpha = 0.035f) }
-    val barLineColor = remember { MuseBlueBright.copy(alpha = 0.16f) }
-    val rhDeepShade = remember { Color(0xFFA66E18) }
-    val lhDeepShade = remember { Color(0xFF1752AF) }
+    val measureLabelArgb = remember(c.textMuted, isFallingNoteGui) {
+        (if (isFallingNoteGui) Color(0xFF5A6273) else Color.White.copy(alpha = 0.42f)).toArgb()
+    }
+    val noteLabelArgb = remember { Color(0xFF0A0D14).toArgb() }
+    val festiveGreenArgb = remember { Color(0xFF1A8246).toArgb() }
+    val festiveRedArgb = remember { Color(0xFFC22B3C).toArgb() }
+
+    val bgBrush = remember(c.stageBgTop, c.stageBgMid, c.stageBgBot, translucentBackdrop) {
+        val a = if (translucentBackdrop) 0.56f else 1f
+        Brush.verticalGradient(listOf(c.stageBgTop.copy(alpha = a), c.stageBgMid.copy(alpha = a), c.stageBgBot.copy(alpha = a)))
+    }
+    val goldShimmerColors = remember(c.secondary) { listOf(Color.Transparent, c.secondary.copy(alpha = 0.25f)) }
+    val silverShimmerColors = remember(c.leftHand) { listOf(Color.Transparent, c.leftHand.copy(alpha = 0.25f)) }
+    val blackLaneColor = remember(isFallingNoteGui) {
+        if (isFallingNoteGui) Color(0xFFEAEEF5).copy(alpha = 0.45f) else Color(0xFF030508).copy(alpha = 0.52f)
+    }
+    val middleCLineColor = remember(c.secondary, isFallingNoteGui) {
+        if (isFallingNoteGui) Color(0xFF232732).copy(alpha = 0.30f) else c.secondary.copy(alpha = 0.26f)
+    }
+    val octaveCLineColor = remember(isFallingNoteGui) {
+        if (isFallingNoteGui) Color(0xFF8C94A6).copy(alpha = 0.30f) else Color.White.copy(alpha = 0.10f)
+    }
+    val whiteLaneLineColor = remember(isFallingNoteGui) {
+        if (isFallingNoteGui) Color(0xFFCBD2DF).copy(alpha = 0.50f) else Color.White.copy(alpha = 0.03f)
+    }
+    val subBeatLineColor = remember(isFallingNoteGui) {
+        if (isFallingNoteGui) Color(0xFFCDD4E0).copy(alpha = 0.40f) else Color.White.copy(alpha = 0.035f)
+    }
+    val barLineColor = remember(c.secondary, isFallingNoteGui) {
+        if (isFallingNoteGui) Color(0xFF8F98AA).copy(alpha = 0.45f) else c.secondary.copy(alpha = 0.18f)
+    }
     val strokeNormal = remember { Stroke(width = 0.9f) }
     val strokeStriking = remember { Stroke(width = 1.6f) }
+    val inkOutlineColor = remember { Color(0xFF1F222A) }
+    val inkOutlineStroke = remember { Stroke(width = 1.9f) }
+    val inkThinStroke = remember { Stroke(width = 1.35f) }
+    val whitePillColor = remember { Color(0xFFFFFFFF) }
+    val pillLipColor = remember { Color(0xFFE7ECF4) }
+    val festiveGreen = remember { Color(0xFF229453) }
+    val festiveRed = remember { Color(0xFFCC3344) }
 
     // Fast O(1) array lookup for MIDI keys 21..108
     val keyByMidi = remember(keys) {
@@ -836,7 +971,7 @@ fun WaterfallCanvas(
         val nowBeat = liveBeatState.doubleValue
         val horizonEndBeat = nowBeat + lookaheadBeats
 
-        // 1. Sleek Ambient Piano Lanes + Octave Labels (zero TextMeasurer allocations)
+        // 1. Piano Lanes + Octave Labels
         val densityPx = density
         val labelFontPx = 8.5f * densityPx
         for (i in keys.indices) {
@@ -923,11 +1058,12 @@ fun WaterfallCanvas(
             }
         }
 
-        // 3. Zero-Allocation Luminous Glass Capsule Notes (Binary-searched beat window)
+        // 3. Falling Notes (GUI 1: Luxury Obsidian/Champagne Beams, GUI 2: Stacked White Inked Pitch Capsules + Confetti)
         if (events.isNotEmpty()) {
             val minEvStart = nowBeat - maxEventDuration - 0.05
             var evIdx = findFirstWaterfallEventIndex(events, minEvStart)
             val labelTextSize = 8f * densityPx
+            val sliceTargetH = (13.5f * densityPx).coerceIn(13f, 20f)
 
             while (evIdx < events.size) {
                 val ev = events[evIdx]
@@ -952,101 +1088,180 @@ fun WaterfallCanvas(
 
                 val barBottomY = (h * (1f - bottomFrac)).coerceAtMost(h)
                 val barTopY = (h * (1f - topFrac)).coerceAtLeast(0f)
-                val barHeight = (barBottomY - barTopY).coerceAtLeast(9f)
+                val barHeight = (barBottomY - barTopY).coerceAtLeast(if (isFallingNoteGui) 13f else 9f)
 
-                val pad = if (keyRect.isBlack) 1.0f else 1.8f
+                val pad = if (keyRect.isBlack) 0.9f else 1.6f
                 val x = keyRect.xFraction * w + pad
-                val barW = (keyRect.widthFraction * w - pad * 2f).coerceAtLeast(4f)
+                val barW = (keyRect.widthFraction * w - pad * 2f).coerceAtLeast(5f)
                 val isStriking = ev.startBeatGlobal <= nowBeat && evEnd > nowBeat
-
                 val isRight = ev.hand == Hand.RIGHT
-                val baseColor = if (isRight) RightHandGold else LeftHandBlue
-                val highlightColor = if (isRight) RightHandGoldHighlight else LeftHandBlueHighlight
-                val deepShade = if (isRight) rhDeepShade else lhDeepShade
-                val radius = (barW * 0.44f).coerceIn(5f, 13f)
-                val barRadius = CornerRadius(radius, radius)
 
-                if (isStriking) {
-                    val shaftTop = (barTopY - h * 0.12f).coerceAtLeast(0f)
-                    drawRect(
-                        color = highlightColor.copy(alpha = 0.14f),
-                        topLeft = Offset(x - 1f, shaftTop),
-                        size = Size(barW + 2f, h - shaftTop)
-                    )
+                if (isFallingNoteGui) {
+                    // GUI 2: Stacked White Ink-Outlined Marshmallow Capsules with Pitch Letters (matching reference image)
                     val cx = x + barW * 0.5f
-                    val cy = (barBottomY - 2f).coerceIn(2f, h - 2f)
-                    val bloomR = (barW * 1.8f).coerceAtLeast(18f)
-                    drawCircle(
-                        color = highlightColor.copy(alpha = 0.22f),
-                        radius = bloomR,
-                        center = Offset(cx, cy)
-                    )
-                    drawCircle(
-                        color = Color.White.copy(alpha = 0.34f),
-                        radius = bloomR * 0.52f,
-                        center = Offset(cx, cy)
-                    )
-                }
+                    val pillW = (barW * 1.08f).coerceAtLeast(12f).coerceAtMost(w - x.coerceAtLeast(0f))
+                    val pillX = (cx - pillW * 0.5f).coerceIn(1f, (w - pillW - 1f).coerceAtLeast(1f))
+                    val stepH = (sliceTargetH * 0.84f).coerceAtLeast(10f)
+                    val sliceCount = (barHeight / stepH).toInt().coerceIn(1, 24)
+                    val sliceH = (barHeight / sliceCount.toFloat()).coerceIn(11f, sliceTargetH * 1.18f)
+                    val pillR = CornerRadius(sliceH * 0.42f, sliceH * 0.42f)
+                    val accentColor = if (isRight) festiveRed else festiveGreen
+                    val letterArgb = if (isRight) festiveRedArgb else festiveGreenArgb
+                    val pitchLabel = pitchLetters[shiftedMidi]
+                    val letterSize = (pillW * 0.56f).coerceIn(7.5f * densityPx, 11.5f * densityPx)
 
-                // Soft Outer Halo
-                drawRoundRect(
-                    color = baseColor.copy(alpha = if (isStriking) 0.28f else 0.10f),
-                    topLeft = Offset(x - 1.5f, (barTopY - 1.5f).coerceAtLeast(0f)),
-                    size = Size(barW + 3f, barHeight + 2f),
-                    cornerRadius = CornerRadius(radius + 2f, radius + 2f)
-                )
+                    if (isStriking) {
+                        val hitY = (h - 5f).coerceAtLeast(4f)
+                        drawCircle(color = accentColor.copy(alpha = 0.20f), radius = pillW * 1.15f, center = Offset(cx, hitY))
+                        // Crisp festive confetti bursts
+                        drawRect(color = festiveGreen, topLeft = Offset(cx - pillW * 0.72f, hitY - 12f), size = Size(5f, 5f))
+                        drawRect(color = festiveRed, topLeft = Offset(cx + pillW * 0.52f, hitY - 10f), size = Size(5f, 5f))
+                        drawRect(color = Color.White, topLeft = Offset(cx - 2f, hitY - 15f), size = Size(4f, 4f))
+                        drawRect(color = Color(0xFF1F222A), topLeft = Offset(cx - pillW * 0.72f, hitY - 12f), size = Size(5f, 5f), style = Stroke(0.9f))
+                        drawRect(color = Color(0xFF1F222A), topLeft = Offset(cx + pillW * 0.52f, hitY - 10f), size = Size(5f, 5f), style = Stroke(0.9f))
+                    }
 
-                // Capsule Body (solid fill + lower bright blend layer — zero Brush shader allocation)
-                drawRoundRect(
-                    color = if (isStriking) highlightColor else baseColor,
-                    topLeft = Offset(x, barTopY),
-                    size = Size(barW, barHeight),
-                    cornerRadius = barRadius
-                )
-                if (barHeight > 6f) {
+                    for (s in 0 until sliceCount) {
+                        val sy = if (sliceCount == 1) barTopY else barTopY + s * ((barHeight - sliceH) / (sliceCount - 1).coerceAtLeast(1))
+                        val isTopSlice = s == 0
+                        // Shadow base
+                        drawRoundRect(
+                            color = inkOutlineColor.copy(alpha = 0.16f),
+                            topLeft = Offset(pillX + 1.2f, sy + 1.8f),
+                            size = Size(pillW, sliceH),
+                            cornerRadius = pillR
+                        )
+                        // White capsule fill
+                        drawRoundRect(
+                            color = whitePillColor,
+                            topLeft = Offset(pillX, sy),
+                            size = Size(pillW, sliceH),
+                            cornerRadius = pillR
+                        )
+                        // Subtle bottom shading inside pill
+                        drawRoundRect(
+                            color = pillLipColor,
+                            topLeft = Offset(pillX + 1f, sy + sliceH * 0.62f),
+                            size = Size((pillW - 2f).coerceAtLeast(2f), sliceH * 0.34f),
+                            cornerRadius = pillR
+                        )
+                        // Top green/crimson cap highlight on topmost capsule
+                        if (isTopSlice) {
+                            drawRoundRect(
+                                color = accentColor.copy(alpha = 0.86f),
+                                topLeft = Offset(pillX + pillW * 0.22f, sy + 1.2f),
+                                size = Size((pillW * 0.56f).coerceAtLeast(3f), 2.8f),
+                                cornerRadius = CornerRadius(2f, 2f)
+                            )
+                        }
+                        // Crisp ink outline
+                        drawRoundRect(
+                            color = inkOutlineColor,
+                            topLeft = Offset(pillX, sy),
+                            size = Size(pillW, sliceH),
+                            cornerRadius = pillR,
+                            style = if (pillW >= 14f) inkOutlineStroke else inkThinStroke
+                        )
+                        // Centered pitch letter inside slice
+                        if (pillW >= 11f && sliceH >= 10.5f) {
+                            drawIntoCanvas { canvas ->
+                                centerLabelPaint.color = letterArgb
+                                centerLabelPaint.textSize = letterSize
+                                val baselineY = sy + sliceH * 0.5f + letterSize * 0.36f
+                                canvas.nativeCanvas.drawText(pitchLabel, cx, baselineY, centerLabelPaint)
+                            }
+                        }
+                    }
+                } else {
+                    // GUI 1: Luxury Obsidian, Pearl Platinum & Brushed Champagne Glass Beams
+                    val baseColor = if (isRight) c.rightHand else c.leftHand
+                    val highlightColor = if (isRight) c.rightHandHighlight else c.leftHandHighlight
+                    val deepShade = if (isRight) c.rightHandDeep else c.leftHandDeep
+                    val radius = (barW * 0.44f).coerceIn(5f, 13f)
+                    val barRadius = CornerRadius(radius, radius)
+
+                    if (isStriking) {
+                        val shaftTop = (barTopY - h * 0.12f).coerceAtLeast(0f)
+                        drawRect(
+                            color = highlightColor.copy(alpha = 0.14f),
+                            topLeft = Offset(x - 1f, shaftTop),
+                            size = Size(barW + 2f, h - shaftTop)
+                        )
+                        val cx = x + barW * 0.5f
+                        val cy = (barBottomY - 2f).coerceIn(2f, h - 2f)
+                        val bloomR = (barW * 1.8f).coerceAtLeast(18f)
+                        drawCircle(
+                            color = highlightColor.copy(alpha = 0.22f),
+                            radius = bloomR,
+                            center = Offset(cx, cy)
+                        )
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.34f),
+                            radius = bloomR * 0.52f,
+                            center = Offset(cx, cy)
+                        )
+                    }
+
+                    // Soft Outer Halo
                     drawRoundRect(
-                        color = if (isStriking) Color.White.copy(alpha = 0.30f) else deepShade.copy(alpha = 0.42f),
+                        color = baseColor.copy(alpha = if (isStriking) 0.28f else 0.10f),
+                        topLeft = Offset(x - 1.5f, (barTopY - 1.5f).coerceAtLeast(0f)),
+                        size = Size(barW + 3f, barHeight + 2f),
+                        cornerRadius = CornerRadius(radius + 2f, radius + 2f)
+                    )
+
+                    // Capsule Body
+                    drawRoundRect(
+                        color = if (isStriking) highlightColor else baseColor,
                         topLeft = Offset(x, barTopY),
-                        size = Size(barW, barHeight * 0.42f),
+                        size = Size(barW, barHeight),
                         cornerRadius = barRadius
                     )
-                }
+                    if (barHeight > 6f) {
+                        drawRoundRect(
+                            color = if (isStriking) Color.White.copy(alpha = 0.30f) else deepShade.copy(alpha = 0.42f),
+                            topLeft = Offset(x, barTopY),
+                            size = Size(barW, barHeight * 0.42f),
+                            cornerRadius = barRadius
+                        )
+                    }
 
-                // Inner Specular Edge Sheen
-                if (barW >= 6f && barHeight >= 10f) {
-                    val sheenW = (barW * 0.22f).coerceIn(1.5f, 4f)
+                    // Inner Specular Edge Sheen
+                    if (barW >= 6f && barHeight >= 10f) {
+                        val sheenW = (barW * 0.22f).coerceIn(1.5f, 4f)
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = if (isStriking) 0.50f else 0.26f),
+                            topLeft = Offset(x + 1.8f, barTopY + 2f),
+                            size = Size(sheenW, (barHeight - 4f).coerceAtLeast(2f)),
+                            cornerRadius = CornerRadius(sheenW * 0.5f, sheenW * 0.5f)
+                        )
+                    }
+
+                    // Crisp Rim
                     drawRoundRect(
-                        color = Color.White.copy(alpha = if (isStriking) 0.50f else 0.26f),
-                        topLeft = Offset(x + 1.8f, barTopY + 2f),
-                        size = Size(sheenW, (barHeight - 4f).coerceAtLeast(2f)),
-                        cornerRadius = CornerRadius(sheenW * 0.5f, sheenW * 0.5f)
+                        color = highlightColor.copy(alpha = if (isStriking) 0.96f else 0.55f),
+                        topLeft = Offset(x, barTopY),
+                        size = Size(barW, barHeight),
+                        cornerRadius = barRadius,
+                        style = if (isStriking) strokeStriking else strokeNormal
                     )
-                }
 
-                // Crisp Glass Rim
-                drawRoundRect(
-                    color = highlightColor.copy(alpha = if (isStriking) 0.96f else 0.55f),
-                    topLeft = Offset(x, barTopY),
-                    size = Size(barW, barHeight),
-                    cornerRadius = barRadius,
-                    style = if (isStriking) strokeStriking else strokeNormal
-                )
+                    // Bright Leading Strike Tip
+                    drawRoundRect(
+                        color = (if (isStriking) Color.White else highlightColor).copy(alpha = if (isStriking) 0.95f else 0.72f),
+                        topLeft = Offset(x + 2f, (barTopY + barHeight - 4f).coerceAtLeast(barTopY)),
+                        size = Size((barW - 4f).coerceAtLeast(2f), 4f.coerceAtMost(barHeight)),
+                        cornerRadius = CornerRadius(4f, 4f)
+                    )
 
-                // Bright Leading Strike Tip
-                drawRoundRect(
-                    color = (if (isStriking) Color.White else highlightColor).copy(alpha = if (isStriking) 0.95f else 0.72f),
-                    topLeft = Offset(x + 2f, (barTopY + barHeight - 4f).coerceAtLeast(barTopY)),
-                    size = Size((barW - 4f).coerceAtLeast(2f), 4f.coerceAtMost(barHeight)),
-                    cornerRadius = CornerRadius(4f, 4f)
-                )
-
-                if (barW >= 18f && barHeight >= 18f && w > 28f && h > 24f) {
-                    val noteLabelX = (x + 3.5f).coerceIn(0f, (w - 22f).coerceAtLeast(0f))
-                    val noteLabelY = (barTopY + barHeight - 6f).coerceIn(labelTextSize + 2f, (h - 4f).coerceAtLeast(labelTextSize + 2f))
-                    drawIntoCanvas { canvas ->
-                        labelPaint.color = noteLabelArgb
-                        labelPaint.textSize = labelTextSize
-                        canvas.nativeCanvas.drawText(noteNames[shiftedMidi], noteLabelX, noteLabelY, labelPaint)
+                    if (barW >= 18f && barHeight >= 18f && w > 28f && h > 24f) {
+                        val noteLabelX = (x + 3.5f).coerceIn(0f, (w - 22f).coerceAtLeast(0f))
+                        val noteLabelY = (barTopY + barHeight - 6f).coerceIn(labelTextSize + 2f, (h - 4f).coerceAtLeast(labelTextSize + 2f))
+                        drawIntoCanvas { canvas ->
+                            labelPaint.color = noteLabelArgb
+                            labelPaint.textSize = labelTextSize
+                            canvas.nativeCanvas.drawText(noteNames[shiftedMidi], noteLabelX, noteLabelY, labelPaint)
+                        }
                     }
                 }
             }
@@ -1057,7 +1272,7 @@ fun WaterfallCanvas(
             val shimmerH = (h * 0.085f).coerceIn(10f, 24f)
             drawRect(
                 brush = Brush.verticalGradient(
-                    colors = if (pedalShimmerGold) goldShimmerColors else blueShimmerColors,
+                    colors = if (pedalShimmerGold) goldShimmerColors else silverShimmerColors,
                     startY = h - shimmerH,
                     endY = h
                 ),
@@ -1099,7 +1314,7 @@ private fun findFirstWaterfallEventIndex(events: List<PlaybackNoteEvent>, minSta
 }
 
 /**
- * Sleek Concert Grand Multi-Touch Piano Keybed with pre-cached brushes, key lists, and zero-allocation text labels.
+ * Multi-Touch Piano Keybed supporting both Luxury Noir Satin Keybed & Falling Note Inked Keybed.
  */
 @Composable
 fun InteractivePianoKeyboard(
@@ -1107,10 +1322,13 @@ fun InteractivePianoKeyboard(
     activeMidiHands: Map<Int, Hand>,
     manualMidiKeys: Set<Int>,
     showLabels: Boolean,
+    guiMode: AppGuiMode = AppGuiMode.LUXURY_NOIR,
     onKeyDown: (Int) -> Unit,
     onKeyUp: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val c = StudioTheme.colors
+    val isFallingNoteGui = guiMode == AppGuiMode.FALLING_NOTE
     val context = LocalContext.current
     val monoTypeface = remember(context) {
         runCatching { ResourcesCompat.getFont(context, R.font.jetbrains_mono) }.getOrNull() ?: Typeface.MONOSPACE
@@ -1127,29 +1345,39 @@ fun InteractivePianoKeyboard(
     val blackKeys = remember(keys) { keys.filter { it.isBlack } }
 
     // Pre-cached Brushes and Colors so 88 keys never allocate new Shaders on redraw
-    val ivoryBrush = remember {
-        Brush.verticalGradient(listOf(Color(0xFFEBE8E0), Color(0xFFFCFBF8), Color(0xFFF3F0E8)))
+    val ivoryBrush = remember(isFallingNoteGui) {
+        if (isFallingNoteGui) {
+            Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFFFFFFF), Color(0xFFF3F5F8)))
+        } else {
+            Brush.verticalGradient(listOf(Color(0xFFEBE8E0), Color(0xFFFCFBF8), Color(0xFFF3F0E8)))
+        }
     }
-    val goldKeyBrush = remember {
-        Brush.verticalGradient(listOf(Color(0xFFFFF1CE), RightHandGoldHighlight, RightHandGold))
+    val rhKeyBrush = remember(c.rightHand, c.rightHandHighlight) {
+        Brush.verticalGradient(listOf(Color(0xFFFFF4DC), c.rightHandHighlight, c.rightHand))
     }
-    val blueKeyBrush = remember {
-        Brush.verticalGradient(listOf(Color(0xFFE0F0FF), LeftHandBlueHighlight, LeftHandBlue))
+    val lhKeyBrush = remember(c.leftHand, c.leftHandHighlight) {
+        Brush.verticalGradient(listOf(Color(0xFFEAF7EF), c.leftHandHighlight, c.leftHand))
     }
-    val blackKeyBrush = remember {
-        Brush.verticalGradient(listOf(Color(0xFF2B3142), Color(0xFF141822), Color(0xFF090B10)))
+    val blackKeyBrush = remember(isFallingNoteGui) {
+        if (isFallingNoteGui) {
+            Brush.verticalGradient(listOf(Color(0xFF282C38), Color(0xFF161922), Color(0xFF0E1016)))
+        } else {
+            Brush.verticalGradient(listOf(Color(0xFF2B3142), Color(0xFF141822), Color(0xFF090B10)))
+        }
     }
-    val blackGoldBrush = remember {
-        Brush.verticalGradient(listOf(RightHandGoldHighlight, RightHandGold, Color(0xFF9C7224)))
+    val blackRhBrush = remember(c.rightHand, c.rightHandHighlight, c.rightHandDeep) {
+        Brush.verticalGradient(listOf(c.rightHandHighlight, c.rightHand, c.rightHandDeep))
     }
-    val blackBlueBrush = remember {
-        Brush.verticalGradient(listOf(LeftHandBlueHighlight, LeftHandBlue, Color(0xFF1B57A8)))
+    val blackLhBrush = remember(c.leftHand, c.leftHandHighlight, c.leftHandDeep) {
+        Brush.verticalGradient(listOf(c.leftHandHighlight, c.leftHand, c.leftHandDeep))
     }
-    val keyEdgeStroke = remember { Stroke(width = 0.85f) }
+    val keyEdgeStroke = remember(isFallingNoteGui) { Stroke(width = if (isFallingNoteGui) 1.55f else 0.85f) }
     val litLabelArgb = remember { Color(0xFF0A0D14).toArgb() }
-    val middleCLabelArgb = remember { MuseBlue.toArgb() }
+    val middleCLabelArgb = remember(c.secondary) { c.secondary.toArgb() }
     val cLabelArgb = remember { Color(0xFF5A6070).toArgb() }
-    val topFallboardShadowColor = remember { Color.Black.copy(alpha = 0.20f) }
+    val topFallboardShadowColor = remember(isFallingNoteGui) {
+        Color.Black.copy(alpha = if (isFallingNoteGui) 0.12f else 0.22f)
+    }
 
     val pointerToMidi = remember { mutableMapOf<PointerId, Int>() }
 
@@ -1171,7 +1399,7 @@ fun InteractivePianoKeyboard(
 
     Canvas(
         modifier = modifier
-            .background(StudioKeybedBg)
+            .background(c.keybedBg)
             .pointerInput(keys) {
                 awaitPointerEventScope {
                     while (true) {
@@ -1215,11 +1443,11 @@ fun InteractivePianoKeyboard(
         if (w <= 24f || h <= 24f) return@Canvas
 
         val densityPx = density
-        val whiteCorner = CornerRadius(6f, 6f)
-        val lipCorner = CornerRadius(5f, 5f)
-        val fallboardH = (h * 0.11f).coerceAtLeast(4f)
+        val whiteCorner = CornerRadius(if (isFallingNoteGui) 4f else 6f, if (isFallingNoteGui) 4f else 6f)
+        val lipCorner = CornerRadius(4f, 4f)
+        val fallboardH = (h * 0.10f).coerceAtLeast(4f)
 
-        // 1. Sleek Satin Ivory White Keys
+        // 1. White Keys
         for (i in whiteKeys.indices) {
             val key = whiteKeys[i]
             val x = key.xFraction * w
@@ -1233,8 +1461,8 @@ fun InteractivePianoKeyboard(
             val keyH = (h - 2.5f - pressDip).coerceAtLeast(4f)
 
             val faceBrush = when {
-                hand == Hand.RIGHT || isManual -> goldKeyBrush
-                hand == Hand.LEFT -> blueKeyBrush
+                hand == Hand.RIGHT || isManual -> rhKeyBrush
+                hand == Hand.LEFT -> lhKeyBrush
                 else -> ivoryBrush
             }
 
@@ -1247,8 +1475,9 @@ fun InteractivePianoKeyboard(
 
             // Front 3D ivory key lip bevel
             val lipColor = when {
-                hand == Hand.RIGHT || isManual -> Color(0xFF9F7122)
-                hand == Hand.LEFT -> Color(0xFF1D59AA)
+                hand == Hand.RIGHT || isManual -> c.rightHandDeep
+                hand == Hand.LEFT -> c.leftHandDeep
+                isFallingNoteGui -> Color(0xFFDCE1EC)
                 else -> Color(0xFFCEC9BC)
             }
             drawRoundRect(
@@ -1265,9 +1494,13 @@ fun InteractivePianoKeyboard(
                 size = Size(keyW, fallboardH)
             )
 
-            // Subtle crisp key edge
+            // Key border
             drawRoundRect(
-                color = if (isLit) Color.White.copy(alpha = 0.55f) else Color(0xFF212633).copy(alpha = 0.75f),
+                color = when {
+                    isFallingNoteGui -> Color(0xFF1D2028)
+                    isLit -> Color.White.copy(alpha = 0.55f)
+                    else -> Color(0xFF212633).copy(alpha = 0.75f)
+                },
                 topLeft = Offset(x + 0.7f, pressDip),
                 size = Size(keyW, keyH),
                 cornerRadius = whiteCorner,
@@ -1292,7 +1525,7 @@ fun InteractivePianoKeyboard(
 
         // 2. Sculpted Recessed Ebony Black Keys
         val blackH = h * 0.61f
-        val blackCorner = CornerRadius(5f, 5f)
+        val blackCorner = CornerRadius(4.5f, 4.5f)
         val sheenCorner = CornerRadius(3.5f, 3.5f)
         for (i in blackKeys.indices) {
             val key = blackKeys[i]
@@ -1305,15 +1538,15 @@ fun InteractivePianoKeyboard(
 
             // Contact shadow onto white keys
             drawRoundRect(
-                color = Color.Black.copy(alpha = 0.45f),
+                color = Color.Black.copy(alpha = if (isFallingNoteGui) 0.25f else 0.45f),
                 topLeft = Offset(x + 1.4f, 1.5f),
                 size = Size(kw.coerceAtLeast(2f), (blackH + 4f).coerceAtMost(h)),
                 cornerRadius = blackCorner
             )
 
             val bodyBrush = when {
-                hand == Hand.RIGHT || isManual -> blackGoldBrush
-                hand == Hand.LEFT -> blackBlueBrush
+                hand == Hand.RIGHT || isManual -> blackRhBrush
+                hand == Hand.LEFT -> blackLhBrush
                 else -> blackKeyBrush
             }
 
@@ -1342,12 +1575,13 @@ private fun WaterfallTransportFooter(
     playbackEngine: PlaybackEngine,
     onOpenLoopDialog: () -> Unit
 ) {
+    val c = StudioTheme.colors
     Surface(
-        color = StudioSurface,
+        color = c.surface,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(thickness = 0.6.dp, color = StudioBorder.copy(alpha = 0.6f))
+            HorizontalDivider(thickness = 0.7.dp, color = c.border.copy(alpha = 0.7f))
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1362,23 +1596,23 @@ private fun WaterfallTransportFooter(
                     Text(
                         text = "M.${playbackState.currentMeasureIndex + 1}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MuseBlueBright
+                        color = c.secondary
                     )
                     Slider(
                         value = playbackState.currentBeat.toFloat().coerceIn(0f, playbackState.totalBeats.toFloat().coerceAtLeast(1f)),
                         onValueChange = { playbackEngine.seekToBeat(it.toDouble()) },
                         valueRange = 0f..playbackState.totalBeats.toFloat().coerceAtLeast(1f),
                         colors = SliderDefaults.colors(
-                            thumbColor = ChampagneGoldBright,
-                            activeTrackColor = ChampagneGold,
-                            inactiveTrackColor = StudioSurfaceHighest
+                            thumbColor = c.secondary,
+                            activeTrackColor = c.secondary,
+                            inactiveTrackColor = c.surfaceHighest
                         ),
                         modifier = Modifier.weight(1f).height(22.dp)
                     )
                     Text(
                         text = "${playbackState.effectiveBpm} BPM",
                         style = MaterialTheme.typography.labelSmall,
-                        color = StudioTextSecondary
+                        color = c.textSecondary
                     )
                 }
 
@@ -1389,7 +1623,7 @@ private fun WaterfallTransportFooter(
                 ) {
                     val sustainOn = playbackState.sustainPedal || playbackState.fullPedalPiece
                     val sustainBg by animateColorAsState(
-                        targetValue = if (sustainOn) ChampagneGoldContainer else StudioSurfaceElevated,
+                        targetValue = if (sustainOn) c.secondaryContainer else c.surfaceElevated,
                         animationSpec = tween(180),
                         label = "sustainQuickBg"
                     )
@@ -1398,7 +1632,7 @@ private fun WaterfallTransportFooter(
                         shape = RoundedCornerShape(50),
                         border = BorderStroke(
                             0.8.dp,
-                            if (sustainOn) ChampagneGold.copy(alpha = 0.75f) else StudioBorder.copy(alpha = 0.55f)
+                            if (sustainOn) c.secondary else c.border.copy(alpha = 0.7f)
                         ),
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
@@ -1409,7 +1643,7 @@ private fun WaterfallTransportFooter(
                             text = if (playbackState.fullPedalPiece) "Full Ped." else "Ped.",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (sustainOn) ChampagneGoldBright else StudioTextSecondary,
+                            color = if (sustainOn) c.onSecondaryContainer else c.textSecondary,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         )
                     }
@@ -1421,8 +1655,8 @@ private fun WaterfallTransportFooter(
                         FilledTonalIconButton(
                             onClick = { playbackEngine.rewind() },
                             colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = StudioSurfaceElevated,
-                                contentColor = StudioTextPrimary
+                                containerColor = c.surfaceElevated,
+                                contentColor = c.textPrimary
                             ),
                             modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
@@ -1432,8 +1666,8 @@ private fun WaterfallTransportFooter(
                         FilledIconButton(
                             onClick = { playbackEngine.togglePlayPause() },
                             colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = ChampagneGold,
-                                contentColor = StudioBg
+                                containerColor = c.secondary,
+                                contentColor = c.onSecondary
                             ),
                             modifier = Modifier
                                 .size(48.dp)
@@ -1449,8 +1683,8 @@ private fun WaterfallTransportFooter(
                         FilledTonalIconButton(
                             onClick = { playbackEngine.stop() },
                             colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = StudioSurfaceElevated,
-                                contentColor = StudioTextPrimary
+                                containerColor = c.surfaceElevated,
+                                contentColor = c.textPrimary
                             ),
                             modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
@@ -1469,7 +1703,7 @@ private fun WaterfallTransportFooter(
                             Icon(
                                 Icons.Outlined.Timer,
                                 contentDescription = "Metronome",
-                                tint = if (playbackState.metronomeEnabled) ChampagneGoldBright else StudioTextMuted,
+                                tint = if (playbackState.metronomeEnabled) c.secondary else c.textMuted,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -1480,7 +1714,7 @@ private fun WaterfallTransportFooter(
                             Icon(
                                 Icons.Outlined.Repeat,
                                 contentDescription = "Loop",
-                                tint = if (playbackState.loopEnabled) MuseBlueBright else StudioTextMuted,
+                                tint = if (playbackState.loopEnabled) c.secondary else c.textMuted,
                                 modifier = Modifier.size(20.dp)
                             )
                         }

@@ -109,12 +109,23 @@ object MusicXmlParser {
         val workTitle = root.firstChildElement("work")?.firstChildElement("work-title")?.textContent?.trim()
         val movementTitle = root.firstChildElement("movement-title")?.textContent?.trim()
         var composer: String? = null
-        root.firstChildElement("identification")?.childElements("creator")?.forEach { creatorEl ->
+        val identEl = root.firstChildElement("identification")
+        identEl?.childElements("creator")?.forEach { creatorEl ->
             val type = creatorEl.getAttribute("type")
             val text = creatorEl.textContent?.trim().orEmpty()
             if ((type == "composer" || composer == null) && text.isNotEmpty()) {
                 composer = text
             }
+        }
+        val softwareTag = identEl?.firstChildElement("encoding")?.firstChildElement("software")?.textContent?.trim().orEmpty()
+        var parsedProvenance = identEl?.firstChildElement("miscellaneous")
+            ?.childElements("miscellaneous-field")
+            ?.firstOrNull { it.getAttribute("name") == "provenance" }
+            ?.textContent?.trim().orEmpty()
+        val parsedIsAiArrangement = parsedProvenance.contains("Arrangement", ignoreCase = true) ||
+            softwareTag.contains("AI Arrangement", ignoreCase = true)
+        if (parsedProvenance.isBlank()) {
+            parsedProvenance = if (parsedIsAiArrangement) "AI Arrangement" else "Original"
         }
 
         var globalKey = KeySignature()
@@ -391,6 +402,9 @@ object MusicXmlParser {
                                 ?.firstChildElement("technical")
                                 ?.firstChildElement("fingering")
                                 ?.textContent?.trim()?.toIntOrNull()?.takeIf { it in 1..5 }
+                            val timeModEl = el.firstChildElement("time-modification")
+                            val tupletActual = timeModEl?.firstChildElement("actual-notes")?.textContent?.trim()?.toIntOrNull()
+                            val tupletNormal = timeModEl?.firstChildElement("normal-notes")?.textContent?.trim()?.toIntOrNull()
 
                             val div = currentDivisions.coerceAtLeast(1).toDouble()
                             val startTicks = if (isChord) lastNoteStartTicks else cursorTicks
@@ -433,7 +447,9 @@ object MusicXmlParser {
                                     tieStop = tieStop,
                                     chordWithPrevious = isChord,
                                     finger = finger,
-                                    isGrace = isGrace
+                                    isGrace = isGrace,
+                                    tupletActual = tupletActual,
+                                    tupletNormal = tupletNormal
                                 )
                             )
                         }
@@ -514,7 +530,9 @@ object MusicXmlParser {
             pedalEvents = pedalEvents,
             sourceFormat = ScoreFormat.MUSIC_XML,
             isEditable = true,
-            pageCount = ((measures.size + 11) / 12).coerceAtLeast(1)
+            pageCount = ((measures.size + 11) / 12).coerceAtLeast(1),
+            isAiArrangement = parsedIsAiArrangement,
+            sourceProvenance = parsedProvenance
         )
     }
 

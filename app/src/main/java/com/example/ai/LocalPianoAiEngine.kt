@@ -18,9 +18,14 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+import com.example.music.arrangement.ScoreArrangementEngine
+import com.example.music.audio.AudioStemSeparator
+import com.example.music.midi.MidiCodec
+
 /**
  * Unified 100% On-Device Custom Piano AI Engine.
  * Orchestrates Audio/Video DSP transcription, Vision Sheet OMR,
+ * Time-Frequency Mid-Side Stem Separation, Auto LH/RH Arrangement,
  * Viterbi DP ergonomic fingering, extended chord recognition,
  * harmonic-change sustain pedaling, and personalized practice coaching.
  */
@@ -28,11 +33,18 @@ class LocalPianoAiEngine(context: Context) {
 
     private val audioTranscriber = OnDeviceAudioTranscriber(context)
     private val sheetOmrEngine = OnDeviceSheetOmrEngine(context)
+    private val stemSeparator = AudioStemSeparator(context)
 
     suspend fun transcribeMedia(
         uri: Uri,
         onProgress: (String, Int) -> Unit
     ): Pair<ScoreDocument, AiTranscriptionReport> = audioTranscriber.transcribeUri(uri, onProgress)
+
+    suspend fun transcribeLocalAudioFile(
+        file: File,
+        onProgress: (String, Int) -> Unit
+    ): Pair<ScoreDocument, AiTranscriptionReport> =
+        audioTranscriber.transcribeUri(Uri.fromFile(file), onProgress)
 
     suspend fun transcribeSheetFile(
         file: File,
@@ -40,6 +52,56 @@ class LocalPianoAiEngine(context: Context) {
         isPdf: Boolean,
         onProgress: (String, Int) -> Unit
     ): Pair<ScoreDocument, AiTranscriptionReport> = sheetOmrEngine.transcribeSheetFile(file, title, isPdf, onProgress)
+
+    suspend fun separateStems(
+        uri: Uri,
+        onProgress: (String, Int) -> Unit
+    ): List<SeparatedStemResult> = stemSeparator.separateUri(uri, onProgress)
+
+    fun createAutoArrangement(score: ScoreDocument): ScoreDocument {
+        return ScoreArrangementEngine.generateLhRhArrangement(score)
+    }
+
+    fun transcribeMidiToSheet(bytes: ByteArray, fileName: String): Pair<ScoreDocument, AiTranscriptionReport> {
+        val raw = MidiCodec.parseBytes(bytes, fileName).copy(
+            isAiArrangement = false,
+            sourceProvenance = "Original · MIDI Transcription"
+        )
+        val withPedals = if (raw.pedalEvents.isEmpty()) {
+            raw.copy(pedalEvents = PianoHarmonyAnalyzer.generateSmartPedalEvents(raw))
+        } else raw
+        val enriched = ScoreSanitizer.clean(FingeringAnalyzer.applyAiFingeringToScore(withPedals, overwriteExisting = false))
+        val report = PianoHarmonyAnalyzer.buildReport(
+            score = enriched,
+            sourceLabel = "Studio MIDI-to-Sheet Quantizer",
+            mediaDurationMs = ((enriched.totalBeats / enriched.tempoBpm.coerceAtLeast(30)) * 60_000.0).roundToInt().toLong(),
+            usedVisualKeyframes = false,
+            confidencePercent = 98
+        )
+        return enriched to report
+    }
+
+    fun listUncertainNotes(score: ScoreDocument): List<VerificationIssue> {
+        val issues = ArrayList<VerificationIssue>()
+        score.measures.forEach { m ->
+            m.notes.forEach { n ->
+                if (!n.isRest && (n.isUncertain || n.confidence < 0.72f)) {
+                    val label = n.pitch?.label ?: "?"
+                    issues.add(
+                        VerificationIssue(
+                            measureNumber = m.number,
+                            beatPosition = n.startBeatInMeasure,
+                            issueType = if (n.hand == Hand.RIGHT) "RH Uncertain Pitch" else "LH Uncertain Pitch",
+                            confidence = n.confidence,
+                            detail = "M.${m.number} beat ${String.format("%.2f", n.startBeatInMeasure + 1.0)}: $label (${(n.confidence * 100).roundToInt()}% conf)",
+                            noteId = n.id
+                        )
+                    )
+                }
+            }
+        }
+        return issues
+    }
 
     fun applySmartFingering(score: ScoreDocument): ScoreDocument {
         return ScoreSanitizer.clean(FingeringAnalyzer.applyAiFingeringToScore(score, overwriteExisting = true))
@@ -53,7 +115,7 @@ class LocalPianoAiEngine(context: Context) {
     fun analyzeScore(score: ScoreDocument): AiTranscriptionReport {
         return PianoHarmonyAnalyzer.buildReport(
             score = score,
-            sourceLabel = "Studio AI Score Analysis",
+            sourceLabel = if (score.isAiArrangement) score.sourceProvenance else "Studio AI Score Analysis",
             mediaDurationMs = ((score.totalBeats / score.tempoBpm.coerceAtLeast(30)) * 60_000.0).roundToInt().toLong(),
             usedVisualKeyframes = false,
             confidencePercent = 96

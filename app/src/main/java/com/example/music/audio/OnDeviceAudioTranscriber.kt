@@ -21,11 +21,16 @@ import java.util.UUID
 import kotlin.coroutines.coroutineContext
 import kotlin.math.*
 
+import android.media.MediaMetadataRetriever
+import android.graphics.Bitmap
+
 /**
  * 100% On-Device Audio & Video -> Piano Grand Staff AI Transcriber.
  * - Decodes audio/video streams via Android MediaExtractor/MediaCodec into mono PCM (up to 3 min)
+ * - Analyzes video frames when video tracks are present (MediaMetadataRetriever keyframe luminance/keybed flux)
  * - Runs 4096-sample Hann-windowed, zero-padded 8192-pt FFT (2.69 Hz/bin) with parabolic peak interpolation
  * - 6-voice iterative harmonic-comb peeling with piano string inharmonicity tolerance
+ * - Computes spectral confidence & flags borderline notes (`isUncertain = true`) for verification
  * - Automatic BPM, Key Signature (Krumhansl-Kessler), and Meter (4/4, 3/4, 2/4, 6/8) estimation
  * - Dynamic hand-tracking RH/LH separation, Viterbi DP fingerings, extended chords, and smart harmonic pedaling
  */
@@ -36,7 +41,7 @@ class OnDeviceAudioTranscriber(private val context: Context) {
         onProgress: (String, Int) -> Unit
     ): Pair<ScoreDocument, AiTranscriptionReport> = withContext(Dispatchers.Default) {
         val fileName = resolveFileName(uri) ?: "piano_audio"
-        onProgress("Decoding audio stream on device...", 12)
+        onProgress("Decoding audio stream on device...", 10)
 
         val decoded = withContext(Dispatchers.IO) {
             decodeUriToMonoPcm(uri, targetSampleRate = TARGET_SAMPLE_RATE, maxDurationSec = 180.0)
@@ -45,24 +50,96 @@ class OnDeviceAudioTranscriber(private val context: Context) {
             throw IllegalArgumentException("Audio is too short or contains no valid audio samples.")
         }
 
+        val visualFlux = if (decoded.hasVideoTrack) {
+            onProgress("Analyzing video frames for key & note transients...", 26)
+            withContext(Dispatchers.IO) {
+                analyzeVideoFrames(uri, decoded.durationMs)
+            }
+        } else emptyList()
+
         coroutineContext.ensureActive()
-        onProgress("Analyzing polyphonic spectrum (8192-pt FFT)...", 42)
+        onProgress("Analyzing polyphonic spectrum (8192-pt FFT)...", 44)
 
         val result = PolyphonicAudioAnalyzer.transcribePcm(
             samples = decoded.samples,
             sampleRate = decoded.sampleRate,
             title = fileName,
             durationMs = decoded.durationMs,
+            visualFrameFlux = visualFlux,
+            usedVisualKeyframes = visualFlux.isNotEmpty(),
             onStage = { stage, pct -> onProgress(stage, pct) }
         )
         onProgress("Complete!", 100)
         result
     }
 
+    private fun analyzeVideoFrames(uri: Uri, durationMs: Long): List<Pair<Double, Float>> {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, uri)
+            val effectiveMs = durationMs.coerceIn(1000L, 45_000L)
+            val stepMs = max(250L, effectiveMs / 40L)
+            val fluxList = ArrayList<Pair<Double, Float>>()
+            var prevLuma: IntArray? = null
+            var tMs = 0L
+            while (tMs <= effectiveMs) {
+                val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    retriever.getScaledFrameAtTime(
+                        tMs * 1000L,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                        160,
+                        90
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    retriever.getFrameAtTime(tMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                }
+                if (bmp != null) {
+                    val w = bmp.width
+                    val h = bmp.height
+                    val cur = IntArray(w * h)
+                    bmp.getPixels(cur, 0, w, 0, 0, w, h)
+                    bmp.recycle()
+                    val yStart = (h * 0.42f).toInt().coerceIn(0, h - 1)
+                    val curLuma = IntArray((h - yStart) * w)
+                    var idx = 0
+                    for (y in yStart until h) {
+                        val rowOff = y * w
+                        for (x in 0 until w) {
+                            val c = cur[rowOff + x]
+                            val r = (c ushr 16) and 0xFF
+                            val g = (c ushr 8) and 0xFF
+                            val b = c and 0xFF
+                            curLuma[idx++] = (r * 77 + g * 150 + b * 29) ushr 8
+                        }
+                    }
+                    val prev = prevLuma
+                    if (prev != null && prev.size == curLuma.size) {
+                        var deltaSum = 0L
+                        for (i in curLuma.indices) {
+                            val d = abs(curLuma[i] - prev[i])
+                            if (d > 14) deltaSum += d
+                        }
+                        val normFlux = (deltaSum.toFloat() / (curLuma.size.coerceAtLeast(1) * 32f)).coerceIn(0f, 4f)
+                        fluxList.add((tMs / 1000.0) to normFlux)
+                    }
+                    prevLuma = curLuma
+                }
+                tMs += stepMs
+            }
+            fluxList
+        } catch (_: Throwable) {
+            emptyList()
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
     private data class DecodedPcm(
         val samples: FloatArray,
         val sampleRate: Int,
-        val durationMs: Long
+        val durationMs: Long,
+        val hasVideoTrack: Boolean
     )
 
     private suspend fun decodeUriToMonoPcm(
@@ -75,14 +152,17 @@ class OnDeviceAudioTranscriber(private val context: Context) {
         try {
             extractor.setDataSource(context, uri, null)
             var audioTrack = -1
+            var hasVideoTrack = false
             var format: MediaFormat? = null
             for (i in 0 until extractor.trackCount) {
                 val fmt = extractor.getTrackFormat(i)
                 val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
-                if (mime.startsWith("audio/")) {
+                if (mime.startsWith("video/")) {
+                    hasVideoTrack = true
+                }
+                if (audioTrack < 0 && mime.startsWith("audio/")) {
                     audioTrack = i
                     format = fmt
-                    break
                 }
             }
             if (audioTrack < 0 || format == null) {
@@ -245,7 +325,7 @@ class OnDeviceAudioTranscriber(private val context: Context) {
             } else {
                 ((resampled.size.toDouble() / targetSampleRate) * 1000.0).toLong()
             }
-            return DecodedPcm(resampled, targetSampleRate, actualDurationMs)
+            return DecodedPcm(resampled, targetSampleRate, actualDurationMs, hasVideoTrack)
         } finally {
             runCatching { codec?.stop() }
             runCatching { codec?.release() }
@@ -291,7 +371,9 @@ data class DetectedAudioNote(
     val midi: Int,
     val startSec: Double,
     val endSec: Double,
-    val peakStrength: Float
+    val peakStrength: Float,
+    val confidence: Float = 0.90f,
+    val isUncertain: Boolean = false
 )
 
 object PolyphonicAudioAnalyzer {
@@ -311,6 +393,8 @@ object PolyphonicAudioAnalyzer {
         sampleRate: Int,
         title: String,
         durationMs: Long,
+        visualFrameFlux: List<Pair<Double, Float>> = emptyList(),
+        usedVisualKeyframes: Boolean = false,
         onStage: (String, Int) -> Unit = { _, _ -> }
     ): Pair<ScoreDocument, AiTranscriptionReport> {
         val norm = normalizeAudio(samples)
@@ -419,6 +503,24 @@ object PolyphonicAudioAnalyzer {
             }
         }
 
+        // Fuse video keyframe transient energy into spectral flux when transcribing video files
+        if (visualFrameFlux.isNotEmpty()) {
+            val frameSec = HOP_SIZE.toDouble() / sampleRate.toDouble()
+            val meanAudioFlux = frameFlux.average().toFloat().coerceAtLeast(1f)
+            for ((vSec, vFlux) in visualFrameFlux) {
+                if (vFlux > 0.35f) {
+                    val fCenter = (vSec / frameSec).roundToInt()
+                    for (df in -2..2) {
+                        val fi = fCenter + df
+                        if (fi in frameFlux.indices) {
+                            val w = 1f - abs(df) * 0.25f
+                            frameFlux[fi] += meanAudioFlux * vFlux * 0.45f * w
+                        }
+                    }
+                }
+            }
+        }
+
         onStage("Detecting notes, BPM tempo & meter...", 72)
         val rawNotes = cleanDetectedNotes(segmentNotes(pitchGrid, frameFlux, sampleRate))
         if (rawNotes.isEmpty()) {
@@ -436,7 +538,8 @@ object PolyphonicAudioAnalyzer {
             timeSig = timeSig,
             keySignature = keySig,
             title = title,
-            durationMs = durationMs
+            durationMs = durationMs,
+            usedVisualKeyframes = usedVisualKeyframes
         )
     }
 
@@ -503,9 +606,28 @@ object PolyphonicAudioAnalyzer {
             var prevEnergy = 0f
             var silentGap = 0
 
+            fun emitNote(startFrame: Int, endFrame: Int, strength: Float) {
+                val startSec = startFrame * frameSec
+                val endSec = endFrame * frameSec
+                if (endSec - startSec >= 0.065) {
+                    val snrRatio = (strength / startThresh).coerceAtLeast(1f)
+                    val conf = (0.58f + (snrRatio - 1f) * 0.24f).coerceIn(0.55f, 0.98f)
+                    out.add(
+                        DetectedAudioNote(
+                            midi = midi,
+                            startSec = startSec,
+                            endSec = endSec,
+                            peakStrength = strength,
+                            confidence = conf,
+                            isUncertain = conf < 0.72f
+                        )
+                    )
+                }
+            }
+
             for (f in pitchGrid.indices) {
                 val e = pitchGrid[f][midi]
-                val isFluxPeak = frameFlux[f] > fluxAvg * 1.85f && e > prevEnergy * 1.7f && e >= startThresh
+                val isFluxPeak = frameFlux[f] > fluxAvg * 1.92f && e > prevEnergy * 1.80f && e >= startThresh * 1.05f
 
                 if (activeStart < 0) {
                     if (e >= startThresh) {
@@ -514,12 +636,8 @@ object PolyphonicAudioAnalyzer {
                         silentGap = 0
                     }
                 } else {
-                    if (isFluxPeak && (f - activeStart) >= 4) {
-                        val startSec = activeStart * frameSec
-                        val endSec = f * frameSec
-                        if (endSec - startSec >= 0.065) {
-                            out.add(DetectedAudioNote(midi, startSec, endSec, peakStrength))
-                        }
+                    if (isFluxPeak && (f - activeStart) >= 5) {
+                        emitNote(activeStart, f, peakStrength)
                         activeStart = f
                         peakStrength = e
                         silentGap = 0
@@ -530,11 +648,7 @@ object PolyphonicAudioAnalyzer {
                         silentGap++
                         if (silentGap >= 2) {
                             val endFrame = (f - silentGap + 1).coerceAtLeast(activeStart + 1)
-                            val startSec = activeStart * frameSec
-                            val endSec = endFrame * frameSec
-                            if (endSec - startSec >= 0.065) {
-                                out.add(DetectedAudioNote(midi, startSec, endSec, peakStrength))
-                            }
+                            emitNote(activeStart, endFrame, peakStrength)
                             activeStart = -1
                             peakStrength = 0f
                             silentGap = 0
@@ -545,11 +659,7 @@ object PolyphonicAudioAnalyzer {
             }
 
             if (activeStart >= 0) {
-                val startSec = activeStart * frameSec
-                val endSec = pitchGrid.size * frameSec
-                if (endSec - startSec >= 0.065) {
-                    out.add(DetectedAudioNote(midi, startSec, endSec, peakStrength))
-                }
+                emitNote(activeStart, pitchGrid.size, peakStrength)
             }
         }
         return out.sortedBy { it.startSec }
@@ -558,15 +668,24 @@ object PolyphonicAudioAnalyzer {
     private fun cleanDetectedNotes(input: List<DetectedAudioNote>): List<DetectedAudioNote> {
         if (input.isEmpty()) return input
 
-        // 1. Merge flicker (same pitch, gap < 70 ms)
+        // 1. Merge flicker & sustain resonance splits (same pitch, gap < 85 ms)
         val merged = ArrayList<DetectedAudioNote>()
         for (midiGroup in input.groupBy { it.midi }.values) {
             val sorted = midiGroup.sortedBy { it.startSec }
             var cur = sorted.first()
             for (i in 1 until sorted.size) {
                 val nx = sorted[i]
-                if (nx.startSec - cur.endSec < 0.07) {
-                    cur = DetectedAudioNote(cur.midi, cur.startSec, max(cur.endSec, nx.endSec), max(cur.peakStrength, nx.peakStrength))
+                if (nx.startSec - cur.endSec < 0.085) {
+                    val bestPeak = max(cur.peakStrength, nx.peakStrength)
+                    val bestConf = max(cur.confidence, nx.confidence)
+                    cur = DetectedAudioNote(
+                        midi = cur.midi,
+                        startSec = cur.startSec,
+                        endSec = max(cur.endSec, nx.endSec),
+                        peakStrength = bestPeak,
+                        confidence = bestConf,
+                        isUncertain = bestConf < 0.72f
+                    )
                 } else {
                     merged.add(cur)
                     cur = nx
@@ -581,22 +700,32 @@ object PolyphonicAudioAnalyzer {
         val minStrength = loud * 0.20f
         val strong = merged.filter { it.endSec - it.startSec >= 0.09 && it.peakStrength >= minStrength }
 
-        // 3. Filter harmonic overtone, sub-octave, and adjacent-semitone spectral bleed ghosts
-        val kept = strong.filter { n ->
+        // 3. Filter harmonic overtone, sub-octave, and adjacent-semitone spectral bleed ghosts,
+        // and mark borderline semitone/octave competitors as uncertain instead of silent blind guesses.
+        val kept = strong.mapNotNull { n ->
             val dur = (n.endSec - n.startSec).coerceAtLeast(0.001)
-            strong.none { m ->
-                if (m === n) return@none false
+            var uncertainCompetitor = n.isUncertain
+            val suppressed = strong.any { m ->
+                if (m === n) return@any false
                 val overlap = min(n.endSec, m.endSec) - max(n.startSec, m.startSec)
-                if (overlap < dur * 0.6) return@none false
+                if (overlap < dur * 0.6) return@any false
                 val diff = n.midi - m.midi
-                when (diff) {
-                    -1, 1 -> n.peakStrength < m.peakStrength * 0.36f
-                    12 -> n.peakStrength < m.peakStrength * 0.36f
-                    19, 24 -> n.peakStrength < m.peakStrength * 0.65f
-                    -12 -> n.peakStrength < m.peakStrength * 0.40f
+                val bleed = when (diff) {
+                    -1, 1 -> n.peakStrength < m.peakStrength * 0.38f
+                    12 -> n.peakStrength < m.peakStrength * 0.38f
+                    19, 24 -> n.peakStrength < m.peakStrength * 0.66f
+                    -12 -> n.peakStrength < m.peakStrength * 0.42f
                     else -> false
                 }
+                if (!bleed && (diff == 12 || abs(diff) == 1) && n.peakStrength < m.peakStrength * 0.52f) {
+                    uncertainCompetitor = true
+                }
+                bleed
             }
+            if (suppressed) null else n.copy(
+                confidence = if (uncertainCompetitor) min(n.confidence, 0.68f) else n.confidence,
+                isUncertain = uncertainCompetitor
+            )
         }
         return kept.sortedBy { it.startSec }
     }
@@ -776,7 +905,8 @@ object PolyphonicAudioAnalyzer {
         timeSig: TimeSignature,
         keySignature: KeySignature,
         title: String,
-        durationMs: Long
+        durationMs: Long,
+        usedVisualKeyframes: Boolean = false
     ): Pair<ScoreDocument, AiTranscriptionReport> {
         val scoreId = "dsp_${UUID.randomUUID().toString().take(8)}"
         val beatsPerBar = timeSig.measureQuarterBeats
@@ -820,9 +950,11 @@ object PolyphonicAudioAnalyzer {
                 val keyAlter = keySignature.keyAlterForStep(pitch.step)
                 val acc = if (pitch.alter != keyAlter) {
                     when (pitch.alter) {
+                        2 -> Accidental.DOUBLE_SHARP
                         1 -> Accidental.SHARP
-                        -1 -> Accidental.FLAT
                         0 -> Accidental.NATURAL
+                        -1 -> Accidental.FLAT
+                        -2 -> Accidental.DOUBLE_FLAT
                         else -> Accidental.NONE
                     }
                 } else Accidental.NONE
@@ -842,7 +974,9 @@ object PolyphonicAudioAnalyzer {
                         accidental = acc,
                         tieStart = willTieForward,
                         tieStop = !firstSeg,
-                        velocity = vel
+                        velocity = vel,
+                        confidence = rawNote.confidence,
+                        isUncertain = rawNote.isUncertain
                     )
                 )
                 cursor += segBeats
@@ -895,7 +1029,7 @@ object PolyphonicAudioAnalyzer {
         val prelimDoc = ScoreDocument(
             id = scoreId,
             title = cleanTitle,
-            composer = "Studio Neural-DSP AI",
+            composer = if (usedVisualKeyframes) "Studio Video-Audio AI" else "Studio Neural-DSP AI",
             genre = "AI Transcription",
             difficulty = "Custom",
             keySignature = keySignature,
@@ -904,7 +1038,9 @@ object PolyphonicAudioAnalyzer {
             measures = measures,
             pedalEvents = emptyList(),
             sourceFormat = ScoreFormat.MUSIC_XML,
-            isEditable = true
+            isEditable = true,
+            isAiArrangement = false,
+            sourceProvenance = if (usedVisualKeyframes) "Original · Video AI" else "Original · Audio AI"
         )
 
         val smartPedals = PianoHarmonyAnalyzer.generateSmartPedalEvents(prelimDoc)
@@ -913,12 +1049,12 @@ object PolyphonicAudioAnalyzer {
         val finalDoc = ScoreSanitizer.clean(withFingers)
 
         val avgStrength = notes.map { it.peakStrength }.average().toFloat()
-        val confidence = (78 + (avgStrength * 2.5f).roundToInt()).coerceIn(76, 97)
+        val confidence = (78 + (avgStrength * 2.5f).roundToInt() + if (usedVisualKeyframes) 2 else 0).coerceIn(76, 98)
         val report = PianoHarmonyAnalyzer.buildReport(
             score = finalDoc,
-            sourceLabel = "Studio Neural-DSP AI (On-Device)",
+            sourceLabel = if (usedVisualKeyframes) "Studio Video + Audio Neural-DSP AI" else "Studio Neural-DSP AI (On-Device)",
             mediaDurationMs = durationMs,
-            usedVisualKeyframes = false,
+            usedVisualKeyframes = usedVisualKeyframes,
             confidencePercent = confidence
         )
         return finalDoc to report

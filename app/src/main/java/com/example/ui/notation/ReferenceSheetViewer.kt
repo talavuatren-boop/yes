@@ -63,6 +63,7 @@ fun ReferenceSheetViewer(
     onNavigateToAiLab: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val c = StudioTheme.colors
     var pageCount by remember(file) { mutableIntStateOf(1) }
     var currentPage by remember(file) { mutableIntStateOf(0) }
     var continuousScroll by remember(file) { mutableStateOf(true) }
@@ -165,12 +166,12 @@ fun ReferenceSheetViewer(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(StudioBg)
+            .background(c.bg)
     ) {
         // Two-Row Clean Header with Prominent Back Button & Controls
         Surface(
-            color = StudioSurface,
-            border = BorderStroke(1.dp, StudioBorder),
+            color = c.surface,
+            border = BorderStroke(1.dp, c.border),
             shape = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp)
         ) {
             Column(
@@ -198,18 +199,18 @@ fun ReferenceSheetViewer(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "Quay về",
-                                tint = StudioTextPrimary
+                                tint = c.textPrimary
                             )
                         }
 
                         Surface(
-                            color = MuseBlueContainer,
+                            color = c.primaryContainer,
                             shape = RoundedCornerShape(50)
                         ) {
                             Text(
                                 text = if (isPdf) "PDF" else "IMG",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MuseBlueBright,
+                                color = c.onPrimaryContainer,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
@@ -219,14 +220,14 @@ fun ReferenceSheetViewer(
                             Text(
                                 text = title,
                                 style = MaterialTheme.typography.titleSmall,
-                                color = StudioTextPrimary,
+                                color = c.textPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = if (isPdf) "$pageCount trang · Trình đọc PDF" else "Ảnh bản nhạc",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = StudioTextSecondary
+                                color = c.textSecondary
                             )
                         }
                     }
@@ -236,8 +237,8 @@ fun ReferenceSheetViewer(
                         enabled = !isConverting && loadError == null,
                         shape = RoundedCornerShape(50),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = ChampagneGold,
-                            contentColor = StudioBg
+                            containerColor = c.secondary,
+                            contentColor = c.onSecondary
                         ),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier
@@ -248,7 +249,7 @@ fun ReferenceSheetViewer(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(14.dp),
                                 strokeWidth = 2.dp,
-                                color = StudioBg
+                                color = c.onSecondary
                             )
                         } else {
                             Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -286,7 +287,7 @@ fun ReferenceSheetViewer(
                         Text(
                             text = "${currentPage + 1}/$pageCount",
                             style = MaterialTheme.typography.labelSmall,
-                            color = StudioTextPrimary
+                            color = c.textPrimary
                         )
                         IconButton(
                             onClick = {
@@ -324,7 +325,7 @@ fun ReferenceSheetViewer(
                     Text(
                         text = "${(zoom * 100).toInt()}%",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MuseBlueBright,
+                        color = c.onPrimaryContainer,
                         modifier = Modifier.testTag("pdf_zoom_label")
                     )
                     IconButton(
@@ -339,7 +340,7 @@ fun ReferenceSheetViewer(
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                         modifier = Modifier.height(30.dp)
                     ) {
-                        Text("Vừa khung", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondary)
+                        Text("Vừa khung", style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
                     }
 
                     FilterChip(
@@ -347,8 +348,8 @@ fun ReferenceSheetViewer(
                         onClick = { onToggleEngineMode(TranscriptionEngineMode.ON_DEVICE_STUDIO_AI) },
                         shape = RoundedCornerShape(50),
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = StudioSuccess.copy(alpha = 0.2f),
-                            selectedLabelColor = StudioSuccess
+                            selectedContainerColor = c.successContainer,
+                            selectedLabelColor = c.success
                         ),
                         label = {
                             Text(
@@ -367,8 +368,8 @@ fun ReferenceSheetViewer(
             when (conversionState) {
                 is SheetConversionUiState.Converting -> {
                     Surface(
-                        color = ChampagneGoldContainer.copy(alpha = 0.85f),
-                        border = BorderStroke(0.8.dp, ChampagneGold.copy(alpha = 0.6f)),
+                        color = c.secondaryContainer.copy(alpha = 0.88f),
+                        border = BorderStroke(0.8.dp, c.secondary.copy(alpha = 0.6f)),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -386,24 +387,24 @@ fun ReferenceSheetViewer(
                                 Text(
                                     text = conversionState.detail,
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = ChampagneGoldBright,
+                                    color = c.onSecondaryContainer,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.weight(1f)
                                 )
                                 TextButton(onClick = onCancelConversion, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                                    Text("Hủy", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondary)
+                                    Text("Hủy", style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
                                 }
                             }
                             LinearProgressIndicator(
-                                color = ChampagneGoldBright,
-                                trackColor = StudioBg,
+                                color = c.onSecondaryContainer,
+                                trackColor = c.bg,
                                 modifier = Modifier.fillMaxWidth().height(3.dp)
                             )
                             if (conversionState.streamedChars > 0) {
                                 Text(
                                     text = "Đang xử lý trực tiếp trên máy (${conversionState.streamedChars.coerceAtMost(100)}%)...",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = StudioTextSecondary
+                                    color = c.textSecondary
                                 )
                             }
                         }
@@ -411,8 +412,8 @@ fun ReferenceSheetViewer(
                 }
                 is SheetConversionUiState.Error -> {
                     Surface(
-                        color = StudioErrorSurface,
-                        border = BorderStroke(0.8.dp, StudioError.copy(alpha = 0.7f)),
+                        color = c.errorSurface,
+                        border = BorderStroke(0.8.dp, c.error.copy(alpha = 0.7f)),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -426,11 +427,11 @@ fun ReferenceSheetViewer(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = StudioError, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = c.error, modifier = Modifier.size(18.dp))
                                 Text(
                                     text = conversionState.message,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = StudioTextSecondary,
+                                    color = c.textSecondary,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -440,7 +441,7 @@ fun ReferenceSheetViewer(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 TextButton(onClick = onConvertToNotation) {
-                                    Text("Thử lại", style = MaterialTheme.typography.labelMedium, color = ChampagneGoldBright)
+                                    Text("Thử lại", style = MaterialTheme.typography.labelMedium, color = c.onSecondaryContainer)
                                 }
                             }
                         }
@@ -448,8 +449,8 @@ fun ReferenceSheetViewer(
                 }
                 SheetConversionUiState.Idle -> {
                     Surface(
-                        color = StudioSurfaceElevated,
-                        border = BorderStroke(0.8.dp, StudioHairlineGold.copy(alpha = 0.5f)),
+                        color = c.surfaceElevated,
+                        border = BorderStroke(0.8.dp, c.hairlineAccent.copy(alpha = 0.5f)),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -461,17 +462,17 @@ fun ReferenceSheetViewer(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = ChampagneGoldBright, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = c.onSecondaryContainer, modifier = Modifier.size(16.dp))
                             Text(
                                 text = "Dịch bản PDF/ảnh này ngay trên máy (On-Device OMR · Miễn phí 100%)",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = StudioTextPrimary,
+                                color = c.textPrimary,
                                 modifier = Modifier.weight(1f)
                             )
                             Text(
                                 text = "Chuyển ngay",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = ChampagneGoldBright,
+                                color = c.onSecondaryContainer,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -485,7 +486,7 @@ fun ReferenceSheetViewer(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .background(StudioBg)
+                .background(c.bg)
         ) {
             val baseWidth = (maxWidth - 24.dp).coerceAtLeast(240.dp)
             val pageWidth = baseWidth * zoom
@@ -494,8 +495,8 @@ fun ReferenceSheetViewer(
             if (loadError != null) {
                 Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = StudioError, modifier = Modifier.size(36.dp))
-                        Text(loadError!!, color = StudioError, style = MaterialTheme.typography.bodyMedium)
+                        Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = c.error, modifier = Modifier.size(36.dp))
+                        Text(loadError!!, color = c.error, style = MaterialTheme.typography.bodyMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = onBack, shape = RoundedCornerShape(12.dp)) {
                                 Text("Quay về")
@@ -503,7 +504,7 @@ fun ReferenceSheetViewer(
                             Button(
                                 onClick = { retryTrigger++ },
                                 shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = MuseBlue)
+                                colors = ButtonDefaults.buttonColors(containerColor = c.primary, contentColor = c.onPrimary)
                             ) {
                                 Text("Thử lại")
                             }
@@ -590,7 +591,7 @@ fun ReferenceSheetViewer(
                             )
                         }
                     } else {
-                        CircularProgressIndicator(color = MuseBlueBright)
+                        CircularProgressIndicator(color = c.onPrimaryContainer)
                     }
                 }
             }
@@ -673,7 +674,7 @@ private fun PdfSheetPageCard(
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CircularProgressIndicator(color = MuseBlue, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
+                    CircularProgressIndicator(color = MusicInkSubtle, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
                     Text("Đang tải trang $pageNumber...", style = MaterialTheme.typography.labelSmall, color = MusicInkSubtle)
                 }
             }

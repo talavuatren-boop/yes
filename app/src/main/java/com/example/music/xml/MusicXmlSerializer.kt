@@ -15,7 +15,8 @@ object MusicXmlSerializer {
         sb.appendLine("""  <work><work-title>${escapeXml(score.title)}</work-title></work>""")
         sb.appendLine("""  <identification>""")
         sb.appendLine("""    <creator type="composer">${escapeXml(score.composer)}</creator>""")
-        sb.appendLine("""    <encoding><software>Piano Studio</software></encoding>""")
+        sb.appendLine("""    <encoding><software>${if (score.isAiArrangement) "Piano Studio AI Arrangement" else "Piano Studio"}</software></encoding>""")
+        sb.appendLine("""    <miscellaneous><miscellaneous-field name="provenance">${escapeXml(score.sourceProvenance)}</miscellaneous-field></miscellaneous>""")
         sb.appendLine("""  </identification>""")
         sb.appendLine("""  <part-list>""")
         sb.appendLine("""    <score-part id="P1"><part-name>Piano</part-name></score-part>""")
@@ -211,8 +212,10 @@ object MusicXmlSerializer {
                     sb.appendLine("""        <dot/>""")
                     sb.appendLine("""        <dot/>""")
                 }
-                if (isTriplet && !note.isGrace) {
-                    sb.appendLine("""        <time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>""")
+                if ((isTriplet || (note.tupletActual != null && note.tupletNormal != null)) && !note.isGrace) {
+                    val actual = note.tupletActual ?: 3
+                    val normal = note.tupletNormal ?: 2
+                    sb.appendLine("""        <time-modification><actual-notes>$actual</actual-notes><normal-notes>$normal</normal-notes></time-modification>""")
                 }
                 val accText = when (note.accidental) {
                     Accidental.SHARP -> "sharp"

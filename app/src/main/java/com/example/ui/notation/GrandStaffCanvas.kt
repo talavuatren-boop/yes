@@ -978,6 +978,33 @@ private fun DrawScope.drawStaticMeasureNotesSmufl(
                 center = Offset(nx, ny),
                 style = Stroke(width = (1.6f * scale).coerceAtLeast(1f))
             )
+        } else if (note.isUncertain) {
+            drawCircle(
+                color = Color(0xFFD97706),
+                radius = 8.2f * scale,
+                center = Offset(nx, ny),
+                style = Stroke(
+                    width = (1.35f * scale).coerceAtLeast(1f),
+                    pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(4f * scale, 3f * scale))
+                )
+            )
+            drawIntoCanvas { canvas ->
+                textPaint.typeface = playfairItalic
+                textPaint.color = android.graphics.Color.rgb(217, 119, 6)
+                textPaint.textSize = (8.5f * scale).coerceAtLeast(7f)
+                textPaint.textAlign = Paint.Align.CENTER
+                canvas.nativeCanvas.drawText("?", nx + 7f * scale, ny - 6f * scale, textPaint)
+            }
+        }
+        if (note.tupletActual != null && note.tupletActual > 1) {
+            val tupY = if (nl.stemUp) ny - 25.5f * scale else ny + 26.5f * scale
+            drawIntoCanvas { canvas ->
+                textPaint.typeface = playfairItalic
+                textPaint.color = inkArgb
+                textPaint.textSize = (8.2f * scale).coerceAtLeast(6.5f)
+                textPaint.textAlign = Paint.Align.CENTER
+                canvas.nativeCanvas.drawText("${note.tupletActual}", nx, tupY, textPaint)
+            }
         }
 
         if (note.isGrace) {

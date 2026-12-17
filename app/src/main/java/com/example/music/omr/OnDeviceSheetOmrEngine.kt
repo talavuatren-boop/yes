@@ -196,7 +196,9 @@ data class RawOmrNote(
     val dotCount: Int = 0,
     val detectedAlter: Int? = null,
     val stemX: Int? = null,
-    val stemIsUp: Boolean? = null
+    val stemIsUp: Boolean? = null,
+    val confidence: Float = 0.94f,
+    val isUncertain: Boolean = false
 ) {
     val isDotted: Boolean get() = dotCount > 0
     val hasFlagOrBeam: Boolean get() = beamCount > 0
@@ -229,6 +231,11 @@ private data class StemAttachment(
 private data class StemBeamInfo(
     val count: Int,
     val isSingleFlagOnly: Boolean
+)
+
+private data class AccidentalDetection(
+    val alter: Int?,
+    val uncertain: Boolean
 )
 
 object SheetOmrAnalyzer {
@@ -1753,7 +1760,17 @@ object SheetOmrAnalyzer {
             }
 
             val dotCount = countRightAugmentationDots(stemless, width, height, h.x, h.y, d)
-            val accidentalAlter = detectLeftAccidental(stemless, width, height, h.x, h.y, stem, d, validCoords)
+            val accDet = detectLeftAccidental(stemless, width, height, h.x, h.y, stem, d, validCoords)
+
+            val rawDistFromHalf = abs(((h.y - topLineY) / halfSpace) - halfSteps)
+            val pitchMarginPenalty = if (rawDistFromHalf > 0.34f) (rawDistFromHalf - 0.34f) * 1.2f else 0f
+            val fillConfidence = if (h.hollow) {
+                (0.92f - pitchMarginPenalty).coerceIn(0.45f, 0.98f)
+            } else {
+                ((0.68f + (h.innerFill - 0.65f) * 0.9f) - pitchMarginPenalty).coerceIn(0.42f, 0.99f)
+            }
+            val finalConfidence = if (accDet.uncertain) min(fillConfidence, 0.66f) else fillConfidence
+            val noteUncertain = finalConfidence < 0.72f || accDet.uncertain
 
             RawOmrNote(
                 xCenter = h.x.toFloat(),
@@ -1764,9 +1781,11 @@ object SheetOmrAnalyzer {
                 hasStem = stem != null,
                 beamCount = beamInfo.count,
                 dotCount = dotCount,
-                detectedAlter = accidentalAlter,
+                detectedAlter = accDet.alter,
                 stemX = stem?.stemX,
-                stemIsUp = stem?.isUp
+                stemIsUp = stem?.isUp,
+                confidence = finalConfidence,
+                isUncertain = noteUncertain
             )
         }
     }
@@ -1977,7 +1996,8 @@ object SheetOmrAnalyzer {
 
     /**
      * Strict geometric accidental classifier immediately left of a notehead.
-     * Avoids down-stems on the left side and ledger lines; returns null unless a glyph cleanly matches b, natural, or #.
+     * Supports flat (b), natural, sharp (#), double-sharp (x), and double-flat (bb),
+     * and flags genuinely ambiguous accidental glyphs as uncertain instead of silently guessing.
      */
     private fun detectLeftAccidental(
         stemless: BooleanArray,
@@ -1988,14 +2008,14 @@ object SheetOmrAnalyzer {
         stem: StemAttachment?,
         d: Float,
         noteCoords: List<Pair<Int, Int>>
-    ): Int? {
+    ): AccidentalDetection {
         // Shift left clearance past a left-side down-stem if present
         val leftMarginMult = if (stem != null && !stem.isUp) 1.05f else 0.78f
-        val ax0 = max(0, (cx - d * (leftMarginMult + 1.15f)).roundToInt())
+        val ax0 = max(0, (cx - d * (leftMarginMult + 1.55f)).roundToInt())
         val ax1 = max(0, (cx - d * leftMarginMult).roundToInt())
         val ay0 = max(0, (cy - d * 1.25f).roundToInt())
         val ay1 = min(height - 1, (cy + d * 1.25f).roundToInt())
-        if (ax1 - ax0 < 4 || ay1 - ay0 < 6) return null
+        if (ax1 - ax0 < 4 || ay1 - ay0 < 6) return AccidentalDetection(null, false)
 
         // Verify at least 1 clean empty column separating any accidental from the notehead/stem
         var clearColFound = false
@@ -2009,7 +2029,7 @@ object SheetOmrAnalyzer {
                 break
             }
         }
-        if (!clearColFound) return null
+        if (!clearColFound) return AccidentalDetection(null, false)
 
         // Find tight bounding box inside [ax0..ax1, ay0..ay1]
         var bx0 = ax1
@@ -2028,16 +2048,16 @@ object SheetOmrAnalyzer {
         }
         val bw = bx1 - bx0 + 1
         val bh = by1 - by0 + 1
-        // Reject tiny dots/ledger slivers and wide neighboring noteheads
-        if (bh < d * 1.25f || bh > d * 2.85f || bw < max(3, (d * 0.35f).roundToInt()) || bw > d * 1.35f) {
-            return null
+        // Reject tiny dots/ledger slivers and overly wide neighboring clusters
+        if (bh < d * 0.72f || bh > d * 2.85f || bw < max(3, (d * 0.35f).roundToInt()) || bw > d * 1.68f) {
+            return AccidentalDetection(null, false)
         }
 
         // Reject if candidate box actually belongs to a neighboring notehead (e.g. fast 16th/8th sequence)
         val midBx = (bx0 + bx1) * 0.5f
         val midBy = (by0 + by1) * 0.5f
         if (noteCoords.any { (nx, ny) -> !(nx == cx && ny == cy) && abs(nx - midBx) < d * 0.72f && abs(ny - midBy) < d * 1.3f }) {
-            return null
+            return AccidentalDetection(null, false)
         }
 
         val midY = (by0 + by1) / 2
@@ -2046,10 +2066,19 @@ object SheetOmrAnalyzer {
         var topRight = 0
         var botLeft = 0
         var botRight = 0
+        var centerInk = 0
+        var centerTotal = 0
         var totalInk = 0
+        val cTolX = max(1, (bw * 0.22f).roundToInt())
+        val cTolY = max(1, (bh * 0.22f).roundToInt())
         for (y in by0..by1) {
             for (x in bx0..bx1) {
-                if (stemless[y * width + x]) {
+                val ink = stemless[y * width + x]
+                if (abs(x - midX) <= cTolX && abs(y - midY) <= cTolY) {
+                    centerTotal++
+                    if (ink) centerInk++
+                }
+                if (ink) {
                     totalInk++
                     if (y < midY) {
                         if (x <= midX) topLeft++ else topRight++
@@ -2060,20 +2089,41 @@ object SheetOmrAnalyzer {
             }
         }
         val fill = totalInk.toFloat() / (bw * bh).coerceAtLeast(1)
-        if (fill !in 0.16f..0.68f || totalInk < 8) return null
+        val centerFill = if (centerTotal > 0) centerInk.toFloat() / centerTotal else 0f
+        if (fill !in 0.16f..0.72f || totalInk < 8) return AccidentalDetection(null, false)
+
+        // Double-sharp (x): compact near-square X glyph (~1.0 staff-space high and wide)
+        if (bh.toFloat() in d * 0.72f..d * 1.32f && bw.toFloat() in d * 0.72f..d * 1.32f &&
+            centerFill >= 0.40f &&
+            min(min(topLeft, topRight), min(botLeft, botRight)) >= max(2, totalInk / 10)
+        ) {
+            return AccidentalDetection(2, false)
+        }
+
+        // Tall accidental classes (b, bb, natural, #) require standard glyph height
+        if (bh < d * 1.25f) return AccidentalDetection(null, false)
 
         val upper = topLeft + topRight
         val lower = botLeft + botRight
 
+        // Double-flat (bb): wider glyph with dual tall stems + sparse upper-right corners
+        if (bw >= d * 0.96f && topRight <= topLeft * 0.62f && lower > upper * 1.24f) {
+            return AccidentalDetection(-2, false)
+        }
         // Flat (b): tall stem on left, empty top-right, rounded lower belly
-        if (topRight <= topLeft * 0.42f && lower > upper * 1.30f) return -1
+        if (topRight <= topLeft * 0.42f && lower > upper * 1.30f) {
+            return AccidentalDetection(-1, false)
+        }
         // Natural: prominent top-left ascender & bottom-right descender, sparse opposite corners
-        if (topLeft > topRight * 1.30f && botRight > botLeft * 1.30f) return 0
+        if (topLeft > topRight * 1.30f && botRight > botLeft * 1.30f) {
+            return AccidentalDetection(0, false)
+        }
         // Sharp (#): symmetric vertical bars & crossbars across all 4 quadrants
         if (topRight >= topLeft * 0.48f && botLeft >= botRight * 0.42f && min(upper, lower) >= max(upper, lower) * 0.55f) {
-            return 1
+            return AccidentalDetection(1, false)
         }
-        return null
+        // Unrecognized vertical symbol right next to notehead: flag uncertain rather than guessing silently
+        return AccidentalDetection(null, uncertain = bh >= d * 1.35f && fill in 0.20f..0.64f)
     }
 
     fun buildScoreDocument(
@@ -2119,9 +2169,43 @@ object SheetOmrAnalyzer {
                     val maxDot = cl.maxOf { it.dotCount }
                     cl.first().copy(beamCount = maxBeam, dotCount = maxDot)
                 }
-                val shapeDurations = clusterReps.map { shapeBeats(it) }
+
+                // Detect 3:2 eighth-note triplet groups when 3 evenly-spaced beamed eighths fill 1 quarter beat
+                val tripletClusterFlags = BooleanArray(clusters.size)
+                val rawShapeDurations = clusterReps.map { shapeBeats(it) }
+                val rawTotalShape = rawShapeDurations.sum()
+                if (timeSig.beatType == 4 && clusters.size >= 3 && rawTotalShape > timeSig.measureQuarterBeats + 0.35) {
+                    var idxTri = 0
+                    while (idxTri + 2 < clusterReps.size) {
+                        val a = clusterReps[idxTri]
+                        val b = clusterReps[idxTri + 1]
+                        val c = clusterReps[idxTri + 2]
+                        val allEighthBeamed = listOf(a, b, c).all { !it.isHollow && it.beamCount == 1 && it.dotCount == 0 }
+                        if (allEighthBeamed) {
+                            val d1 = b.xCenter - a.xCenter
+                            val d2 = c.xCenter - b.xCenter
+                            val minGap = min(d1, d2).coerceAtLeast(1f)
+                            val maxGap = max(d1, d2)
+                            if (maxGap / minGap <= 1.45f) {
+                                val nextTriSum = rawTotalShape - 0.5 // 3 * 0.5 -> 3 * (1/3) saves 0.5 beats
+                                if (abs(nextTriSum - timeSig.measureQuarterBeats) < abs(rawTotalShape - timeSig.measureQuarterBeats) - 0.25) {
+                                    tripletClusterFlags[idxTri] = true
+                                    tripletClusterFlags[idxTri + 1] = true
+                                    tripletClusterFlags[idxTri + 2] = true
+                                    idxTri += 3
+                                    continue
+                                }
+                            }
+                        }
+                        idxTri++
+                    }
+                }
+
+                val shapeDurations = clusterReps.mapIndexed { cIdx, rep ->
+                    if (tripletClusterFlags[cIdx]) 1.0 / 3.0 else shapeBeats(rep)
+                }
                 val totalShape = shapeDurations.sum()
-                val shapesFillBar = abs(totalShape - timeSig.measureQuarterBeats) < 0.05
+                val shapesFillBar = abs(totalShape - timeSig.measureQuarterBeats) < 0.08
                 val beatGrid = 0.25
                 val firstX = clusters.first().map { it.xCenter }.average().toFloat()
                 val contentStart = if (firstX - raw.xStart <= raw.staffSpace * 3.6f) {
@@ -2141,10 +2225,11 @@ object SheetOmrAnalyzer {
                         val leadRatio = ((firstX - raw.xStart) / measureSpan).coerceIn(0f, 0.5f)
                         ((leadRatio * timeSig.measureQuarterBeats / beatGrid).roundToInt() * beatGrid)
                     }
-                    shapeDurations.mapIndexed { idx, dur ->
+                    shapeDurations.mapIndexed { cIdx, dur ->
                         val b = acc.coerceIn(0.0, timeSig.measureQuarterBeats - 0.25)
-                        acc += (((dur * scale) / beatGrid).roundToInt() * beatGrid).coerceAtLeast(beatGrid)
-                        if (idx == 0) b else b
+                        val step = if (tripletClusterFlags[cIdx]) 1.0 / 3.0 else (((dur * scale) / beatGrid).roundToInt() * beatGrid).coerceAtLeast(beatGrid)
+                        acc += step
+                        b
                     }.toMutableList()
                 } else clusters.map { cluster ->
                     val avgX = cluster.map { it.xCenter }.average().toFloat()
@@ -2162,20 +2247,22 @@ object SheetOmrAnalyzer {
                 }
 
                 for (cIdx in (if (shapesFillBar) mappedBeats.size else 1) until mappedBeats.size) {
-                    if (mappedBeats[cIdx] <= mappedBeats[cIdx - 1]) {
+                    if (!tripletClusterFlags[cIdx] && mappedBeats[cIdx] <= mappedBeats[cIdx - 1]) {
                         mappedBeats[cIdx] = (mappedBeats[cIdx - 1] + 0.25).coerceAtMost(timeSig.measureQuarterBeats - 0.25)
                     }
                 }
 
+                // True bar-level accidental persistence (carries over within same bar on step+octave until overridden)
                 val activeMeasureAlters = HashMap<Pair<Char, Int>, Int>()
                 clusters.forEachIndexed { cIdx, cluster ->
-                    val beat = snapBeat(mappedBeats[cIdx])
+                    val isTriplet = tripletClusterFlags[cIdx]
+                    val beat = if (isTriplet) mappedBeats[cIdx] else snapBeat(mappedBeats[cIdx])
                     val nextBeat = if (cIdx + 1 < mappedBeats.size) mappedBeats[cIdx + 1] else timeSig.measureQuarterBeats
                     val gapBeats = (nextBeat - beat).coerceIn(0.25, timeSig.measureQuarterBeats)
 
                     val rep = clusterReps[cIdx]
-                    val shapeTarget = shapeBeats(rep)
-                    val baseTarget = if (shapesFillBar) shapeTarget else when {
+                    val shapeTarget = if (isTriplet) (1.0 / 3.0) else shapeBeats(rep)
+                    val baseTarget = if (shapesFillBar || isTriplet) shapeTarget else when {
                         rep.isHollow && !rep.hasStem -> timeSig.measureQuarterBeats
                         rep.isHollow -> min(if (rep.dotCount >= 1) 3.0 else 2.0, gapBeats.coerceAtLeast(1.5))
                         rep.beamCount >= 2 -> min(0.25, gapBeats)
@@ -2185,9 +2272,10 @@ object SheetOmrAnalyzer {
                         else -> gapBeats.coerceIn(0.5, 2.0)
                     }.coerceAtMost((timeSig.measureQuarterBeats - beat).coerceAtLeast(0.25))
 
-                    val (noteType, dotCnt) = NoteType.fromDurationWithDots(baseTarget)
-                    val dotted = dotCnt > 0
+                    val (noteType, dotCnt) = if (isTriplet) NoteType.EIGHTH to 0 else NoteType.fromDurationWithDots(baseTarget)
+                    val dotted = !isTriplet && dotCnt > 0
                     val quantizedDur = when {
+                        isTriplet -> 1.0 / 3.0
                         dotCnt >= 2 || (rep.dotCount >= 2 && abs(baseTarget - noteType.baseBeats * 1.75) < 0.2) ->
                             noteType.baseBeats * 1.75
                         dotted -> noteType.baseBeats * 1.5
@@ -2199,23 +2287,26 @@ object SheetOmrAnalyzer {
                         if (!seenDiatonic.add(rn.diatonicIndex)) return@forEachIndexed
                         val basePitch = Pitch.fromDiatonicIndex(rn.diatonicIndex, alter = 0)
                         val keyAlter = keySig.keyAlterForStep(basePitch.step)
-                        val alter = when {
-                            rn.detectedAlter == null -> keyAlter
-                            rn.detectedAlter == 0 -> 0
-                            else -> rn.detectedAlter
-                        }
-                        val pitch = Pitch(step = basePitch.step, alter = alter, octave = basePitch.octave)
-                        val stepOct = pitch.step to pitch.octave
+                        val stepOct = basePitch.step to basePitch.octave
                         val prevailing = activeMeasureAlters[stepOct] ?: keyAlter
-                        val acc = if (alter != prevailing) {
+                        val alter = rn.detectedAlter ?: prevailing
+                        val pitch = Pitch(step = basePitch.step, alter = alter, octave = basePitch.octave)
+                        val acc = if (rn.detectedAlter != null && alter != prevailing) {
                             activeMeasureAlters[stepOct] = alter
                             when (alter) {
+                                2 -> Accidental.DOUBLE_SHARP
                                 1 -> Accidental.SHARP
-                                -1 -> Accidental.FLAT
                                 0 -> Accidental.NATURAL
+                                -1 -> Accidental.FLAT
+                                -2 -> Accidental.DOUBLE_FLAT
                                 else -> Accidental.NONE
                             }
-                        } else Accidental.NONE
+                        } else {
+                            if (rn.detectedAlter != null) {
+                                activeMeasureAlters[stepOct] = alter
+                            }
+                            Accidental.NONE
+                        }
 
                         notesInBar.add(
                             ScoreNote(
@@ -2228,10 +2319,14 @@ object SheetOmrAnalyzer {
                                 startBeatInMeasure = beat,
                                 durationBeats = quantizedDur,
                                 noteType = noteType,
-                                dotted = dotted || rep.dotCount >= 2,
+                                dotted = dotted || (!isTriplet && rep.dotCount >= 2),
                                 accidental = acc,
                                 chordWithPrevious = nIdx > 0,
-                                velocity = if (hand == Hand.RIGHT) 88 else 72
+                                velocity = if (hand == Hand.RIGHT) 88 else 72,
+                                confidence = rn.confidence,
+                                isUncertain = rn.isUncertain,
+                                tupletActual = if (isTriplet) 3 else null,
+                                tupletNormal = if (isTriplet) 2 else null
                             )
                         )
                     }
@@ -2260,7 +2355,9 @@ object SheetOmrAnalyzer {
             pedalEvents = emptyList(),
             sourceFormat = ScoreFormat.MUSIC_XML,
             isEditable = true,
-            pageCount = 1
+            pageCount = 1,
+            isAiArrangement = false,
+            sourceProvenance = "Original · Vision OMR"
         )
 
         val withPedals = prelimDoc.copy(pedalEvents = PianoHarmonyAnalyzer.generateSmartPedalEvents(prelimDoc))

@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -25,12 +24,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.PointerId
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ai.SheetConversionUiState
@@ -41,19 +36,21 @@ import com.example.data.repository.LoadedScoreContent
 import com.example.music.model.Hand
 import com.example.music.model.midiNoteName
 import com.example.ui.components.ConcertPedalConsole
+import com.example.ui.components.GuiAndHandAppearanceSection
+import com.example.ui.components.StageAppearanceSettings
+import com.example.ui.hands.GlHandsRenderState
+import com.example.ui.hands.Hand3DKinematics
+import com.example.ui.hands.Hand3DSkeleton
 import com.example.ui.hands.HandSkinPreset
 import com.example.ui.hands.HandViewMode
-import com.example.ui.hands.RealHandBitmapRig
+import com.example.ui.hands.OpenGl3DPianoHandsView
 import com.example.ui.hands.SmoothedHandPose
-import com.example.ui.hands.drawRealisticPianoAndHandsStage
-import com.example.ui.hands.hitTestPerspectiveKeyboard
 import com.example.ui.hands.updateSmoothedHandPose
 import com.example.ui.piano.KeyboardRangePreset
 import com.example.ui.piano.PianoKeyboardGeometry
-import com.example.ui.theme.*
-import kotlinx.coroutines.Dispatchers
+import com.example.ui.theme.AppGuiMode
+import com.example.ui.theme.StudioTheme
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 private class LiveHandsFrameState {
@@ -69,21 +66,24 @@ fun VirtualHandsScreen(
     activeContent: LoadedScoreContent?,
     playbackState: PlaybackState,
     playbackEngine: PlaybackEngine,
+    guiMode: AppGuiMode = AppGuiMode.LUXURY_NOIR,
+    handSkinPreset: HandSkinPreset = HandSkinPreset.STUDIO_3D,
+    stageSettings: StageAppearanceSettings = StageAppearanceSettings(),
+    onGuiModeChange: (AppGuiMode) -> Unit = {},
+    onHandSkinChange: (HandSkinPreset) -> Unit = {},
+    onStageSettingsChange: (StageAppearanceSettings) -> Unit = {},
+    onPickCustomBackground: () -> Unit = {},
     sheetConversionState: SheetConversionUiState = SheetConversionUiState.Idle,
     onBack: () -> Unit = {},
     onConvertActiveReference: () -> Unit = {}
 ) {
+    val c = StudioTheme.colors
     val score = (activeContent as? LoadedScoreContent.Notation)?.score
-    val context = LocalContext.current
-    val handRig by produceState<RealHandBitmapRig?>(initialValue = null, context) {
-        value = withContext(Dispatchers.Default) {
-            RealHandBitmapRig.loadOrGet(context)
-        }
-    }
 
     var viewMode by remember { mutableStateOf(HandViewMode.MODE_3D) }
-    var cameraPitchDeg by remember { mutableFloatStateOf(46f) }
-    var skinPreset by remember { mutableStateOf(HandSkinPreset.WARM_NATURAL) }
+    var cameraPitchDeg by remember { mutableFloatStateOf(48f) }
+    var cameraYawDeg by remember { mutableFloatStateOf(0f) }
+    var cameraZoom by remember { mutableFloatStateOf(1.0f) }
     var rangePreset by remember { mutableStateOf(KeyboardRangePreset.CENTER_61) }
     var showFingerNumbers by remember { mutableStateOf(true) }
     var showWaterfall by remember { mutableStateOf(true) }
@@ -111,7 +111,6 @@ fun VirtualHandsScreen(
     val maxEventDurationBeats = remember(events) {
         events.maxOfOrNull { it.durationBeats }?.coerceAtLeast(0.5) ?: 4.0
     }
-    val measureTimelines = remember(score) { score?.playbackMeasureTimelines ?: emptyList() }
     val eventById = remember(events) { events.associateBy { it.noteId } }
 
     val transposeOffset = playbackState.transposeSemitones + playbackState.octaveShift * 12
@@ -124,7 +123,8 @@ fun VirtualHandsScreen(
     val rightPose = remember(rangePreset) { SmoothedHandPose(67f) }
     val frameHolder = remember(rangePreset) { LiveHandsFrameState() }
     val liveBeatState = remember(score?.id) { mutableDoubleStateOf(playbackState.currentBeat) }
-    val animTickState = remember { mutableLongStateOf(0L) }
+    var leftSkeletonState by remember(rangePreset) { mutableStateOf<Hand3DSkeleton?>(null) }
+    var rightSkeletonState by remember(rangePreset) { mutableStateOf<Hand3DSkeleton?>(null) }
 
     val latestState by rememberUpdatedState(playbackState)
     val latestEvents by rememberUpdatedState(events)
@@ -141,7 +141,7 @@ fun VirtualHandsScreen(
         }
     }
 
-    // Smooth 60-120fps VSync kinematics & waterfall updater (binary-searched O(log N) lookup)
+    // Smooth 60-120fps VSync kinematics & 3-joint Finger IK solver feeding OpenGL ES 3.0 scene
     LaunchedEffect(keyMap, rangePreset, score?.id) {
         var lastFrameNs = System.nanoTime()
         while (isActive) {
@@ -241,7 +241,21 @@ fun VirtualHandsScreen(
                     maxMidi = rp.maxMidi,
                     dtSec = dt
                 )
-                animTickState.longValue = nowNs
+
+                leftSkeletonState = Hand3DKinematics.solveHandSkeleton(
+                    hand = Hand.LEFT,
+                    pose = leftPose,
+                    pressedFingerToMidi = lFingers,
+                    keys = keys,
+                    keyMap = keyMap
+                )
+                rightSkeletonState = Hand3DKinematics.solveHandSkeleton(
+                    hand = Hand.RIGHT,
+                    pose = rightPose,
+                    pressedFingerToMidi = rFingers,
+                    keys = keys,
+                    keyMap = keyMap
+                )
             }
         }
     }
@@ -249,11 +263,11 @@ fun VirtualHandsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(StudioBg)
+            .background(Color.Transparent)
     ) {
-        // Slim Modern Floating Bar: Live LH / RH Notes + Settings Button
+        // Commercial Workstation Header: Live LH / RH Pitch Readout + Hand Skin & Camera Settings
         Surface(
-            color = StudioSurface,
+            color = c.surface,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -273,7 +287,7 @@ fun VirtualHandsScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Quay về",
-                            tint = StudioTextPrimary
+                            tint = c.textPrimary
                         )
                     }
                     HandLiveNotePill(
@@ -281,7 +295,7 @@ fun VirtualHandsScreen(
                         notes = activeChipEvents.filter { it.hand == Hand.LEFT }.joinToString(" ") {
                             midiNoteName(it.midiNumber)
                         }.ifEmpty { "—" },
-                        accent = LeftHandBlue,
+                        accent = c.leftHand,
                         modifier = Modifier.weight(1f)
                     )
                     HandLiveNotePill(
@@ -289,51 +303,51 @@ fun VirtualHandsScreen(
                         notes = activeChipEvents.filter { it.hand == Hand.RIGHT }.joinToString(" ") {
                             midiNoteName(it.midiNumber)
                         }.ifEmpty { "—" },
-                        accent = RightHandGold,
+                        accent = c.rightHand,
                         modifier = Modifier.weight(1f)
                     )
                     Surface(
-                        color = if (showSettingsSheet) MuseBlue.copy(alpha = 0.22f) else StudioSurfaceElevated,
+                        color = if (showSettingsSheet) c.primaryContainer else c.surfaceElevated,
                         border = BorderStroke(
                             1.dp,
-                            if (showSettingsSheet) MuseBlue.copy(alpha = 0.6f) else StudioHairlineGold.copy(alpha = 0.65f)
+                            if (showSettingsSheet) c.secondary else c.border
                         ),
-                        shape = RoundedCornerShape(50),
+                        shape = RoundedCornerShape(6.dp),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(50))
+                            .clip(RoundedCornerShape(6.dp))
                             .clickable { showSettingsSheet = true }
                             .minimumInteractiveComponentSize()
                             .testTag("hands_settings_button")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
                                 Icons.Outlined.Settings,
                                 contentDescription = "Hands settings",
-                                tint = if (showSettingsSheet) MuseBlueBright else ChampagneGoldBright,
+                                tint = c.secondary,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                "Settings",
+                                "3D Rig",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (showSettingsSheet) MuseBlueBright else StudioTextPrimary
+                                color = c.textPrimary
                             )
                         }
                     }
                 }
-                HorizontalDivider(thickness = 0.7.dp, color = StudioHairlineGold.copy(alpha = 0.45f))
+                HorizontalDivider(thickness = 0.7.dp, color = c.border.copy(alpha = 0.75f))
             }
         }
 
         if (score == null && (activeContent is LoadedScoreContent.PdfReference || activeContent is LoadedScoreContent.ImageReference)) {
             val isConverting = sheetConversionState is SheetConversionUiState.Converting
             Surface(
-                color = ChampagneGoldContainer.copy(alpha = 0.85f),
-                border = BorderStroke(0.8.dp, ChampagneGold.copy(alpha = 0.6f)),
-                shape = RoundedCornerShape(12.dp),
+                color = c.secondaryContainer.copy(alpha = 0.92f),
+                border = BorderStroke(0.8.dp, c.secondary.copy(alpha = 0.6f)),
+                shape = RoundedCornerShape(6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 6.dp)
@@ -344,138 +358,99 @@ fun VirtualHandsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (isConverting) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = ChampagneGoldBright)
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = c.secondary)
                     } else {
-                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = ChampagneGoldBright, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = c.secondary, modifier = Modifier.size(16.dp))
                     }
                     Text(
                         text = if (isConverting) {
                             "AI đang chuyển PDF/ảnh sang ngón tay 3D..."
                         } else {
-                            "Bản PDF/Ảnh chưa có dữ liệu nốt cho Bàn tay."
+                            "Bản PDF/Ảnh chưa có dữ liệu nốt cho Bàn tay 3D."
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = StudioTextPrimary,
+                        color = c.textPrimary,
                         modifier = Modifier.weight(1f)
                     )
                     if (!isConverting) {
                         TextButton(onClick = onConvertActiveReference, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                            Text("Chuyển AI", style = MaterialTheme.typography.labelMedium, color = ChampagneGoldBright, fontWeight = FontWeight.Bold)
+                            Text("Chuyển AI", style = MaterialTheme.typography.labelMedium, color = c.secondary, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
         }
 
-        // Spacious Sculpted Hands + Perspective Waterfall + Keybed Stage
-        val textMeasurer = rememberTextMeasurer()
-        val pointerToMidi = remember { mutableMapOf<PointerId, Int>() }
+        // Genuine OpenGL ES 3.0 3D Articulated Hands + 3D Keybed + Waterfall Stage
+        val glRenderState = GlHandsRenderState(
+            keys = keys,
+            activeMidiHands = playbackState.activeMidiHands,
+            manualMidiKeys = playbackState.manualMidiKeys,
+            leftSkeleton = leftSkeletonState,
+            rightSkeleton = rightSkeletonState,
+            handSkinPreset = handSkinPreset,
+            guiMode = guiMode,
+            viewMode = viewMode,
+            cameraPitchDeg = cameraPitchDeg,
+            cameraYawDeg = cameraYawDeg,
+            cameraZoom = cameraZoom,
+            showWaterfall = showWaterfall,
+            waterfallEvents = events,
+            currentBeat = liveBeatState.doubleValue,
+            waterfallSpeed = playbackState.waterfallSpeed,
+            handMode = playbackState.handMode,
+            transposeOffset = transposeOffset,
+            sustainPedalDown = playbackState.sustainPedal || playbackState.fullPedalPiece
+        )
 
-        LaunchedEffect(keys, viewMode) {
-            if (pointerToMidi.isNotEmpty()) {
-                val held = pointerToMidi.values.distinct()
-                pointerToMidi.clear()
-                held.forEach { playbackEngine.triggerManualKeyUp(it) }
-            }
-        }
-
-        DisposableEffect(Unit) {
-            onDispose {
-                val remaining = pointerToMidi.values.distinct()
-                pointerToMidi.clear()
-                remaining.forEach { playbackEngine.triggerManualKeyUp(it) }
-            }
-        }
-
-        Canvas(
+        Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .testTag("virtual_hands_stage_canvas")
-                .pointerInput(keys, viewMode, cameraPitchDeg, showWaterfall) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            for (change in event.changes) {
-                                val pid = change.id
-                                val oldMidi = pointerToMidi[pid]
-                                if (change.pressed) {
-                                    val hit = hitTestPerspectiveKeyboard(
-                                        keys = keys,
-                                        sx = change.position.x,
-                                        sy = change.position.y,
-                                        width = size.width.toFloat(),
-                                        height = size.height.toFloat(),
-                                        viewMode = viewMode,
-                                        cameraPitchDeg = cameraPitchDeg,
-                                        showWaterfall = showWaterfall
-                                    )
-                                    if (hit != oldMidi) {
-                                        if (oldMidi != null) {
-                                            pointerToMidi.remove(pid)
-                                            if (oldMidi !in pointerToMidi.values) {
-                                                playbackEngine.triggerManualKeyUp(oldMidi)
-                                            }
-                                        }
-                                        if (hit != null) {
-                                            val alreadyHeld = hit in pointerToMidi.values
-                                            pointerToMidi[pid] = hit
-                                            if (!alreadyHeld) {
-                                                playbackEngine.triggerManualKeyDown(hit)
-                                            }
-                                        }
-                                    }
-                                } else if (oldMidi != null) {
-                                    pointerToMidi.remove(pid)
-                                    if (oldMidi !in pointerToMidi.values) {
-                                        playbackEngine.triggerManualKeyUp(oldMidi)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
         ) {
-            @Suppress("UNUSED_EXPRESSION")
-            animTickState.longValue
-            val liveBeat = liveBeatState.doubleValue
-            val st = latestState
-            drawRealisticPianoAndHandsStage(
-                keys = keys,
-                keyMap = keyMap,
-                activeMidiHands = st.activeMidiHands,
-                manualMidiKeys = st.manualMidiKeys,
-                nextLeftMidis = frameHolder.nextLeftMidis,
-                nextRightMidis = frameHolder.nextRightMidis,
-                leftPose = leftPose,
-                rightPose = rightPose,
-                leftFingerMidis = frameHolder.leftFingerMidis,
-                rightFingerMidis = frameHolder.rightFingerMidis,
-                handRig = handRig,
-                viewMode = viewMode,
-                cameraPitchDeg = cameraPitchDeg,
-                skinPreset = skinPreset,
-                showFingerNumbers = showFingerNumbers,
-                showKeyNames = true,
-                textMeasurer = textMeasurer,
-                showWaterfall = showWaterfall,
-                waterfallEvents = events,
-                measureTimelines = measureTimelines,
-                currentBeat = liveBeat,
-                waterfallSpeed = st.waterfallSpeed,
-                handMode = st.handMode,
-                transposeOffset = transposeOffset,
-                sustainPedalDown = st.sustainPedal || st.fullPedalPiece
+            OpenGl3DPianoHandsView(
+                renderState = glRenderState,
+                onManualKeyDown = { midi -> playbackEngine.triggerManualKeyDown(midi) },
+                onManualKeyUp = { midi -> playbackEngine.triggerManualKeyUp(midi) },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("virtual_hands_stage_canvas")
             )
+
+            // Crisp live finger HUD overlay when enabled
+            if (showFingerNumbers && (frameHolder.leftFingerMidis.isNotEmpty() || frameHolder.rightFingerMidis.isNotEmpty())) {
+                Surface(
+                    color = c.surface.copy(alpha = 0.86f),
+                    border = BorderStroke(0.8.dp, c.border),
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(10.dp)
+                ) {
+                    val lhStr = frameHolder.leftFingerMidis.entries.sortedBy { it.key }
+                        .joinToString(" ") { "F${it.key}:${midiNoteName(it.value)}" }
+                    val rhStr = frameHolder.rightFingerMidis.entries.sortedBy { it.key }
+                        .joinToString(" ") { "F${it.key}:${midiNoteName(it.value)}" }
+                    Text(
+                        text = listOfNotNull(
+                            lhStr.takeIf { it.isNotEmpty() }?.let { "LH [$it]" },
+                            rhStr.takeIf { it.isNotEmpty() }?.let { "RH [$it]" }
+                        ).joinToString("  ·  "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = c.secondary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
         }
 
-        // Sleek Obsidian & Brushed Brass Bottom Transport Bar
+        // Commercial Console Transport Bar
         Surface(
-            color = StudioGlassTint,
+            color = c.glassTint,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                HorizontalDivider(thickness = 0.7.dp, color = StudioHairlineGold.copy(alpha = 0.45f))
+                HorizontalDivider(thickness = 0.7.dp, color = c.border.copy(alpha = 0.75f))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -490,11 +465,12 @@ fun VirtualHandsScreen(
                             playbackEngine.seekToBeat(prev?.startBeatGlobal ?: 0.0)
                         },
                         colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = StudioSurfaceElevated,
-                            contentColor = StudioTextPrimary
+                            containerColor = c.surfaceElevated,
+                            contentColor = c.textPrimary
                         ),
-                        shape = RoundedCornerShape(50),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        border = BorderStroke(0.8.dp, c.border),
+                        shape = RoundedCornerShape(6.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("hands_prev_note")
@@ -508,8 +484,8 @@ fun VirtualHandsScreen(
                         FilledTonalIconButton(
                             onClick = { playbackEngine.rewind() },
                             colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = StudioSurfaceElevated,
-                                contentColor = StudioTextPrimary
+                                containerColor = c.surfaceElevated,
+                                contentColor = c.textPrimary
                             ),
                             modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
@@ -518,8 +494,8 @@ fun VirtualHandsScreen(
                         FilledIconButton(
                             onClick = { playbackEngine.togglePlayPause() },
                             colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = ChampagneGold,
-                                contentColor = StudioBg
+                                containerColor = c.primary,
+                                contentColor = c.onPrimary
                             ),
                             modifier = Modifier
                                 .size(48.dp)
@@ -540,11 +516,12 @@ fun VirtualHandsScreen(
                             if (next != null) playbackEngine.seekToBeat(next.startBeatGlobal)
                         },
                         colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = StudioSurfaceElevated,
-                            contentColor = StudioTextPrimary
+                            containerColor = c.surfaceElevated,
+                            contentColor = c.textPrimary
                         ),
-                        shape = RoundedCornerShape(50),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        border = BorderStroke(0.8.dp, c.border),
+                        shape = RoundedCornerShape(6.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("hands_next_note")
@@ -561,33 +538,43 @@ fun VirtualHandsScreen(
     if (showSettingsSheet) {
         ModalBottomSheet(
             onDismissRequest = { showSettingsSheet = false },
-            containerColor = StudioSurface,
-            contentColor = StudioTextPrimary,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            dragHandle = { BottomSheetDefaults.DragHandle(color = StudioBorder) }
+            containerColor = c.surface,
+            contentColor = c.textPrimary,
+            shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
+            dragHandle = { BottomSheetDefaults.DragHandle(color = c.border) }
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = 18.dp)
                     .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "Hands & Stage Settings",
+                    text = "3D Virtual Hands & Stage Rig",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = StudioTextPrimary
+                    color = c.textPrimary
                 )
 
-                SettingsSectionCard(title = "Stage & Camera") {
+                GuiAndHandAppearanceSection(
+                    guiMode = guiMode,
+                    onGuiModeChange = onGuiModeChange,
+                    handSkinPreset = handSkinPreset,
+                    onHandSkinChange = onHandSkinChange,
+                    stageSettings = stageSettings,
+                    onStageSettingsChange = onStageSettingsChange,
+                    onPickCustomBackground = onPickCustomBackground
+                )
+
+                SettingsSectionCard(title = "3D Camera & Stage") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Falling Note Waterfall", style = MaterialTheme.typography.bodyMedium, color = StudioTextPrimary)
+                        Text("3D Waterfall Guides", style = MaterialTheme.typography.bodyMedium, color = c.textPrimary)
                         Switch(
                             checked = showWaterfall,
                             onCheckedChange = { showWaterfall = it },
@@ -600,7 +587,7 @@ fun VirtualHandsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("1–5 Finger Numbers", style = MaterialTheme.typography.bodyMedium, color = StudioTextPrimary)
+                        Text("Live Finger HUD (1–5)", style = MaterialTheme.typography.bodyMedium, color = c.textPrimary)
                         Switch(
                             checked = showFingerNumbers,
                             onCheckedChange = { showFingerNumbers = it }
@@ -612,7 +599,7 @@ fun VirtualHandsScreen(
                             FilterChip(
                                 selected = viewMode == mode,
                                 onClick = { viewMode = mode },
-                                shape = RoundedCornerShape(50),
+                                shape = RoundedCornerShape(6.dp),
                                 label = { Text(mode.label, style = MaterialTheme.typography.labelSmall) },
                                 modifier = Modifier.testTag("hands_mode_${mode.name.lowercase()}")
                             )
@@ -628,7 +615,8 @@ fun VirtualHandsScreen(
                             Text(
                                 text = "Pitch ${cameraPitchDeg.toInt()}°",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = StudioTextSecondary
+                                color = c.textSecondary,
+                                modifier = Modifier.width(68.dp)
                             )
                             Slider(
                                 value = cameraPitchDeg,
@@ -639,32 +627,68 @@ fun VirtualHandsScreen(
                                     .height(26.dp)
                                     .testTag("hands_camera_angle_slider"),
                                 colors = SliderDefaults.colors(
-                                    thumbColor = MuseBlueBright,
-                                    activeTrackColor = MuseBlue
+                                    thumbColor = c.secondary,
+                                    activeTrackColor = c.secondary
+                                )
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Orbit ${cameraYawDeg.toInt()}°",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = c.textSecondary,
+                                modifier = Modifier.width(68.dp)
+                            )
+                            Slider(
+                                value = cameraYawDeg,
+                                onValueChange = { cameraYawDeg = it },
+                                valueRange = -32f..32f,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(26.dp)
+                                    .testTag("hands_camera_yaw_slider"),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = c.secondary,
+                                    activeTrackColor = c.secondary
+                                )
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Zoom ${"%.1f".format(cameraZoom)}x",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = c.textSecondary,
+                                modifier = Modifier.width(68.dp)
+                            )
+                            Slider(
+                                value = cameraZoom,
+                                onValueChange = { cameraZoom = it },
+                                valueRange = 0.75f..1.45f,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(26.dp)
+                                    .testTag("hands_camera_zoom_slider"),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = c.secondary,
+                                    activeTrackColor = c.secondary
                                 )
                             )
                         }
                     }
                 }
 
-                SettingsSectionCard(title = "Hand Style & Keyboard") {
-                    Text("Hand Finish", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondary)
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        HandSkinPreset.entries.forEach { preset ->
-                            FilterChip(
-                                selected = skinPreset == preset,
-                                onClick = { skinPreset = preset },
-                                shape = RoundedCornerShape(50),
-                                label = { Text(preset.label, style = MaterialTheme.typography.labelSmall) },
-                                modifier = Modifier.testTag("hands_skin_${preset.name.lowercase()}")
-                            )
-                        }
-                    }
-
-                    Text("Keyboard Range", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondary)
+                SettingsSectionCard(title = "Keyboard & Playback") {
+                    Text("Keyboard Range", style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -673,13 +697,13 @@ fun VirtualHandsScreen(
                             FilterChip(
                                 selected = rangePreset == rp,
                                 onClick = { rangePreset = rp },
-                                shape = RoundedCornerShape(50),
+                                shape = RoundedCornerShape(6.dp),
                                 label = { Text(rp.label, style = MaterialTheme.typography.labelSmall) }
                             )
                         }
                     }
 
-                    Text("Hand Mode & Speed", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondary)
+                    Text("Hand Mode & Speed", style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -688,7 +712,7 @@ fun VirtualHandsScreen(
                             FilterChip(
                                 selected = playbackState.handMode == mode,
                                 onClick = { playbackEngine.setHandMode(mode) },
-                                shape = RoundedCornerShape(50),
+                                shape = RoundedCornerShape(6.dp),
                                 label = {
                                     Text(
                                         when (mode) {
@@ -705,7 +729,7 @@ fun VirtualHandsScreen(
                             FilterChip(
                                 selected = abs(playbackState.speedMultiplier - spd) < 0.02f,
                                 onClick = { playbackEngine.setSpeed(spd) },
-                                shape = RoundedCornerShape(50),
+                                shape = RoundedCornerShape(6.dp),
                                 label = { Text("${(spd * 100).toInt()}%", style = MaterialTheme.typography.labelSmall) }
                             )
                         }
@@ -737,11 +761,12 @@ private fun HandLiveNotePill(
     accent: Color,
     modifier: Modifier = Modifier
 ) {
+    val c = StudioTheme.colors
     Surface(
         modifier = modifier,
-        color = StudioSurfaceElevated,
-        border = BorderStroke(0.8.dp, accent.copy(alpha = 0.40f)),
-        shape = RoundedCornerShape(50)
+        color = c.surfaceElevated,
+        border = BorderStroke(0.9.dp, accent.copy(alpha = 0.55f)),
+        shape = RoundedCornerShape(6.dp)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -758,7 +783,7 @@ private fun HandLiveNotePill(
             Text(
                 text = notes,
                 style = MaterialTheme.typography.labelMedium,
-                color = StudioTextPrimary,
+                color = c.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

@@ -1206,7 +1206,153 @@ class MusicEngineTest {
         assertEquals(2, rhReal.size)
         assertEquals("Both notes of 2nd interval must share the same beat", rhReal[0].startBeatInMeasure, rhReal[1].startBeatInMeasure, 0.001)
     }
+
+    @Test
+    fun `gui modes and redesigned 3d and noel hand presets expose correct defaults and styling flags`() {
+        val defaultGui = com.example.ui.theme.AppGuiMode.entries.first()
+        assertEquals(com.example.ui.theme.AppGuiMode.LUXURY_NOIR, defaultGui)
+        assertFalse(com.example.ui.theme.LuxuryNoirPalette.isLight)
+        assertTrue(com.example.ui.theme.FallingNotePalette.isLight)
+
+        val defaultHand = com.example.ui.hands.HandSkinPreset.entries.first()
+        assertEquals(com.example.ui.hands.HandSkinPreset.STUDIO_3D, defaultHand)
+        assertTrue(com.example.ui.hands.HandSkinPreset.STUDIO_3D.is3DSculpted)
+        assertFalse(com.example.ui.hands.HandSkinPreset.STUDIO_3D.santaCuff)
+
+        assertTrue(com.example.ui.hands.HandSkinPreset.NOEL_FESTIVE.santaCuff)
+        assertTrue(com.example.ui.hands.HandSkinPreset.NOIR_SILK.noirCuff)
+        assertTrue(com.example.ui.hands.HandSkinPreset.CRYSTAL_3D.is3DSculpted)
+    }
+
+    @Test
+    fun `hand 3d kinematics computes finite 3-joint IK chains and dips pressed fingertips to keybed`() {
+        val keys = PianoKeyboardGeometry.buildKeys(
+            KeyboardRangePreset.COMPACT_49.minMidi,
+            KeyboardRangePreset.COMPACT_49.maxMidi
+        )
+        val keyMap = keys.associateBy { it.midi }
+        val pose = com.example.ui.hands.SmoothedHandPose(64f)
+        repeat(15) {
+            com.example.ui.hands.updateSmoothedHandPose(
+                pose = pose,
+                hand = Hand.RIGHT,
+                targetCenterMidi = 64,
+                pressedFingerToMidi = mapOf(1 to 60, 3 to 64),
+                keyMap = keyMap,
+                minMidi = KeyboardRangePreset.COMPACT_49.minMidi,
+                maxMidi = KeyboardRangePreset.COMPACT_49.maxMidi,
+                dtSec = 0.02f
+            )
+        }
+        val skeleton = com.example.ui.hands.Hand3DKinematics.solveHandSkeleton(
+            hand = Hand.RIGHT,
+            pose = pose,
+            pressedFingerToMidi = mapOf(1 to 60, 3 to 64),
+            keys = keys,
+            keyMap = keyMap
+        )
+        assertEquals(5, skeleton.fingers.size)
+        val thumb = skeleton.fingers[1]!!
+        val fifth = skeleton.fingers[5]!!
+        assertTrue(thumb.isPressed)
+        assertFalse(fifth.isPressed)
+        assertTrue("Pressed fingertip should strike closer to keybed than hovered finger", thumb.tip.y < fifth.tip.y)
+        skeleton.fingers.values.forEach { chain ->
+            assertTrue(chain.mcp.x.isFinite() && chain.pip.y.isFinite() && chain.dip.z.isFinite() && chain.tip.y.isFinite())
+        }
+    }
+
+    @Test
+    fun `omr persists accidentals across same bar, supports double sharps, and preserves uncertain flags`() {
+        val rawM1 = com.example.music.omr.RawOmrMeasure(
+            notes = listOf(
+                // Beat 0: F#4 (diatonic 24 = F4) with double sharp (+2)
+                com.example.music.omr.RawOmrNote(
+                    xCenter = 120f, yCenter = 140f, diatonicIndex = 24, hand = Hand.RIGHT,
+                    isHollow = false, hasStem = true, detectedAlter = 2, confidence = 0.96f, isUncertain = false
+                ),
+                // Later in the same bar on same F4 line without explicit accidental -> carries +2 from bar state!
+                com.example.music.omr.RawOmrNote(
+                    xCenter = 240f, yCenter = 140f, diatonicIndex = 24, hand = Hand.RIGHT,
+                    isHollow = false, hasStem = true, detectedAlter = null, confidence = 0.55f, isUncertain = true
+                )
+            ),
+            xStart = 80,
+            xEnd = 360,
+            staffSpace = 14f,
+            keyFifthsHint = 0,
+            timeSigHint = TimeSignature(4, 4)
+        )
+        val (doc, _) = com.example.music.omr.SheetOmrAnalyzer.buildScoreDocument(
+            rawMeasures = listOf(rawM1),
+            title = "OMR_Persistence_Test",
+            sourceLabel = "Test"
+        )
+        val rh = doc.measures[0].notes.filter { it.hand == Hand.RIGHT && !it.isRest }.sortedBy { it.startBeatInMeasure }
+        assertEquals(2, rh.size)
+        assertEquals(Accidental.DOUBLE_SHARP, rh[0].accidental)
+        assertEquals(2, rh[0].pitch?.alter)
+        assertEquals("Bar accidental carry must preserve alter=2 on repeated step in measure", 2, rh[1].pitch?.alter)
+        assertTrue("Uncertain flag must be preserved instead of silent guess", rh[1].isUncertain)
+        assertTrue(rh[1].confidence < 0.7f)
+    }
+
+    @Test
+    fun `stereo stem separator isolates center vocals and stereo piano accompaniment`() {
+        val sr = 22050
+        val len = sr / 2 // 0.5s
+        val left = FloatArray(len)
+        val right = FloatArray(len)
+        for (i in 0 until len) {
+            val t = i.toDouble() / sr
+            val centerVocal = (0.35 * kotlin.math.sin(2.0 * Math.PI * 520.0 * t)).toFloat()
+            val sidePiano = (0.30 * kotlin.math.sin(2.0 * Math.PI * 1100.0 * t)).toFloat()
+            left[i] = centerVocal + sidePiano
+            right[i] = centerVocal - sidePiano
+        }
+        val stems = com.example.music.audio.StereoStemDsp.separateStereoPcm(left, right, sr)
+        assertTrue(stems.containsKey(com.example.ai.StemType.VOCALS))
+        assertTrue(stems.containsKey(com.example.ai.StemType.PIANO))
+        assertTrue(stems.containsKey(com.example.ai.StemType.BASS))
+        assertTrue(stems.containsKey(com.example.ai.StemType.DRUMS))
+
+        val vocalL = stems[com.example.ai.StemType.VOCALS]!!.first
+        val pianoL = stems[com.example.ai.StemType.PIANO]!!.first
+        val vocalPeak = vocalL.maxOf { kotlin.math.abs(it) }
+        val pianoPeak = pianoL.maxOf { kotlin.math.abs(it) }
+        assertTrue("Expected audible separated vocal stem ($vocalPeak)", vocalPeak > 0.10f)
+        assertTrue("Expected audible separated piano stem ($pianoPeak)", pianoPeak > 0.10f)
+    }
+
+    @Test
+    fun `auto arrangement engine tags AI arrangement provenance and generates playable LH accompaniment`() {
+        val melodyOnly = ScoreDocument(
+            id = "melody_src",
+            title = "Melody Sketch",
+            composer = "Composer",
+            keySignature = KeySignature(0, "major"),
+            timeSignature = TimeSignature(4, 4),
+            measures = listOf(
+                ScoreMeasure(
+                    1,
+                    listOf(
+                        ScoreNote("m1_1", Pitch('C', 0, 5), false, Hand.RIGHT, 1, 1, 0.0, 1.0, NoteType.QUARTER),
+                        ScoreNote("m1_2", Pitch('E', 0, 5), false, Hand.RIGHT, 1, 1, 1.0, 1.0, NoteType.QUARTER),
+                        ScoreNote("m1_3", Pitch('G', 0, 5), false, Hand.RIGHT, 1, 1, 2.0, 2.0, NoteType.HALF)
+                    )
+                )
+            )
+        )
+        val arranged = com.example.music.arrangement.ScoreArrangementEngine.generateLhRhArrangement(melodyOnly)
+        assertTrue(arranged.isAiArrangement)
+        assertTrue(arranged.sourceProvenance.contains("AI Arrangement", ignoreCase = true))
+        val rhCount = arranged.playbackEvents.count { it.hand == Hand.RIGHT }
+        val lhCount = arranged.playbackEvents.count { it.hand == Hand.LEFT }
+        assertTrue("Expected preserved RH melody ($rhCount)", rhCount >= 3)
+        assertTrue("Expected generated LH piano pattern ($lhCount)", lhCount >= 4)
+    }
 }
+
 
 
 

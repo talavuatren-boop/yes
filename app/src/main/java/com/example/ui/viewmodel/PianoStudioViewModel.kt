@@ -1,6 +1,7 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.content.Context
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
@@ -10,10 +11,19 @@ import android.provider.OpenableColumns
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.account.AuthSessionState
+import com.example.account.CloudAccountRepository
+import com.example.account.GoogleAuthHelper
+import com.example.account.SubscriptionTier
+import com.example.account.UserCloudProfile
+import com.example.account.UserCloudScore
 import com.example.ai.AiTranscriptionUiState
 import com.example.ai.LocalPianoAiEngine
+import com.example.ai.SeparatedStemResult
 import com.example.ai.SheetConversionUiState
+import com.example.ai.StemType
 import com.example.ai.TranscriptionEngineMode
+import com.example.ai.VerificationIssue
 import com.example.audio.HandPlaybackMode
 import com.example.audio.MidiInputController
 import com.example.audio.PianoAudioEngine
@@ -30,9 +40,19 @@ import com.example.data.repository.OnlineSheetRepository
 import com.example.data.repository.ScoreRepository
 import com.example.music.midi.MidiCodec
 import com.example.music.model.*
+import com.example.music.xml.MusicXmlParser
 import com.example.music.xml.MusicXmlSerializer
+import com.example.ui.components.ParticleStyle
+import com.example.ui.components.StageAppearanceSettings
+import com.example.ui.components.StageBackgroundPreset
+import com.example.ui.hands.HandSkinPreset
+import com.example.ui.theme.AppGuiMode
+import com.example.ui.theme.ThemeAdaptationMode
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.*
@@ -145,9 +165,83 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
     private val _engineMode = MutableStateFlow(TranscriptionEngineMode.ON_DEVICE_STUDIO_AI)
     val engineMode: StateFlow<TranscriptionEngineMode> = _engineMode.asStateFlow()
 
+    private val studioPrefs by lazy {
+        application.getSharedPreferences("piano_studio_appearance_prefs", Context.MODE_PRIVATE)
+    }
+
+    private val _guiMode = MutableStateFlow(
+        runCatching {
+            val saved = studioPrefs.getString("app_gui_mode", AppGuiMode.LUXURY_NOIR.name)
+            AppGuiMode.valueOf(saved ?: AppGuiMode.LUXURY_NOIR.name)
+        }.getOrDefault(AppGuiMode.LUXURY_NOIR)
+    )
+    val guiMode: StateFlow<AppGuiMode> = _guiMode.asStateFlow()
+
+    private val _handSkinPreset = MutableStateFlow(
+        runCatching {
+            val saved = studioPrefs.getString("hand_skin_preset", HandSkinPreset.STUDIO_3D.name)
+            HandSkinPreset.valueOf(saved ?: HandSkinPreset.STUDIO_3D.name)
+        }.getOrDefault(HandSkinPreset.STUDIO_3D)
+    )
+    val handSkinPreset: StateFlow<HandSkinPreset> = _handSkinPreset.asStateFlow()
+
+    private val cloudRepository = CloudAccountRepository(application)
+
+    private val _authUid = MutableStateFlow<String?>(Firebase.auth.currentUser?.uid)
+    private val _authSession = MutableStateFlow<AuthSessionState>(currentFirebaseSessionState())
+    val authSession: StateFlow<AuthSessionState> = _authSession.asStateFlow()
+
+    private val _authBusy = MutableStateFlow(false)
+    val authBusy: StateFlow<Boolean> = _authBusy.asStateFlow()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val userCloudProfile: StateFlow<UserCloudProfile?> = _authUid
+        .flatMapLatest { uid -> cloudRepository.observeProfile(uid) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val cloudScores: StateFlow<List<UserCloudScore>> = _authUid
+        .flatMapLatest { uid -> cloudRepository.observeCloudScores(uid) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _localTier = MutableStateFlow(
+        SubscriptionTier.fromCode(studioPrefs.getString("local_subscription_tier", SubscriptionTier.FREE.code))
+    )
+    val activeTier: StateFlow<SubscriptionTier> = combine(userCloudProfile, _localTier) { profile, localTier ->
+        if (profile != null) SubscriptionTier.fromCode(profile.subscriptionTier) else localTier
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), _localTier.value)
+
+    private val _localMonthlyAiRuns = MutableStateFlow(studioPrefs.getInt("local_monthly_ai_runs", 0))
+    val monthlyAiUsageCount: StateFlow<Int> = combine(userCloudProfile, _localMonthlyAiRuns) { profile, localRuns ->
+        profile?.monthlyAiTranscriptions ?: localRuns
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), _localMonthlyAiRuns.value)
+
+    private val _stageAppearanceSettings = MutableStateFlow(loadStageAppearanceSettings())
+    val stageAppearanceSettings: StateFlow<StageAppearanceSettings> = _stageAppearanceSettings.asStateFlow()
+
+    private val _separatedStems = MutableStateFlow<List<SeparatedStemResult>>(emptyList())
+    val separatedStems: StateFlow<List<SeparatedStemResult>> = _separatedStems.asStateFlow()
+
+    private val _isSeparatingStems = MutableStateFlow(false)
+    val isSeparatingStems: StateFlow<Boolean> = _isSeparatingStems.asStateFlow()
+
+    private val _playingStemType = MutableStateFlow<StemType?>(null)
+    val playingStemType: StateFlow<StemType?> = _playingStemType.asStateFlow()
+
+    val uncertainIssues: StateFlow<List<VerificationIssue>> = _activeContent
+        .map { content ->
+            if (content is LoadedScoreContent.Notation) {
+                localAiEngine.listUncertainNotes(content.score)
+            } else {
+                emptyList()
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     private var lastMediaUriForRetry: Uri? = null
     private var transcriptionJob: Job? = null
     private var sheetConversionJob: Job? = null
+    private var stemSeparationJob: Job? = null
 
     private val _onlineCatalog = MutableStateFlow(
         OnlineCatalogState(items = onlineRepository.getReadyCatalog())
@@ -155,6 +249,7 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
     val onlineCatalog: StateFlow<OnlineCatalogState> = _onlineCatalog.asStateFlow()
 
     private var previewPlayer: MediaPlayer? = null
+    private var stemPlayer: MediaPlayer? = null
 
     init {
         sampleBank.startLoadingAsync(viewModelScope)
@@ -168,6 +263,236 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
             }
         }
         refreshOnlineCatalog()
+        viewModelScope.launch {
+            val u = Firebase.auth.currentUser
+            if (u != null) {
+                _authUid.value = u.uid
+                _authSession.value = currentFirebaseSessionState()
+                cloudRepository.ensureUserProfile(
+                    email = u.email.orEmpty(),
+                    displayName = u.displayName.orEmpty(),
+                    guiMode = _guiMode.value.name,
+                    handSkin = _handSkinPreset.value.name
+                )
+            }
+        }
+    }
+
+    private fun currentFirebaseSessionState(): AuthSessionState {
+        val u = Firebase.auth.currentUser ?: return AuthSessionState.Guest
+        return AuthSessionState.SignedIn(
+            uid = u.uid,
+            email = u.email.orEmpty(),
+            displayName = u.displayName?.takeIf { it.isNotBlank() } ?: u.email?.substringBefore('@') ?: "Pianist",
+            photoUrl = u.photoUrl?.toString()
+        )
+    }
+
+    private fun loadStageAppearanceSettings(): StageAppearanceSettings {
+        val adapt = runCatching {
+            ThemeAdaptationMode.valueOf(
+                studioPrefs.getString("theme_adaptation_mode", ThemeAdaptationMode.DARK.name) ?: ThemeAdaptationMode.DARK.name
+            )
+        }.getOrDefault(ThemeAdaptationMode.DARK)
+        val preset = runCatching {
+            StageBackgroundPreset.valueOf(
+                studioPrefs.getString("stage_bg_preset", StageBackgroundPreset.NONE.name) ?: StageBackgroundPreset.NONE.name
+            )
+        }.getOrDefault(StageBackgroundPreset.NONE)
+        val particleStyle = runCatching {
+            ParticleStyle.valueOf(
+                studioPrefs.getString("stage_particle_style", ParticleStyle.GOLD_DUST.name) ?: ParticleStyle.GOLD_DUST.name
+            )
+        }.getOrDefault(ParticleStyle.GOLD_DUST)
+        return StageAppearanceSettings(
+            themeAdaptationMode = adapt,
+            waterfallRequireLandscape = studioPrefs.getBoolean("waterfall_require_landscape", false),
+            backgroundPreset = preset,
+            customBackgroundUri = studioPrefs.getString("stage_custom_bg_uri", null),
+            backgroundBlurDp = studioPrefs.getFloat("stage_bg_blur_dp", 8f),
+            backgroundClarity = studioPrefs.getFloat("stage_bg_clarity", 0.72f),
+            particlesEnabled = studioPrefs.getBoolean("stage_particles_enabled", true),
+            particleStyle = particleStyle
+        )
+    }
+
+    fun updateStageAppearance(settings: StageAppearanceSettings) {
+        _stageAppearanceSettings.value = settings
+        studioPrefs.edit()
+            .putString("theme_adaptation_mode", settings.themeAdaptationMode.name)
+            .putBoolean("waterfall_require_landscape", settings.waterfallRequireLandscape)
+            .putString("stage_bg_preset", settings.backgroundPreset.name)
+            .putString("stage_custom_bg_uri", settings.customBackgroundUri)
+            .putFloat("stage_bg_blur_dp", settings.backgroundBlurDp)
+            .putFloat("stage_bg_clarity", settings.backgroundClarity)
+            .putBoolean("stage_particles_enabled", settings.particlesEnabled)
+            .putString("stage_particle_style", settings.particleStyle.name)
+            .apply()
+    }
+
+    fun setCustomStageBackgroundUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val app = getApplication<Application>()
+                val dest = File(app.filesDir, "stage_backdrop.jpg")
+                app.contentResolver.openInputStream(uri)?.use { input ->
+                    dest.outputStream().use { out -> input.copyTo(out) }
+                } ?: error("Cannot read selected image")
+                val localUri = Uri.fromFile(dest).toString()
+                updateStageAppearance(
+                    _stageAppearanceSettings.value.copy(
+                        backgroundPreset = StageBackgroundPreset.CUSTOM_PHOTO,
+                        customBackgroundUri = localUri
+                    )
+                )
+                _statusMessage.value = "Updated custom stage background."
+            }.onFailure {
+                _statusMessage.value = "Could not load custom background image: ${it.message}"
+            }
+        }
+    }
+
+    fun attemptSilentSignInIfNeeded(context: Context) {
+        if (Firebase.auth.currentUser != null || studioPrefs.getBoolean("guest_mode_selected", false)) return
+        viewModelScope.launch {
+            val res = GoogleAuthHelper.attemptSilentGoogleSignIn(context).getOrNull()
+            val u = res?.user ?: Firebase.auth.currentUser
+            if (u != null) {
+                _authUid.value = u.uid
+                _authSession.value = currentFirebaseSessionState()
+                cloudRepository.ensureUserProfile(
+                    email = u.email.orEmpty(),
+                    displayName = u.displayName.orEmpty(),
+                    guiMode = _guiMode.value.name,
+                    handSkin = _handSkinPreset.value.name
+                )
+            }
+        }
+    }
+
+    fun signInWithGoogle(context: Context) {
+        if (_authBusy.value) return
+        viewModelScope.launch {
+            _authBusy.value = true
+            try {
+                val res = GoogleAuthHelper.signInWithGoogle(context)
+                res.onSuccess {
+                    studioPrefs.edit().putBoolean("guest_mode_selected", false).apply()
+                    val u = Firebase.auth.currentUser
+                    _authUid.value = u?.uid
+                    _authSession.value = currentFirebaseSessionState()
+                    if (u != null) {
+                        cloudRepository.ensureUserProfile(
+                            email = u.email.orEmpty(),
+                            displayName = u.displayName.orEmpty(),
+                            guiMode = _guiMode.value.name,
+                            handSkin = _handSkinPreset.value.name
+                        )
+                    }
+                    _statusMessage.value = "Signed in as ${u?.displayName ?: u?.email ?: "Google Pianist"}."
+                }.onFailure { err ->
+                    _statusMessage.value = err.message ?: "Google Sign-In could not be completed."
+                }
+            } finally {
+                _authBusy.value = false
+            }
+        }
+    }
+
+    fun continueAsGuest() {
+        studioPrefs.edit().putBoolean("guest_mode_selected", true).apply()
+        _statusMessage.value = "Guest mode active · Local studio features ready."
+    }
+
+    fun signOut(context: Context) {
+        if (_authBusy.value) return
+        viewModelScope.launch {
+            _authBusy.value = true
+            try {
+                GoogleAuthHelper.signOut(context)
+                studioPrefs.edit().putBoolean("guest_mode_selected", true).apply()
+                _authUid.value = null
+                _authSession.value = AuthSessionState.Guest
+                _statusMessage.value = "Signed out · Switched to Guest mode."
+            } finally {
+                _authBusy.value = false
+            }
+        }
+    }
+
+    fun selectSubscriptionTier(tier: SubscriptionTier) {
+        _localTier.value = tier
+        studioPrefs.edit().putString("local_subscription_tier", tier.code).apply()
+        viewModelScope.launch {
+            if (_authUid.value != null) {
+                cloudRepository.updateSubscriptionTier(tier)
+            }
+            _statusMessage.value = "${tier.displayName} plan active (${tier.aiQuotaLabel})."
+        }
+    }
+
+    fun syncActiveScoreToCloud() {
+        val notation = _activeContent.value as? LoadedScoreContent.Notation ?: run {
+            _statusMessage.value = "Open a notation score before backing up to cloud."
+            return
+        }
+        viewModelScope.launch {
+            val res = cloudRepository.syncScoreToCloud(notation.score)
+            res.onSuccess {
+                _statusMessage.value = "Backed up \"${notation.score.title}\" to Cloud Vault."
+            }.onFailure { err ->
+                _statusMessage.value = err.message ?: "Cloud backup failed."
+            }
+        }
+    }
+
+    fun openCloudScore(cloudScore: UserCloudScore, onOpened: () -> Unit = {}) {
+        viewModelScope.launch {
+            runCatching {
+                val parsed = MusicXmlParser.parseXmlString(
+                    xml = cloudScore.musicXmlContent,
+                    fallbackTitle = cloudScore.title,
+                    scoreId = cloudScore.scoreId.ifBlank { "cloud_${cloudScore.id}" }
+                )
+                val entity = repository.saveEditedScore(parsed)
+                _activeContent.value = LoadedScoreContent.Notation(parsed, entity)
+                playbackEngine.loadScore(parsed)
+                onOpened()
+            }.onFailure {
+                _statusMessage.value = "Could not load cloud score: ${it.message}"
+            }
+        }
+    }
+
+    private fun recordAiTranscriptionUsage() {
+        val next = _localMonthlyAiRuns.value + 1
+        _localMonthlyAiRuns.value = next
+        studioPrefs.edit().putInt("local_monthly_ai_runs", next).apply()
+        viewModelScope.launch {
+            if (_authUid.value != null) {
+                cloudRepository.incrementMonthlyTranscriptions()
+            }
+        }
+    }
+
+    fun setGuiMode(mode: AppGuiMode) {
+        _guiMode.value = mode
+        studioPrefs.edit().putString("app_gui_mode", mode.name).apply()
+        viewModelScope.launch {
+            if (_authUid.value != null) {
+                cloudRepository.updateAppearanceSync(mode.name, _handSkinPreset.value.name)
+            }
+        }
+    }
+
+    fun setHandSkinPreset(preset: HandSkinPreset) {
+        _handSkinPreset.value = preset
+        studioPrefs.edit().putString("hand_skin_preset", preset.name).apply()
+        viewModelScope.launch {
+            if (_authUid.value != null) {
+                cloudRepository.updateAppearanceSync(_guiMode.value.name, preset.name)
+            }
+        }
     }
 
     fun retrySampleDownload() {
@@ -950,6 +1275,7 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
                 playbackEngine.loadScore(scoreDoc)
                 _transcriptionState.value = AiTranscriptionUiState.Success(report, scoreDoc)
                 _pendingSharedMedia.value = null
+                recordAiTranscriptionUsage()
                 _statusMessage.value = "Transcribed \"${scoreDoc.title}\" (${report.detectedKey}, ${report.tempoBpm} BPM)"
             } catch (e: TimeoutCancellationException) {
                 Log.e("PianoStudioViewModel", "Transcription timed out", e)
@@ -969,6 +1295,180 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    fun importMidiToSheet(uri: Uri, onImported: () -> Unit = {}) {
+        val fileName = resolveUriDisplayName(uri) ?: "imported.mid"
+        viewModelScope.launch {
+            try {
+                val bytes = withContext(Dispatchers.IO) {
+                    getApplication<Application>().contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: error("Unable to read selected MIDI file.")
+                }
+                val (doc, report) = withContext(Dispatchers.Default) {
+                    localAiEngine.transcribeMidiToSheet(bytes, fileName)
+                }
+                val savedEntity = repository.saveEditedScore(doc)
+                _activeContent.value = LoadedScoreContent.Notation(doc, savedEntity)
+                playbackEngine.loadScore(doc)
+                _transcriptionState.value = AiTranscriptionUiState.Success(report, doc)
+                recordAiTranscriptionUsage()
+                _statusMessage.value = "Quantized MIDI → Sheet: \"${doc.title}\" (${doc.measures.size} bars)"
+                onImported()
+            } catch (e: Exception) {
+                _statusMessage.value = "MIDI transcription failed: ${e.message}"
+            }
+        }
+    }
+
+    fun separateAudioStems(uri: Uri) {
+        stemSeparationJob?.cancel()
+        stopStemPreview()
+        val fileName = resolveUriDisplayName(uri) ?: "audio_track"
+        stemSeparationJob = viewModelScope.launch {
+            _isSeparatingStems.value = true
+            _transcriptionState.value = AiTranscriptionUiState.PreparingMedia(
+                fileName = fileName,
+                detail = "Decoding stereo audio for Vocal / Piano / Bass / Drums separation..."
+            )
+            try {
+                val stems = localAiEngine.separateStems(uri) { stage, pct ->
+                    _transcriptionState.value = AiTranscriptionUiState.Transcribing(
+                        fileName = fileName,
+                        stageLabel = stage,
+                        streamedChars = pct
+                    )
+                }
+                _separatedStems.value = stems
+                _transcriptionState.value = AiTranscriptionUiState.Idle
+                recordAiTranscriptionUsage()
+                _statusMessage.value = "Separated ${stems.size} playable stereo WAV stems."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _transcriptionState.value = AiTranscriptionUiState.Error(
+                    message = e.localizedMessage ?: "Stem separation failed.",
+                    fileName = fileName
+                )
+            } finally {
+                _isSeparatingStems.value = false
+            }
+        }
+    }
+
+    fun togglePlaySeparatedStem(stem: SeparatedStemResult) {
+        if (_playingStemType.value == stem.stemType) {
+            stopStemPreview()
+            return
+        }
+        stopAudioPreview()
+        stopStemPreview()
+        runCatching {
+            stemPlayer = MediaPlayer().apply {
+                setDataSource(stem.outputFile.absolutePath)
+                setOnCompletionListener { _playingStemType.value = null }
+                setOnErrorListener { mp, _, _ ->
+                    runCatching { mp.release() }
+                    stemPlayer = null
+                    _playingStemType.value = null
+                    true
+                }
+                prepare()
+                start()
+            }
+            _playingStemType.value = stem.stemType
+        }.onFailure {
+            runCatching { stemPlayer?.release() }
+            stemPlayer = null
+            _playingStemType.value = null
+            _statusMessage.value = "Unable to play stem: ${it.message}"
+        }
+    }
+
+    fun stopStemPreview() {
+        runCatching {
+            stemPlayer?.stop()
+            stemPlayer?.release()
+        }
+        stemPlayer = null
+        _playingStemType.value = null
+    }
+
+    fun transcribeSeparatedStem(stem: SeparatedStemResult) {
+        stopStemPreview()
+        transcriptionJob?.cancel()
+        val label = "${stem.stemType.label} Stem"
+        transcriptionJob = viewModelScope.launch {
+            _transcriptionState.value = AiTranscriptionUiState.PreparingMedia(
+                fileName = label,
+                detail = "Transcribing isolated ${stem.stemType.label} WAV stem to piano sheet..."
+            )
+            try {
+                val (scoreDoc, report) = localAiEngine.transcribeLocalAudioFile(stem.outputFile) { stage, pct ->
+                    _transcriptionState.value = AiTranscriptionUiState.Transcribing(
+                        fileName = label,
+                        stageLabel = stage,
+                        streamedChars = pct
+                    )
+                }
+                val tagged = scoreDoc.copy(sourceProvenance = "Original · ${stem.stemType.label} Stem AI")
+                val savedEntity = repository.saveEditedScore(tagged)
+                _activeContent.value = LoadedScoreContent.Notation(tagged, savedEntity)
+                playbackEngine.loadScore(tagged)
+                _transcriptionState.value = AiTranscriptionUiState.Success(report, tagged)
+                _statusMessage.value = "Transcribed ${stem.stemType.label} stem → \"${tagged.title}\""
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _transcriptionState.value = AiTranscriptionUiState.Error(
+                    message = e.localizedMessage ?: "Failed to transcribe stem.",
+                    fileName = label
+                )
+            }
+        }
+    }
+
+    fun generateAutoArrangement() {
+        val current = _activeContent.value as? LoadedScoreContent.Notation ?: run {
+            _statusMessage.value = "Open a notation score first to generate an AI LH/RH arrangement."
+            return
+        }
+        viewModelScope.launch {
+            val arrangedBase = withContext(Dispatchers.Default) {
+                localAiEngine.createAutoArrangement(current.score)
+            }
+            val arranged = arrangedBase.copy(
+                id = "${current.score.id.take(24)}_ai_${UUID.randomUUID().toString().take(5)}",
+                title = "${current.score.title} (AI Arrangement)",
+                isAiArrangement = true,
+                sourceProvenance = "AI Arrangement · LH/RH"
+            )
+            val savedEntity = repository.saveEditedScore(arranged)
+            _activeContent.value = LoadedScoreContent.Notation(arranged, savedEntity)
+            playbackEngine.loadScore(arranged)
+            val report = withContext(Dispatchers.Default) { localAiEngine.analyzeScore(arranged) }
+            _transcriptionState.value = AiTranscriptionUiState.Success(report, arranged)
+            _statusMessage.value = "Created distinct AI LH/RH Arrangement: \"${arranged.title}\""
+        }
+    }
+
+    fun confirmUncertainNote(measureNumber: Int, noteId: String, keepNote: Boolean) {
+        val measureIndex = measureNumber - 1
+        if (!keepNote) {
+            deleteNoteFromMeasure(measureIndex, noteId)
+            _statusMessage.value = "Removed uncertain note in M.$measureNumber."
+        } else {
+            updateActiveNotation { doc ->
+                val measures = doc.measures.toMutableList()
+                val m = measures.getOrNull(measureIndex) ?: return@updateActiveNotation doc
+                val updated = m.notes.map { n ->
+                    if (n.id == noteId) n.copy(isUncertain = false, confidence = 1.0f) else n
+                }
+                measures[measureIndex] = m.copy(notes = updated)
+                doc.copy(measures = measures)
+            }
+            _statusMessage.value = "Confirmed note pitch in M.$measureNumber."
+        }
+    }
+
     private fun resolveUriDisplayName(uri: Uri): String? {
         val app = getApplication<Application>()
         if (uri.scheme == "content") {
@@ -985,6 +1485,7 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
     override fun onCleared() {
         super.onCleared()
         stopAudioPreview()
+        stopStemPreview()
         midiInputController.stop()
         playbackEngine.release()
     }

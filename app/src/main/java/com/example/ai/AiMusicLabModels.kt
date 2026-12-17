@@ -43,7 +43,8 @@ data class VerificationIssue(
     val beatPosition: Double,
     val issueType: String,
     val confidence: Float,
-    val detail: String
+    val detail: String,
+    val noteId: String = ""
 )
 
 data class AiModuleCapability(

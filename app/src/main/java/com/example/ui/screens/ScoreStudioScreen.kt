@@ -33,12 +33,16 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ai.SheetConversionUiState
 import com.example.ai.TranscriptionEngineMode
+import com.example.ai.VerificationIssue
 import com.example.audio.HandPlaybackMode
 import com.example.audio.PlaybackEngine
 import com.example.audio.PlaybackState
 import com.example.data.repository.LoadedScoreContent
 import com.example.music.model.*
 import com.example.ui.components.ConcertPedalConsole
+import com.example.ui.components.GuiAndHandAppearanceSection
+import com.example.ui.components.StageAppearanceSettings
+import com.example.ui.components.StageBackgroundPreset
 import com.example.ui.notation.NotationLayoutEngine
 import com.example.ui.notation.PageEngravingCache
 import com.example.ui.notation.ReferenceSheetViewer
@@ -64,6 +68,8 @@ fun ScoreStudioScreen(
     playbackEngine: PlaybackEngine,
     viewModel: PianoStudioViewModel,
     sheetConversionState: SheetConversionUiState = SheetConversionUiState.Idle,
+    uncertainIssues: List<VerificationIssue> = emptyList(),
+    onConfirmUncertainNote: (Int, String, Boolean) -> Unit = { _, _, _ -> },
     onExportMusicXmlClick: (String) -> Unit,
     onExportMidiClick: (String) -> Unit,
     onExportPdfClick: (String) -> Unit,
@@ -72,8 +78,14 @@ fun ScoreStudioScreen(
     onNavigateToPlayer: () -> Unit,
     onNavigateToAiLab: () -> Unit,
     fullscreen: Boolean,
-    onToggleFullscreen: (Boolean) -> Unit
+    onToggleFullscreen: (Boolean) -> Unit,
+    guiMode: AppGuiMode = AppGuiMode.LUXURY_NOIR,
+    stageAppearanceSettings: StageAppearanceSettings = StageAppearanceSettings(),
+    onGuiModeChange: (AppGuiMode) -> Unit = {},
+    onStageAppearanceChange: (StageAppearanceSettings) -> Unit = {},
+    onPickCustomBackground: () -> Unit = {}
 ) {
+    val c = StudioTheme.colors
     val engineMode by viewModel.engineMode.collectAsStateWithLifecycle()
     if (fullscreen) {
         BackHandler { onToggleFullscreen(false) }
@@ -84,17 +96,17 @@ fun ScoreStudioScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(StudioBg)
+                    .background(Color.Transparent)
                     .padding(24.dp),
                 contentAlignment = Alignment.Center
             ) {
                 if (isLoadingScore) {
-                    CircularProgressIndicator(color = MuseBlueBright)
+                    CircularProgressIndicator(color = c.onPrimaryContainer)
                 } else {
                     Surface(
-                        color = StudioSurface,
-                        border = BorderStroke(1.dp, StudioBorder),
-                        shape = RoundedCornerShape(20.dp),
+                        color = c.surface,
+                        border = BorderStroke(1.dp, c.border),
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.widthIn(max = 420.dp)
                     ) {
                         Column(
@@ -105,19 +117,19 @@ fun ScoreStudioScreen(
                             Icon(
                                 imageVector = Icons.Outlined.MusicNote,
                                 contentDescription = null,
-                                tint = MuseBlueBright,
+                                tint = c.onPrimaryContainer,
                                 modifier = Modifier.size(36.dp)
                             )
                             Text(
                                 text = "No Score Selected",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = StudioTextPrimary,
+                                color = c.textPrimary,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
                                 text = "Create a new score, import a MusicXML / MIDI / PDF file, or add a ready-to-play sheet from Online Sheets.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = StudioTextSecondary
+                                color = c.textSecondary
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(
@@ -131,8 +143,8 @@ fun ScoreStudioScreen(
                                     onClick = onNavigateToLibrary,
                                     shape = RoundedCornerShape(50),
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = MuseBlue,
-                                        contentColor = StudioTextPrimary
+                                        containerColor = c.primary,
+                                        contentColor = c.onPrimary
                                     ),
                                     modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
@@ -180,13 +192,20 @@ fun ScoreStudioScreen(
                 playbackState = playbackState,
                 playbackEngine = playbackEngine,
                 viewModel = viewModel,
+                uncertainIssues = uncertainIssues,
+                onConfirmUncertainNote = onConfirmUncertainNote,
                 onExportMusicXmlClick = { onExportMusicXmlClick(activeContent.score.title) },
                 onExportMidiClick = { onExportMidiClick(activeContent.score.title) },
                 onExportPdfClick = { onExportPdfClick(activeContent.score.title) },
                 onBack = onBack,
                 onNavigateToPlayer = onNavigateToPlayer,
                 fullscreen = fullscreen,
-                onToggleFullscreen = onToggleFullscreen
+                onToggleFullscreen = onToggleFullscreen,
+                guiMode = guiMode,
+                stageAppearanceSettings = stageAppearanceSettings,
+                onGuiModeChange = onGuiModeChange,
+                onStageAppearanceChange = onStageAppearanceChange,
+                onPickCustomBackground = onPickCustomBackground
             )
         }
     }
@@ -199,14 +218,22 @@ private fun NotationScoreStudioContent(
     playbackState: PlaybackState,
     playbackEngine: PlaybackEngine,
     viewModel: PianoStudioViewModel,
+    uncertainIssues: List<VerificationIssue>,
+    onConfirmUncertainNote: (Int, String, Boolean) -> Unit,
     onExportMusicXmlClick: () -> Unit,
     onExportMidiClick: () -> Unit,
     onExportPdfClick: () -> Unit,
     onBack: () -> Unit,
     onNavigateToPlayer: () -> Unit,
     fullscreen: Boolean,
-    onToggleFullscreen: (Boolean) -> Unit
+    onToggleFullscreen: (Boolean) -> Unit,
+    guiMode: AppGuiMode,
+    stageAppearanceSettings: StageAppearanceSettings,
+    onGuiModeChange: (AppGuiMode) -> Unit,
+    onStageAppearanceChange: (StageAppearanceSettings) -> Unit,
+    onPickCustomBackground: () -> Unit
 ) {
+    val c = StudioTheme.colors
     var zoomFactor by remember { mutableFloatStateOf(1.0f) }
     var fitMode by remember { mutableStateOf(ScoreViewFitMode.FIT_WIDTH) }
     var continuousScroll by remember { mutableStateOf(true) }
@@ -221,6 +248,7 @@ private fun NotationScoreStudioContent(
     var showMetadataDialog by remember { mutableStateOf(false) }
     var showLoopDialog by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var showUncertainReviewDialog by remember { mutableStateOf(false) }
 
     var editorHand by remember { mutableStateOf(Hand.RIGHT) }
     var editorNoteType by remember { mutableStateOf(NoteType.QUARTER) }
@@ -298,17 +326,20 @@ private fun NotationScoreStudioContent(
         }
     }
 
+    val hasStageBackdrop = stageAppearanceSettings.backgroundPreset != StageBackgroundPreset.NONE ||
+        stageAppearanceSettings.particlesEnabled
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(StudioBg)
+            .background(if (hasStageBackdrop) Color.Transparent else c.bg)
     ) {
         val isWideWorkspace = maxWidth >= 720.dp
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // Slim Single-Row Score Studio Header
+            // MuseScore / Dorico Single-Row Top Inspector Bar
             Surface(
-                color = StudioSurface,
+                color = c.surface,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -317,7 +348,7 @@ private fun NotationScoreStudioContent(
                             .fillMaxWidth()
                             .background(
                                 Brush.horizontalGradient(
-                                    listOf(StudioHeroTop.copy(alpha = 0.65f), StudioSurface)
+                                    listOf(c.heroTop.copy(alpha = 0.72f), c.surface)
                                 )
                             )
                             .padding(horizontal = 8.dp, vertical = 6.dp),
@@ -333,23 +364,41 @@ private fun NotationScoreStudioContent(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "Quay về",
-                                tint = StudioTextPrimary
+                                tint = c.textPrimary
                             )
                         }
 
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = score.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = StudioTextPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = score.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = c.textPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Surface(
+                                    color = if (score.isAiArrangement) c.secondaryContainer else c.primaryContainer,
+                                    shape = RoundedCornerShape(4.dp)
+                                ) {
+                                    Text(
+                                        text = if (score.isAiArrangement) "AI Arrangement" else score.sourceProvenance.ifBlank { "Original" },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (score.isAiArrangement) c.secondary else c.onPrimaryContainer,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
                             Text(
                                 text = "${score.keySignature.displayName} · ${score.timeSignature.displayName} · ${score.tempoBpm} BPM · ${score.measures.size} bars",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = StudioTextMuted,
+                                color = c.textMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -358,7 +407,7 @@ private fun NotationScoreStudioContent(
                         FilterChip(
                             selected = editMode,
                             onClick = { editMode = !editMode },
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(6.dp),
                             leadingIcon = {
                                 Icon(
                                     imageVector = if (editMode) Icons.Filled.Edit else Icons.Outlined.Edit,
@@ -368,9 +417,9 @@ private fun NotationScoreStudioContent(
                             },
                             label = { Text("Edit", style = MaterialTheme.typography.labelSmall) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MuseBlueContainer,
-                                selectedLabelColor = MuseBlueBright,
-                                selectedLeadingIconColor = MuseBlueBright
+                                selectedContainerColor = c.primaryContainer,
+                                selectedLabelColor = c.onPrimaryContainer,
+                                selectedLeadingIconColor = c.onPrimaryContainer
                             ),
                             modifier = Modifier.testTag("toggle_edit_mode")
                         )
@@ -384,44 +433,92 @@ private fun NotationScoreStudioContent(
                             Icon(
                                 imageVector = if (fullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
                                 contentDescription = "Toggle fullscreen",
-                                tint = StudioTextSecondary,
+                                tint = c.textSecondary,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
 
                         Surface(
-                            color = if (showSettingsSheet) MuseBlue.copy(alpha = 0.22f) else StudioSurfaceElevated,
+                            color = if (showSettingsSheet) c.primaryContainer else c.surfaceElevated,
                             border = BorderStroke(
                                 1.dp,
-                                if (showSettingsSheet) MuseBlue.copy(alpha = 0.6f) else StudioHairlineGold.copy(alpha = 0.65f)
+                                if (showSettingsSheet) c.primary.copy(alpha = 0.6f) else c.hairlineAccent.copy(alpha = 0.65f)
                             ),
-                            shape = RoundedCornerShape(50),
+                            shape = RoundedCornerShape(6.dp),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(50))
+                                .clip(RoundedCornerShape(6.dp))
                                 .clickable { showSettingsSheet = true }
                                 .minimumInteractiveComponentSize()
                                 .testTag("score_settings_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
                                     Icons.Outlined.Settings,
                                     contentDescription = "Score settings",
-                                    tint = if (showSettingsSheet) MuseBlueBright else ChampagneGoldBright,
+                                    tint = if (showSettingsSheet) c.onPrimaryContainer else c.onSecondaryContainer,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    "Settings",
+                                    "Inspector",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (showSettingsSheet) MuseBlueBright else StudioTextPrimary
+                                    color = if (showSettingsSheet) c.onPrimaryContainer else c.textPrimary
                                 )
                             }
                         }
                     }
-                    HorizontalDivider(thickness = 0.7.dp, color = StudioHairlineGold.copy(alpha = 0.45f))
+
+                    if (uncertainIssues.isNotEmpty()) {
+                        Surface(
+                            color = c.warningSurface,
+                            border = BorderStroke(0.7.dp, c.warning.copy(alpha = 0.65f)),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .testTag("uncertain_notes_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.WarningAmber,
+                                        contentDescription = null,
+                                        tint = c.warning,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "${uncertainIssues.size} low-confidence note(s) flagged with '?' — review instead of guessing",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = c.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { showUncertainReviewDialog = true },
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier.minimumInteractiveComponentSize().testTag("review_uncertain_button")
+                                ) {
+                                    Text("Review", color = c.warning, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(thickness = 0.7.dp, color = c.hairlineAccent.copy(alpha = 0.45f))
                 }
             }
 
@@ -551,7 +648,7 @@ private fun NotationScoreStudioContent(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .background(StudioBg)
+                        .background(if (hasStageBackdrop) Color.Transparent else c.bg)
                 ) {
                     val baseWidth = (maxWidth - 20.dp).coerceAtLeast(240.dp)
                     val pageRenderWidth = (baseWidth * zoomFactor).coerceAtLeast(260.dp)
@@ -567,11 +664,11 @@ private fun NotationScoreStudioContent(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                CircularProgressIndicator(color = ChampagneGoldBright, strokeWidth = 2.5.dp)
+                                CircularProgressIndicator(color = c.onSecondaryContainer, strokeWidth = 2.5.dp)
                                 Text(
                                     text = "Engraving score plates...",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = StudioTextSecondary
+                                    color = c.textSecondary
                                 )
                             }
                         }
@@ -679,24 +776,32 @@ private fun NotationScoreStudioContent(
     if (showSettingsSheet) {
         ModalBottomSheet(
             onDismissRequest = { showSettingsSheet = false },
-            containerColor = StudioSurface,
-            contentColor = StudioTextPrimary,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            dragHandle = { BottomSheetDefaults.DragHandle(color = StudioBorder) }
+            containerColor = c.surface,
+            contentColor = c.textPrimary,
+            shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
+            dragHandle = { BottomSheetDefaults.DragHandle(color = c.border) }
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = 18.dp)
                     .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "Score View & Studio Settings",
+                    text = "Score Inspector & Studio Settings",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = StudioTextPrimary
+                    color = c.textPrimary
+                )
+
+                GuiAndHandAppearanceSection(
+                    guiMode = guiMode,
+                    onGuiModeChange = onGuiModeChange,
+                    stageSettings = stageAppearanceSettings,
+                    onStageSettingsChange = onStageAppearanceChange,
+                    onPickCustomBackground = onPickCustomBackground
                 )
 
                 SettingsSectionCard(title = "Page & Zoom") {
@@ -728,17 +833,17 @@ private fun NotationScoreStudioContent(
                                 fitMode = ScoreViewFitMode.CUSTOM_ZOOM
                                 zoomFactor = (zoomFactor - 0.15f).coerceAtLeast(0.55f)
                             },
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             Icon(Icons.Outlined.ZoomOut, contentDescription = "Zoom out", modifier = Modifier.size(16.dp))
                         }
-                        Text("${(zoomFactor * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = MuseBlueBright)
+                        Text("${(zoomFactor * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = c.onPrimaryContainer)
                         FilledTonalIconButton(
                             onClick = {
                                 fitMode = ScoreViewFitMode.CUSTOM_ZOOM
                                 zoomFactor = (zoomFactor + 0.15f).coerceAtMost(2.0f)
                             },
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             Icon(Icons.Outlined.ZoomIn, contentDescription = "Zoom in", modifier = Modifier.size(16.dp))
                         }
@@ -749,7 +854,7 @@ private fun NotationScoreStudioContent(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Auto-Scroll During Playback", style = MaterialTheme.typography.bodyMedium, color = StudioTextPrimary)
+                        Text("Auto-Scroll During Playback", style = MaterialTheme.typography.bodyMedium, color = c.textPrimary)
                         Switch(checked = autoScroll, onCheckedChange = { autoScroll = it })
                     }
                     Row(
@@ -757,7 +862,7 @@ private fun NotationScoreStudioContent(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Show Fingerings (1–5)", style = MaterialTheme.typography.bodyMedium, color = StudioTextPrimary)
+                        Text("Show Fingerings (1–5)", style = MaterialTheme.typography.bodyMedium, color = c.textPrimary)
                         Switch(checked = showFingerings, onCheckedChange = { showFingerings = it })
                     }
                     Row(
@@ -768,7 +873,7 @@ private fun NotationScoreStudioContent(
                         Text(
                             if (continuousScroll) "Continuous Vertical Scroll" else "Single Page View",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = StudioTextPrimary
+                            color = c.textPrimary
                         )
                         Switch(checked = continuousScroll, onCheckedChange = { continuousScroll = it })
                     }
@@ -780,12 +885,12 @@ private fun NotationScoreStudioContent(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Jump to Page", style = MaterialTheme.typography.labelMedium, color = StudioTextSecondary)
+                            Text("Jump to Page", style = MaterialTheme.typography.labelMedium, color = c.textSecondary)
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 IconButton(
                                     onClick = { if (currentPageIndex > 0) currentPageIndex-- },
                                     enabled = currentPageIndex > 0,
-                                    modifier = Modifier.size(32.dp)
+                                    modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
                                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, contentDescription = "Prev page")
                                 }
@@ -793,7 +898,7 @@ private fun NotationScoreStudioContent(
                                 IconButton(
                                     onClick = { if (currentPageIndex < totalP - 1) currentPageIndex++ },
                                     enabled = currentPageIndex < totalP - 1,
-                                    modifier = Modifier.size(32.dp)
+                                    modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
                                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = "Next page")
                                 }
@@ -933,6 +1038,67 @@ private fun NotationScoreStudioContent(
         )
     }
 
+    if (showUncertainReviewDialog && uncertainIssues.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { showUncertainReviewDialog = false },
+            title = { Text("Flagged Uncertain Notes (${uncertainIssues.size})") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    uncertainIssues.forEach { issue ->
+                        Surface(
+                            color = c.surfaceElevated,
+                            border = BorderStroke(0.8.dp, c.warning.copy(alpha = 0.55f)),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "M.${issue.measureNumber} · Beat ${"%.2f".format(issue.beatPosition)} · ${issue.issueType}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = c.warning
+                                )
+                                Text(
+                                    text = issue.detail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = c.textSecondary
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = { onConfirmUncertainNote(issue.measureNumber, issue.noteId, true) },
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Confirm", style = MaterialTheme.typography.labelSmall, color = c.success)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onConfirmUncertainNote(issue.measureNumber, issue.noteId, false) },
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Remove", style = MaterialTheme.typography.labelSmall, color = c.error)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showUncertainReviewDialog = false }) { Text("Done") }
+            }
+        )
+    }
+
     if (showLoopDialog) {
         LoopMeasuresDialog(
             measureCount = score.measures.size,
@@ -978,8 +1144,9 @@ private fun MuseScorePalettesSidebar(
     onStampPedal: (PedalType, Boolean) -> Unit,
     onClearPedals: () -> Unit
 ) {
+    val c = StudioTheme.colors
     Surface(
-        color = StudioSurface,
+        color = c.surface,
         modifier = Modifier
             .width(236.dp)
             .fillMaxHeight()
@@ -999,7 +1166,7 @@ private fun MuseScorePalettesSidebar(
                 Text(
                     "PALETTES & INPUT",
                     style = MaterialTheme.typography.labelSmall,
-                    color = StudioTextMuted,
+                    color = c.textMuted,
                     fontWeight = FontWeight.Bold
                 )
                 Switch(
@@ -1008,16 +1175,16 @@ private fun MuseScorePalettesSidebar(
                 )
             }
 
-            HorizontalDivider(color = StudioBorder)
+            HorizontalDivider(color = c.border)
 
             // Cursor / Measure section
             Surface(
-                color = StudioSurfaceElevated,
-                border = BorderStroke(1.dp, StudioBorder),
+                color = c.surfaceElevated,
+                border = BorderStroke(1.dp, c.border),
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Measure M.${measureIndex + 1}/$measureCount", style = MaterialTheme.typography.labelMedium, color = MuseBlueBright)
+                    Text("Measure M.${measureIndex + 1}/$measureCount", style = MaterialTheme.typography.labelMedium, color = c.onPrimaryContainer)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1026,7 +1193,7 @@ private fun MuseScorePalettesSidebar(
                         OutlinedButton(onClick = { onBeatShift(-0.5) }, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(28.dp)) {
                             Text("-0.5b", style = MaterialTheme.typography.labelSmall)
                         }
-                        Text("Beat ${"%.2f".format(targetBeat)}", style = MaterialTheme.typography.labelSmall, color = StudioTextPrimary)
+                        Text("Beat ${"%.2f".format(targetBeat)}", style = MaterialTheme.typography.labelSmall, color = c.textPrimary)
                         OutlinedButton(onClick = { onBeatShift(0.5) }, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(28.dp)) {
                             Text("+0.5b", style = MaterialTheme.typography.labelSmall)
                         }
@@ -1035,7 +1202,7 @@ private fun MuseScorePalettesSidebar(
             }
 
             // Staff / Hand
-            Text("STAFF", style = MaterialTheme.typography.labelSmall, color = StudioTextMuted)
+            Text("STAFF", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 FilterChip(
                     selected = editorHand == Hand.RIGHT,
@@ -1052,7 +1219,7 @@ private fun MuseScorePalettesSidebar(
             }
 
             // Duration Palette
-            Text("NOTE DURATION", style = MaterialTheme.typography.labelSmall, color = StudioTextMuted)
+            Text("NOTE DURATION", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 NoteType.entries.chunked(3).forEach { rowTypes ->
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1075,21 +1242,21 @@ private fun MuseScorePalettesSidebar(
             }
 
             // Pitch & Insert
-            Text("PITCH & INSERT", style = MaterialTheme.typography.labelSmall, color = StudioTextMuted)
+            Text("PITCH & INSERT", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedButton(onClick = { onPitchShift(-1) }, modifier = Modifier.height(32.dp), contentPadding = PaddingValues(horizontal = 10.dp)) { Text("-1st") }
-                Text(midiNoteName(editorPitchMidi), style = MaterialTheme.typography.titleSmall, color = ChampagneGoldBright)
+                Text(midiNoteName(editorPitchMidi), style = MaterialTheme.typography.titleSmall, color = c.onSecondaryContainer)
                 OutlinedButton(onClick = { onPitchShift(1) }, modifier = Modifier.height(32.dp), contentPadding = PaddingValues(horizontal = 10.dp)) { Text("+1st") }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(
                     onClick = onInsertNote,
-                    colors = ButtonDefaults.buttonColors(containerColor = MuseBlue, contentColor = StudioTextPrimary),
+                    colors = ButtonDefaults.buttonColors(containerColor = c.primary, contentColor = c.onPrimary),
                     shape = RoundedCornerShape(6.dp),
                     modifier = Modifier.weight(1f).testTag("editor_insert_note_button")
                 ) {
@@ -1105,19 +1272,19 @@ private fun MuseScorePalettesSidebar(
             }
 
             if (selectedNote != null) {
-                HorizontalDivider(color = StudioBorder)
-                Text("SELECTED NOTE", style = MaterialTheme.typography.labelSmall, color = MuseBlueBright)
+                HorizontalDivider(color = c.border)
+                Text("SELECTED NOTE", style = MaterialTheme.typography.labelSmall, color = c.onPrimaryContainer)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(onClick = { onTransposeSelected(1) }, modifier = Modifier.weight(1f).height(32.dp), contentPadding = PaddingValues(0.dp)) { Text("+1st") }
                     OutlinedButton(onClick = { onTransposeSelected(-1) }, modifier = Modifier.weight(1f).height(32.dp), contentPadding = PaddingValues(0.dp)) { Text("-1st") }
-                    IconButton(onClick = onDeleteSelected, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Outlined.DeleteOutline, "Delete note", tint = StudioError, modifier = Modifier.size(18.dp))
+                    IconButton(onClick = onDeleteSelected, modifier = Modifier.minimumInteractiveComponentSize()) {
+                        Icon(Icons.Outlined.DeleteOutline, "Delete note", tint = c.error, modifier = Modifier.size(18.dp))
                     }
                 }
             }
 
-            HorizontalDivider(color = StudioBorder)
-            Text("MEASURES & REPEATS", style = MaterialTheme.typography.labelSmall, color = StudioTextMuted)
+            HorizontalDivider(color = c.border)
+            Text("MEASURES & REPEATS", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(onClick = onAddMeasure, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) { Text("+ Bar") }
                 OutlinedButton(onClick = onRemoveLastMeasure, enabled = measureCount > 1, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) { Text("- Bar") }
@@ -1147,8 +1314,8 @@ private fun MuseScorePalettesSidebar(
                 )
             }
 
-            HorizontalDivider(color = StudioBorder)
-            Text("PEDALS (M.${measureIndex + 1})", style = MaterialTheme.typography.labelSmall, color = ChampagneGoldBright)
+            HorizontalDivider(color = c.border)
+            Text("PEDALS (M.${measureIndex + 1})", style = MaterialTheme.typography.labelSmall, color = c.onSecondaryContainer)
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedButton(
                     onClick = { onStampPedal(PedalType.SUSTAIN, true) },
@@ -1189,7 +1356,7 @@ private fun MuseScorePalettesSidebar(
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 4.dp),
                     modifier = Modifier.weight(1f).height(32.dp)
-                ) { Text("Clear Ped", style = MaterialTheme.typography.labelSmall, color = StudioError) }
+                ) { Text("Clear Ped", style = MaterialTheme.typography.labelSmall, color = c.error) }
             }
         }
     }
@@ -1223,8 +1390,9 @@ private fun NotationEditorToolbar(
     onStampPedal: (PedalType, Boolean) -> Unit,
     onClearPedals: () -> Unit
 ) {
+    val c = StudioTheme.colors
     Surface(
-        color = MuseBlueContainer.copy(alpha = 0.72f),
+        color = c.primaryContainer.copy(alpha = 0.8f),
         shape = RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp)
     ) {
         Column(
@@ -1240,18 +1408,18 @@ private fun NotationEditorToolbar(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("M.${measureIndex + 1}/$measureCount", style = MaterialTheme.typography.labelSmall, color = MuseBlueBright)
-                FilledTonalIconButton(onClick = { onBeatShift(-0.5) }, modifier = Modifier.size(32.dp)) {
+                Text("M.${measureIndex + 1}/$measureCount", style = MaterialTheme.typography.labelSmall, color = c.onPrimaryContainer)
+                FilledTonalIconButton(onClick = { onBeatShift(-0.5) }, modifier = Modifier.minimumInteractiveComponentSize()) {
                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "Beat -0.5", modifier = Modifier.size(16.dp))
                 }
-                Text("B.${"%.2f".format(targetBeat)}", style = MaterialTheme.typography.labelSmall, color = StudioTextPrimary)
-                FilledTonalIconButton(onClick = { onBeatShift(0.5) }, modifier = Modifier.size(32.dp)) {
+                Text("B.${"%.2f".format(targetBeat)}", style = MaterialTheme.typography.labelSmall, color = c.textPrimary)
+                FilledTonalIconButton(onClick = { onBeatShift(0.5) }, modifier = Modifier.minimumInteractiveComponentSize()) {
                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "Beat +0.5", modifier = Modifier.size(16.dp))
                 }
                 FilterChip(selected = editorHand == Hand.RIGHT, onClick = { onHandChange(Hand.RIGHT) }, shape = RoundedCornerShape(50), label = { Text("RH") })
                 FilterChip(selected = editorHand == Hand.LEFT, onClick = { onHandChange(Hand.LEFT) }, shape = RoundedCornerShape(50), label = { Text("LH") })
                 OutlinedButton(onClick = { onPitchShift(-1) }, shape = RoundedCornerShape(10.dp), contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(32.dp)) { Text("-1") }
-                Text(midiNoteName(editorPitchMidi), style = MaterialTheme.typography.labelLarge, color = ChampagneGoldBright)
+                Text(midiNoteName(editorPitchMidi), style = MaterialTheme.typography.labelLarge, color = c.onSecondaryContainer)
                 OutlinedButton(onClick = { onPitchShift(1) }, shape = RoundedCornerShape(10.dp), contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(32.dp)) { Text("+1") }
             }
 
@@ -1273,7 +1441,7 @@ private fun NotationEditorToolbar(
                 FilterChip(selected = editorDotted, onClick = onToggleDot, shape = RoundedCornerShape(50), label = { Text("Dot •") })
                 Button(
                     onClick = onInsertNote,
-                    colors = ButtonDefaults.buttonColors(containerColor = MuseBlue, contentColor = StudioTextPrimary),
+                    colors = ButtonDefaults.buttonColors(containerColor = c.primary, contentColor = c.onPrimary),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.testTag("editor_insert_note_button")
                 ) {
@@ -1284,7 +1452,7 @@ private fun NotationEditorToolbar(
                     OutlinedButton(onClick = { onTransposeSelected(1) }, shape = RoundedCornerShape(10.dp)) { Text("↑1") }
                     OutlinedButton(onClick = { onTransposeSelected(-1) }, shape = RoundedCornerShape(10.dp)) { Text("↓1") }
                     IconButton(onClick = onDeleteSelected) {
-                        Icon(Icons.Outlined.DeleteOutline, "Delete note", tint = StudioError)
+                        Icon(Icons.Outlined.DeleteOutline, "Delete note", tint = c.error)
                     }
                 }
                 FilterChip(
@@ -1316,7 +1484,7 @@ private fun NotationEditorToolbar(
                 OutlinedButton(onClick = { onStampPedal(PedalType.SOSTENUTO, true) }, shape = RoundedCornerShape(10.dp)) { Text("+Sost.") }
                 OutlinedButton(onClick = { onStampPedal(PedalType.UNA_CORDA, true) }, shape = RoundedCornerShape(10.dp)) { Text("+una c.") }
                 OutlinedButton(onClick = { onStampPedal(PedalType.UNA_CORDA, false) }, shape = RoundedCornerShape(10.dp)) { Text("+tre c.") }
-                OutlinedButton(onClick = onClearPedals, shape = RoundedCornerShape(10.dp)) { Text("Clr Ped", color = StudioError) }
+                OutlinedButton(onClick = onClearPedals, shape = RoundedCornerShape(10.dp)) { Text("Clr Ped", color = c.error) }
             }
         }
     }
@@ -1328,12 +1496,13 @@ fun ScoreTransportBar(
     playbackEngine: PlaybackEngine,
     onNavigateToPlayer: () -> Unit
 ) {
+    val c = StudioTheme.colors
     Surface(
-        color = StudioSurface,
+        color = c.surface,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(thickness = 0.6.dp, color = StudioBorder.copy(alpha = 0.55f))
+            HorizontalDivider(thickness = 0.6.dp, color = c.border.copy(alpha = 0.55f))
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1348,16 +1517,16 @@ fun ScoreTransportBar(
                     Text(
                         text = "M.${playbackState.currentMeasureIndex + 1}/${playbackState.measureCount}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MuseBlueBright
+                        color = c.onPrimaryContainer
                     )
                     Slider(
                         value = playbackState.currentBeat.toFloat().coerceIn(0f, playbackState.totalBeats.toFloat().coerceAtLeast(1f)),
                         onValueChange = { playbackEngine.seekToBeat(it.toDouble()) },
                         valueRange = 0f..playbackState.totalBeats.toFloat().coerceAtLeast(1f),
                         colors = SliderDefaults.colors(
-                            thumbColor = MuseBlueBright,
-                            activeTrackColor = MuseBlue,
-                            inactiveTrackColor = StudioSurfaceHighest
+                            thumbColor = c.onPrimaryContainer,
+                            activeTrackColor = c.primary,
+                            inactiveTrackColor = c.surfaceHighest
                         ),
                         modifier = Modifier
                             .weight(1f)
@@ -1366,7 +1535,7 @@ fun ScoreTransportBar(
                     Text(
                         text = "${playbackState.effectiveBpm} BPM",
                         style = MaterialTheme.typography.labelSmall,
-                        color = StudioTextSecondary
+                        color = c.textSecondary
                     )
                 }
 
@@ -1384,7 +1553,7 @@ fun ScoreTransportBar(
                             }
                         }",
                         style = MaterialTheme.typography.labelSmall,
-                        color = StudioTextMuted
+                        color = c.textMuted
                     )
 
                     Row(
@@ -1394,8 +1563,8 @@ fun ScoreTransportBar(
                         FilledTonalIconButton(
                             onClick = { playbackEngine.rewind() },
                             colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = StudioSurfaceElevated,
-                                contentColor = StudioTextPrimary
+                                containerColor = c.surfaceElevated,
+                                contentColor = c.textPrimary
                             ),
                             modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
@@ -1404,8 +1573,8 @@ fun ScoreTransportBar(
                         FilledIconButton(
                             onClick = { playbackEngine.togglePlayPause() },
                             colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = MuseBlue,
-                                contentColor = StudioTextPrimary
+                                containerColor = c.primary,
+                                contentColor = c.onPrimary
                             ),
                             modifier = Modifier
                                 .size(48.dp)
@@ -1420,8 +1589,8 @@ fun ScoreTransportBar(
                         FilledTonalIconButton(
                             onClick = { playbackEngine.stop() },
                             colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = StudioSurfaceElevated,
-                                contentColor = StudioTextPrimary
+                                containerColor = c.surfaceElevated,
+                                contentColor = c.textPrimary
                             ),
                             modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
@@ -1432,10 +1601,10 @@ fun ScoreTransportBar(
                     FilledTonalButton(
                         onClick = onNavigateToPlayer,
                         colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = StudioSurfaceElevated,
-                            contentColor = ChampagneGoldBright
+                            containerColor = c.surfaceElevated,
+                            contentColor = c.onSecondaryContainer
                         ),
-                        border = BorderStroke(0.8.dp, StudioHairlineGold.copy(alpha = 0.6f)),
+                        border = BorderStroke(0.8.dp, c.hairlineAccent.copy(alpha = 0.6f)),
                         shape = RoundedCornerShape(50),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier.minimumInteractiveComponentSize()
@@ -1456,6 +1625,7 @@ private fun ScoreMetadataDialog(
     onDismiss: () -> Unit,
     onConfirm: (title: String, composer: String, tempoBpm: Int, fifths: Int, beats: Int, beatType: Int) -> Unit
 ) {
+    val c = StudioTheme.colors
     var title by remember { mutableStateOf(score.title) }
     var composer by remember { mutableStateOf(score.composer) }
     var bpm by remember { mutableStateOf(score.tempoBpm.toString()) }
@@ -1470,7 +1640,7 @@ private fun ScoreMetadataDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, singleLine = true)
                 OutlinedTextField(value = composer, onValueChange = { composer = it }, label = { Text("Composer") }, singleLine = true)
-                OutlinedTextField(value = bpm, onValueChange = { bpm = it.filter { c -> c.isDigit() } }, label = { Text("Tempo (BPM)") }, singleLine = true)
+                OutlinedTextField(value = bpm, onValueChange = { bpm = it.filter { ch -> ch.isDigit() } }, label = { Text("Tempo (BPM)") }, singleLine = true)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Key Fifths: $fifths (${KeySignature(fifths).displayName})", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = { if (fifths > -7) fifths-- }) { Text("-") }
@@ -1487,7 +1657,7 @@ private fun ScoreMetadataDialog(
         confirmButton = {
             Button(
                 onClick = { onConfirm(title, composer, bpm.toIntOrNull() ?: score.tempoBpm, fifths, beats, beatType) },
-                colors = ButtonDefaults.buttonColors(containerColor = MuseBlue, contentColor = StudioTextPrimary)
+                colors = ButtonDefaults.buttonColors(containerColor = c.primary, contentColor = c.onPrimary)
             ) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
@@ -1503,6 +1673,7 @@ fun LoopMeasuresDialog(
     onDismiss: () -> Unit,
     onApply: (Boolean, Int, Int) -> Unit
 ) {
+    val c = StudioTheme.colors
     val maxIdx = (measureCount - 1).coerceAtLeast(0)
     var isEnabled by remember { mutableStateOf(enabled) }
     var start by remember { mutableIntStateOf(startMeasure.coerceIn(0, maxIdx)) }
@@ -1536,7 +1707,7 @@ fun LoopMeasuresDialog(
         confirmButton = {
             Button(
                 onClick = { onApply(isEnabled, start, end) },
-                colors = ButtonDefaults.buttonColors(containerColor = MuseBlue, contentColor = StudioTextPrimary)
+                colors = ButtonDefaults.buttonColors(containerColor = c.primary, contentColor = c.onPrimary)
             ) { Text("Apply") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }

@@ -240,7 +240,11 @@ data class ScoreNote(
     val chordWithPrevious: Boolean = false,
     val finger: Int? = null,
     val velocity: Int = 84,
-    val isGrace: Boolean = false
+    val isGrace: Boolean = false,
+    val confidence: Float = 1.0f,
+    val isUncertain: Boolean = false,
+    val tupletActual: Int? = null,
+    val tupletNormal: Int? = null
 )
 
 data class ScoreMeasure(
@@ -316,7 +320,9 @@ data class ScoreDocument(
     val pedalEvents: List<PedalEvent> = emptyList(),
     val sourceFormat: ScoreFormat = ScoreFormat.MUSIC_XML,
     val isEditable: Boolean = true,
-    val pageCount: Int = 1
+    val pageCount: Int = 1,
+    val isAiArrangement: Boolean = false,
+    val sourceProvenance: String = "Original"
 ) {
     /**
      * Written 1-to-1 measure timeline used for engraving layout, MusicXML serialization, and written offsets.
