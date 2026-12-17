@@ -953,5 +953,113 @@ class MusicEngineTest {
         assertTrue(report.practiceTips.isNotEmpty())
         assertTrue(report.rhNoteCount > 0 && report.lhNoteCount > 0)
     }
+
+    @Test
+    fun `offline OMR engine detects 4-flat key signature, 4-4 meter, whole notes, and ledger chords cleanly`() {
+        val w = 1600
+        val h = 480
+        val luma = ByteArray(w * h) { 0xFF.toByte() }
+
+        fun fillRect(x0: Int, y0: Int, x1: Int, y1: Int, v: Byte = 0) {
+            for (y in y0.coerceIn(0, h - 1)..y1.coerceIn(0, h - 1)) {
+                for (x in x0.coerceIn(0, w - 1)..x1.coerceIn(0, w - 1)) {
+                    luma[y * w + x] = v
+                }
+            }
+        }
+
+        fun drawFlatGlyph(x: Int, lineY: Int) {
+            fillRect(x, lineY - 22, x + 2, lineY + 6)
+            fillRect(x + 2, lineY - 5, x + 8, lineY + 5)
+            fillRect(x + 3, lineY - 2, x + 6, lineY + 2, 0xFF.toByte())
+        }
+
+        fun drawDigit4(x: Int, topY: Int) {
+            // Slanted stroke + crossbar + stem matching engraved '4'
+            for (k in 0..14) fillRect(x + 8 - k / 2, topY + k, x + 10 - k / 2, topY + k + 1)
+            fillRect(x, topY + 14, x + 14, topY + 16)
+            fillRect(x + 9, topY, x + 12, topY + 24)
+        }
+
+        fun drawFilledNote(cx: Int, cy: Int, stemUp: Boolean, dotCount: Int = 0) {
+            for (dy in -6..6) {
+                for (dx in -9..9) {
+                    if ((dx * dx) / 81f + (dy * dy) / 36f <= 1f) {
+                        val px = cx + dx; val py = cy + dy
+                        if (px in 0 until w && py in 0 until h) luma[py * w + px] = 0
+                    }
+                }
+            }
+            val sx = if (stemUp) cx + 8 else cx - 9
+            val sy0 = if (stemUp) cy - 48 else cy
+            val sy1 = if (stemUp) cy else cy + 48
+            fillRect(sx, sy0, sx + 1, sy1)
+            for (dIdx in 0 until dotCount) {
+                fillRect(cx + 14 + dIdx * 9, cy - 2, cx + 18 + dIdx * 9, cy + 2)
+            }
+        }
+
+        fun drawWholeNote(cx: Int, cy: Int) {
+            for (dy in -7..7) {
+                for (dx in -11..11) {
+                    val outer = (dx * dx) / 121f + (dy * dy) / 49f <= 1f
+                    val inner = (dx * dx) / 14f + (dy * dy) / 16f <= 1f
+                    if (outer && !inner) {
+                        val px = cx + dx; val py = cy + dy
+                        if (px in 0 until w && py in 0 until h) luma[py * w + px] = 0
+                    }
+                }
+            }
+        }
+
+        val staffLeft = 100
+        val staffRight = 1500
+        val d = 14
+        val trebleYs = (0..4).map { 120 + it * d } // F5..E4
+        val bassYs = (0..4).map { 270 + it * d }   // A3..G2
+        (trebleYs + bassYs).forEach { ly -> fillRect(staffLeft, ly, staffRight, ly + 1) }
+
+        // Left barline + Clef blocks + 4 flats (Ab Major) + stacked 4/4 meter
+        fillRect(staffLeft, trebleYs.first(), staffLeft + 2, bassYs.last())
+        fillRect(122, trebleYs[0] - 12, 152, trebleYs[4] + 12)
+        fillRect(122, bassYs[0], 152, bassYs[3] + 4)
+        listOf(168, 184, 200, 216).forEachIndexed { i, fx ->
+            val ty = trebleYs[2] + (if (i % 2 == 0) 0 else -14)
+            val by = bassYs[3] + (if (i % 2 == 0) 0 else -14)
+            drawFlatGlyph(fx, ty)
+            drawFlatGlyph(fx, by)
+        }
+        drawDigit4(242, trebleYs[0])
+        drawDigit4(242, trebleYs[2] + 2)
+        drawDigit4(242, bassYs[0])
+        drawDigit4(242, bassYs[2] + 2)
+
+        // Barlines separating 2 measures
+        fillRect(880, trebleYs.first(), 882, bassYs.last())
+        fillRect(staffRight - 2, trebleYs.first(), staffRight, bassYs.last())
+
+        // Measure 1: Double-dotted C5 + quarter Eb5 + quarter Eb5 in RH; Ab2 + ledger [Ab3, C4] in LH
+        drawFilledNote(330, trebleYs[1] + 7, stemUp = true, dotCount = 2) // C5
+        drawFilledNote(560, trebleYs[0] + 7, stemUp = false) // Eb5
+        drawFilledNote(720, trebleYs[0] + 7, stemUp = false) // Eb5
+        drawFilledNote(330, bassYs[4] - 7, stemUp = true) // Ab2
+        fillRect(435, bassYs[0] - d, 465, bassYs[0] - d + 1) // C4 ledger line
+        drawFilledNote(450, bassYs[0] - d, stemUp = false) // C4
+        drawFilledNote(450, bassYs[0], stemUp = false)     // Ab3
+
+        // Measure 2: Whole notes Ab4 (treble) and Ab3 (bass)
+        drawWholeNote(980, trebleYs[2] + 7)
+        drawWholeNote(980, bassYs[0])
+
+        val rawMeasures = com.example.music.omr.SheetOmrAnalyzer.analyzeLumaPage(luma, w, h)
+        assertEquals(2, rawMeasures.size)
+        val (doc, _) = com.example.music.omr.SheetOmrAnalyzer.buildScoreDocument(rawMeasures, "Ab Study", "Synthetic")
+        assertEquals(-4, doc.keySignature.fifths)
+        assertEquals(TimeSignature(4, 4), doc.timeSignature)
+        assertTrue(doc.measures[0].notes.any { it.hand == Hand.RIGHT && it.pitch?.step == 'C' && it.dotted })
+        assertTrue(doc.measures[0].notes.any { it.hand == Hand.LEFT && it.pitch?.step == 'C' && it.pitch?.octave == 4 })
+        assertTrue(doc.measures[1].notes.any { it.hand == Hand.LEFT && it.noteType == NoteType.WHOLE })
+    }
 }
+
 
