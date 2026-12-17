@@ -9,7 +9,7 @@ on:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8"
+  GRADLE_OPTS: "-Xmx512m -Dfile.encoding=UTF-8"
 
 jobs:
   build:
@@ -50,29 +50,41 @@ jobs:
       - name: Install Android SDK components
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ -z "$SDK_ROOT" ]; then
+            echo "ANDROID_HOME / ANDROID_SDK_ROOT is not set"
+            exit 1
+          fi
           SDKMANAGER=""
           for candidate in \
             "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
-            "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager; do
+            "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager \
+            "$SDK_ROOT/tools/bin/sdkmanager"; do
             if [ -x "$candidate" ]; then
               SDKMANAGER="$candidate"
               break
             fi
           done
-          if [ -n "$SDKMANAGER" ]; then
-            set +o pipefail
-            yes | "$SDKMANAGER" --licenses || true
-            yes | "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
-            yes | "$SDKMANAGER" "platforms;android-36.1" || true
-            yes | "$SDKMANAGER" --licenses || true
-            set -o pipefail
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found under $SDK_ROOT"
+            exit 1
           fi
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          yes | "$SDKMANAGER" "cmdline-tools;latest" >/dev/null || true
+          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          yes | "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          yes | "$SDKMANAGER" "platforms;android-36.1" || true
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          set -o pipefail
 
       - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon --no-configuration-cache -Dorg.gradle.workers.max=2 -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" --stacktrace
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --no-configuration-cache -Dorg.gradle.workers.max=2 -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" --stacktrace
 
       - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon --no-configuration-cache -Dorg.gradle.workers.max=2 -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" --stacktrace
+        run: ./gradlew :app:assembleDebug --no-daemon --no-configuration-cache -Dorg.gradle.workers.max=2 -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" --stacktrace
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7

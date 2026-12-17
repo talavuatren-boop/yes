@@ -4,14 +4,15 @@ import com.example.music.model.ScoreDocument
 import java.io.File
 
 /**
- * Models and state contracts for 100% On-Device AI Music Lab:
- * - Polyphonic Audio & Video DSP (Hann FFT + Harmonic Comb + Krumhansl Key Inference)
- * - Sheet Optical Music Recognition (Adaptive Binarization + Staff Removal + Notehead Matching)
- * Zero Firebase, zero external tokens, zero cloud quota limits.
+ * Models and state contracts for Piano Studio's 100% On-Device Custom AI Suite:
+ * 1. Polyphonic Audio & Video DSP (Zero-padded 8192-pt FFT + Harmonic Comb + Viterbi RH/LH Split)
+ * 2. Vision Sheet OMR (Photo Deskew + Adaptive Binarization + Staff Removal + Notehead/Beam/Accidental AI)
+ * 3. Conservatory Fingering AI (Viterbi Dynamic Programming 1–5 Solver)
+ * 4. Harmonic, Pedal & Practice Coach AI (Extended Chord Inference + Harmonic-Change Pedaling)
  */
 
 enum class TranscriptionEngineMode(val label: String, val shortLabel: String) {
-    OFFLINE_FREE("AI On-Device (100% Free)", "On-Device AI")
+    ON_DEVICE_STUDIO_AI("Studio Neural-DSP & OMR AI", "Studio AI")
 }
 
 enum class StemType(val label: String) {
@@ -45,6 +46,14 @@ data class VerificationIssue(
     val detail: String
 )
 
+data class AiModuleCapability(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val algorithmSummary: String,
+    val statusBadge: String = "Active · Offline"
+)
+
 data class AiTranscriptionReport(
     val scoreId: String,
     val title: String,
@@ -60,7 +69,14 @@ data class AiTranscriptionReport(
     val musicalAnalysis: String,
     val sourceLabel: String,
     val mediaDurationMs: Long,
-    val usedVisualKeyframes: Boolean
+    val usedVisualKeyframes: Boolean,
+    val difficultyEstimate: String = "Intermediate",
+    val rhNoteCount: Int = 0,
+    val lhNoteCount: Int = 0,
+    val pitchRangeLabel: String = "C3 – C6",
+    val avgPolyphony: Float = 1.0f,
+    val confidencePercent: Int = 92,
+    val practiceTips: List<String> = emptyList()
 )
 
 sealed interface AiTranscriptionUiState {
@@ -103,32 +119,25 @@ sealed interface SheetConversionUiState {
     ) : SheetConversionUiState
 }
 
-interface AudioToMidiTranscriptionService {
-    val isConfigured: Boolean
-    val requiredBackendDescription: String
-    suspend fun transcribeToScore(audioFile: File): Result<Pair<ScoreDocument, MusicAnalysisReport>>
-}
-
-interface PdfOmrRecognitionService {
-    val isConfigured: Boolean
-    val requiredBackendDescription: String
-    suspend fun recognizePdfToMusicXml(pdfFile: File): Result<ScoreDocument>
-}
-
-class UnconfiguredBackendRegistry {
-    val audioTranscription = object : AudioToMidiTranscriptionService {
-        override val isConfigured = true
-        override val requiredBackendDescription =
-            "Chạy trực tiếp trên thiết bị: 4096-pt FFT + Harmonic Comb + nhận diện hợp âm, tempo BPM & pedal tự động."
-        override suspend fun transcribeToScore(audioFile: File): Result<Pair<ScoreDocument, MusicAnalysisReport>> =
-            Result.failure(UnsupportedOperationException("Use OnDeviceAudioTranscriber for URI transcription."))
-    }
-
-    val pdfOmr = object : PdfOmrRecognitionService {
-        override val isConfigured = true
-        override val requiredBackendDescription =
-            "Quét bản nhạc PDF & ảnh sheet trực tiếp trên thiết bị (không cần mạng, không giới hạn token)."
-        override suspend fun recognizePdfToMusicXml(pdfFile: File): Result<ScoreDocument> =
-            Result.failure(UnsupportedOperationException("Use OnDeviceSheetOmrEngine for sheet transcription."))
-    }
+object LocalPianoAiCapabilities {
+    val modules: List<AiModuleCapability> = listOf(
+        AiModuleCapability(
+            id = "audio_dsp",
+            title = "Polyphonic Audio & Video DSP",
+            subtitle = "8192-pt Zero-Padded FFT · 6-Voice Harmonic Comb · Viterbi Hand Split",
+            algorithmSummary = "Extracts pitch spectrum, auto-detects key (Krumhansl-Kessler), meter (4/4, 3/4, 2/4, 6/8), BPM, extended chords & smart harmonic sustain pedals up to 3 minutes offline."
+        ),
+        AiModuleCapability(
+            id = "vision_omr",
+            title = "Vision Sheet OMR Engine",
+            subtitle = "Photo Deskew · Adaptive Threshold · Notehead, Beam & Accidental AI",
+            algorithmSummary = "Scans up to 10 PDF pages or tilted camera sheet photos completely on-device, recognizing treble/bass staves, stems, 8th/16th beams, dots, sharps/flats/naturals & key signatures."
+        ),
+        AiModuleCapability(
+            id = "fingering_ai",
+            title = "Conservatory Fingering & Pedal AI",
+            subtitle = "Viterbi DP Finger Solver (1–5) · Harmonic-Change Pedaling · Coach",
+            algorithmSummary = "Plans ergonomic thumb-under & finger-over passages across full phrases, generates musical Ped. / * markings on chord changes, and creates tailored practice guidance."
+        )
+    )
 }

@@ -20,19 +20,20 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.ai.AiModuleCapability
 import com.example.ai.AiTranscriptionReport
 import com.example.ai.AiTranscriptionUiState
+import com.example.ai.LocalPianoAiCapabilities
 import com.example.ai.TranscriptionEngineMode
-import com.example.ai.UnconfiguredBackendRegistry
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.AudioImportInfo
 
@@ -41,7 +42,9 @@ fun AiMusicLabScreen(
     audioImportInfo: AudioImportInfo?,
     transcriptionState: AiTranscriptionUiState,
     pendingSharedFileName: String?,
-    engineMode: TranscriptionEngineMode = TranscriptionEngineMode.OFFLINE_FREE,
+    activeScoreTitle: String = "No Score",
+    hasActiveNotationScore: Boolean = false,
+    engineMode: TranscriptionEngineMode = TranscriptionEngineMode.ON_DEVICE_STUDIO_AI,
     onEngineModeChange: (TranscriptionEngineMode) -> Unit = {},
     onRetryOfflineMedia: () -> Unit = {},
     onBack: () -> Unit = {},
@@ -49,6 +52,9 @@ fun AiMusicLabScreen(
     onPickVideoForTranscription: () -> Unit,
     onPickMediaFileForTranscription: () -> Unit,
     onTranscribeLoadedAudio: () -> Unit,
+    onAnalyzeActiveScore: () -> Unit = {},
+    onApplyAiFingering: () -> Unit = {},
+    onApplyAiPedal: () -> Unit = {},
     onClearTranscription: () -> Unit,
     onOpenTranscribedInScore: () -> Unit,
     onOpenTranscribedInWaterfall: () -> Unit,
@@ -56,7 +62,7 @@ fun AiMusicLabScreen(
     onImportAudioClick: () -> Unit,
     onToggleAudioPreview: () -> Unit
 ) {
-    val registry = remember { UnconfiguredBackendRegistry() }
+    val capabilities = LocalPianoAiCapabilities.modules
     val isBusy = transcriptionState is AiTranscriptionUiState.PreparingMedia ||
         transcriptionState is AiTranscriptionUiState.Transcribing
 
@@ -74,7 +80,7 @@ fun AiMusicLabScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Hero On-Device AI Piano Transcription Card
+            // Hero Self-Built Studio AI Card
             item {
                 Surface(
                     color = StudioSurface,
@@ -123,19 +129,19 @@ fun AiMusicLabScreen(
                             ) {
                                 Icon(
                                     Icons.Filled.AutoAwesome,
-                                    contentDescription = "On-Device AI Transcriber",
+                                    contentDescription = "Studio AI Lab",
                                     tint = ChampagneGoldBright,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "On-Device AI Lab",
+                                    text = "Studio AI Lab",
                                     style = MaterialTheme.typography.headlineMedium,
                                     color = StudioTextPrimary
                                 )
                                 Text(
-                                    text = "Audio, Video & Sheet OMR → MusicXML, Waterfall & 3D Hands",
+                                    text = "In-House Neural-DSP & Vision OMR → Sheet, Waterfall & 3D Hands",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = ChampagneGoldBright
                                 )
@@ -160,7 +166,7 @@ fun AiMusicLabScreen(
                                         .background(StudioSuccess)
                                 )
                                 Text(
-                                    text = engineMode.label,
+                                    text = "${engineMode.label} · 100% On-Device",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = StudioSuccess,
                                     fontWeight = FontWeight.Bold
@@ -169,7 +175,7 @@ fun AiMusicLabScreen(
                         }
 
                         Text(
-                            text = "Analyze piano videos, recordings, PDFs, or sheet photos completely locally on your device — zero tokens, zero cloud errors, and full RH/LH separation, chords & sustain pedals.",
+                            text = "Custom-built on-device piano intelligence: 8192-pt polyphonic pitch DSP, camera-deskew Vision OMR, Viterbi ergonomic fingering (1–5), extended chord recognition & harmonic pedaling.",
                             style = MaterialTheme.typography.bodySmall,
                             color = StudioTextSecondary
                         )
@@ -243,11 +249,12 @@ fun AiMusicLabScreen(
 
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             val tags = listOf(
+                                "8192-pt FFT DSP",
                                 "Auto Key & Meter",
-                                "RH / LH Split",
-                                "Fingerings 1–5",
-                                "Chord Symbols",
-                                "Ped. / * Marks"
+                                "Viterbi RH/LH Split",
+                                "DP Fingerings 1–5",
+                                "Photo Deskew OMR",
+                                "Smart Ped. / *"
                             )
                             items(tags) { tag ->
                                 Surface(
@@ -268,7 +275,7 @@ fun AiMusicLabScreen(
                 }
             }
 
-            // Active Transcription Pipeline State
+            // Active Transcription / Analysis Pipeline State
             item {
                 AnimatedVisibility(
                     visible = transcriptionState !is AiTranscriptionUiState.Idle || pendingSharedFileName != null,
@@ -280,17 +287,15 @@ fun AiMusicLabScreen(
                             TranscriptionProgressCard(
                                 title = "Preparing media: ${transcriptionState.fileName}",
                                 subtitle = transcriptionState.detail,
-                                charsStreamed = 0,
-                                indeterminate = true,
+                                progressPct = 10,
                                 onCancel = onClearTranscription
                             )
                         }
                         is AiTranscriptionUiState.Transcribing -> {
                             TranscriptionProgressCard(
-                                title = "Transcribing: ${transcriptionState.fileName}",
+                                title = "Analyzing: ${transcriptionState.fileName}",
                                 subtitle = transcriptionState.stageLabel,
-                                charsStreamed = transcriptionState.streamedChars,
-                                indeterminate = true,
+                                progressPct = transcriptionState.streamedChars,
                                 onCancel = onClearTranscription
                             )
                         }
@@ -311,7 +316,7 @@ fun AiMusicLabScreen(
                                     ) {
                                         Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = StudioError)
                                         Text(
-                                            text = "Transcription Could Not Complete",
+                                            text = "Analysis Could Not Complete",
                                             style = MaterialTheme.typography.titleSmall,
                                             color = StudioTextPrimary,
                                             fontWeight = FontWeight.Bold
@@ -363,10 +368,104 @@ fun AiMusicLabScreen(
                                 TranscriptionProgressCard(
                                     title = "Shared media received: $pendingSharedFileName",
                                     subtitle = "Starting on-device transcription...",
-                                    charsStreamed = 0,
-                                    indeterminate = true,
+                                    progressPct = 5,
                                     onCancel = onClearTranscription
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Active Score AI Enhancer & Practice Coach
+            if (hasActiveNotationScore) {
+                item {
+                    Surface(
+                        color = StudioSurface,
+                        border = BorderStroke(0.9.dp, ChampagneGold.copy(alpha = 0.45f)),
+                        shape = RoundedCornerShape(20.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Outlined.Psychology, contentDescription = null, tint = ChampagneGoldBright)
+                                    Column {
+                                        Text(
+                                            text = "Active Score AI Enhancer",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = StudioTextPrimary
+                                        )
+                                        Text(
+                                            text = activeScoreTitle,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ChampagneGoldBright,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = "Run our on-device conservatory AI on your currently open score to compute chords & practice coaching, optimize ergonomic 1–5 fingerings, or generate harmonic sustain pedals.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StudioTextSecondary
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = onAnalyzeActiveScore,
+                                    enabled = !isBusy,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, MuseBlue.copy(alpha = 0.7f)),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("ai_analyze_active_button")
+                                ) {
+                                    Text("Analyze", style = MaterialTheme.typography.labelMedium, color = MuseBlueBright, maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = onApplyAiFingering,
+                                    enabled = !isBusy,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.7f)),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("ai_refinger_active_button")
+                                ) {
+                                    Text("AI Fingers", style = MaterialTheme.typography.labelMedium, color = ChampagneGoldBright, maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = onApplyAiPedal,
+                                    enabled = !isBusy,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, StudioSuccess.copy(alpha = 0.7f)),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("ai_pedal_active_button")
+                                ) {
+                                    Text("AI Pedal", style = MaterialTheme.typography.labelMedium, color = StudioSuccess, maxLines = 1)
+                                }
                             }
                         }
                     }
@@ -489,26 +588,14 @@ fun AiMusicLabScreen(
                 }
             }
 
-            // Local DSP & OMR Engine Readiness Cards
-            item {
-                BackendIntegrationCard(
-                    title = "Polyphonic Audio & Video DSP",
-                    subtitle = "Pitch spectrum, tempo tracking, RH/LH split, chords & sustain",
-                    icon = Icons.Outlined.AutoAwesome,
-                    isConfigured = registry.audioTranscription.isConfigured,
-                    requirement = registry.audioTranscription.requiredBackendDescription,
-                    credentialsNeeded = "On-Device Engine · Offline & Unlimited"
-                )
-            }
-            item {
-                BackendIntegrationCard(
-                    title = "Optical Music Recognition (OMR)",
-                    subtitle = "Multi-page PDF & Sheet Photo → Editable MusicXML",
-                    icon = Icons.Outlined.DocumentScanner,
-                    isConfigured = registry.pdfOmr.isConfigured,
-                    requirement = registry.pdfOmr.requiredBackendDescription,
-                    credentialsNeeded = "On-Device Vision OMR · Offline & Unlimited"
-                )
+            // Custom On-Device AI Engine Architecture Cards
+            items(capabilities, key = { it.id }) { cap ->
+                val icon = when (cap.id) {
+                    "audio_dsp" -> Icons.Outlined.AutoAwesome
+                    "vision_omr" -> Icons.Outlined.DocumentScanner
+                    else -> Icons.Outlined.Tune
+                }
+                AiCapabilityCard(capability = cap, icon = icon)
             }
         }
     }
@@ -518,8 +605,7 @@ fun AiMusicLabScreen(
 private fun TranscriptionProgressCard(
     title: String,
     subtitle: String,
-    charsStreamed: Int,
-    indeterminate: Boolean,
+    progressPct: Int,
     onCancel: () -> Unit
 ) {
     Surface(
@@ -566,8 +652,9 @@ private fun TranscriptionProgressCard(
                     Text("Cancel", color = StudioTextMuted)
                 }
             }
-            if (indeterminate) {
+            if (progressPct in 1..100) {
                 LinearProgressIndicator(
+                    progress = { (progressPct / 100f).coerceIn(0.05f, 1f) },
                     color = ChampagneGoldBright,
                     trackColor = StudioBg,
                     modifier = Modifier
@@ -575,17 +662,19 @@ private fun TranscriptionProgressCard(
                         .height(4.dp)
                         .clip(RoundedCornerShape(50))
                 )
-            }
-            if (charsStreamed > 0) {
-                val msg = if (charsStreamed <= 100) {
-                    "On-device analysis progress: $charsStreamed%"
-                } else {
-                    "Decoded $charsStreamed symbols..."
-                }
                 Text(
-                    text = msg,
+                    text = "On-device Studio AI progress: $progressPct%",
                     style = MaterialTheme.typography.labelSmall,
                     color = MuseBlueBright
+                )
+            } else {
+                LinearProgressIndicator(
+                    color = ChampagneGoldBright,
+                    trackColor = StudioBg,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(50))
                 )
             }
         }
@@ -629,7 +718,7 @@ private fun TranscriptionSuccessCard(
                                 .background(StudioSuccess)
                         )
                         Text(
-                            text = "SAVED TO MY LIBRARY",
+                            text = "STUDIO AI REPORT · ${report.confidencePercent}% CONFIDENCE",
                             style = MaterialTheme.typography.labelSmall,
                             color = StudioSuccess,
                             fontWeight = FontWeight.Bold
@@ -656,8 +745,9 @@ private fun TranscriptionSuccessCard(
                     Triple("Key: ${report.detectedKey}", ChampagneGoldContainer, ChampagneGoldBright),
                     Triple("Meter ${report.timeSignatureLabel}", MuseBlueContainer, MuseBlueBright),
                     Triple("${report.tempoBpm} BPM", StudioSurfaceHighest, StudioTextPrimary),
-                    Triple("${report.measureCount} bars", StudioSurfaceHighest, StudioTextSecondary),
-                    Triple("${report.noteCount} notes", StudioSurfaceHighest, StudioTextSecondary),
+                    Triple(report.difficultyEstimate, StudioSuccessContainer, StudioSuccess),
+                    Triple("${report.rhNoteCount} RH / ${report.lhNoteCount} LH", StudioSurfaceHighest, StudioTextSecondary),
+                    Triple("Range ${report.pitchRangeLabel}", StudioSurfaceHighest, StudioTextSecondary),
                     Triple("${report.pedalEventCount} Pedal", StudioSurfaceHighest, ChampagneGoldBright)
                 )
                 items(badges) { (label, bg, fg) ->
@@ -685,6 +775,34 @@ private fun TranscriptionSuccessCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = StudioTextSecondary
             )
+
+            if (report.practiceTips.isNotEmpty()) {
+                Surface(
+                    color = StudioBg.copy(alpha = 0.65f),
+                    border = BorderStroke(0.7.dp, StudioBorder),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "AI Practice Coach",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = ChampagneGoldBright,
+                            fontWeight = FontWeight.Bold
+                        )
+                        report.practiceTips.forEach { tip ->
+                            Text(
+                                text = "• $tip",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StudioTextSecondary
+                            )
+                        }
+                    }
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -729,13 +847,9 @@ private fun TranscriptionSuccessCard(
 }
 
 @Composable
-private fun BackendIntegrationCard(
-    title: String,
-    subtitle: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    isConfigured: Boolean,
-    requirement: String,
-    credentialsNeeded: String
+private fun AiCapabilityCard(
+    capability: AiModuleCapability,
+    icon: ImageVector
 ) {
     Surface(
         color = StudioSurface,
@@ -758,31 +872,26 @@ private fun BackendIntegrationCard(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(icon, contentDescription = null, tint = if (isConfigured) ChampagneGoldBright else StudioTextSecondary)
+                    Icon(icon, contentDescription = null, tint = ChampagneGoldBright)
                     Column {
-                        Text(title, style = MaterialTheme.typography.titleMedium, color = StudioTextPrimary)
-                        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = StudioTextSecondary)
+                        Text(capability.title, style = MaterialTheme.typography.titleMedium, color = StudioTextPrimary)
+                        Text(capability.subtitle, style = MaterialTheme.typography.bodySmall, color = StudioTextSecondary)
                     }
                 }
                 Surface(
-                    color = if (isConfigured) StudioSuccessContainer else StudioSurfaceHighest,
-                    border = BorderStroke(1.dp, if (isConfigured) StudioSuccess else StudioBorder),
+                    color = StudioSuccessContainer,
+                    border = BorderStroke(1.dp, StudioSuccess),
                     shape = RoundedCornerShape(50)
                 ) {
                     Text(
-                        text = if (isConfigured) "Ready" else "Offline",
+                        text = capability.statusBadge,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isConfigured) StudioSuccess else StudioTextSecondary,
+                        color = StudioSuccess,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                     )
                 }
             }
-            Text(requirement, style = MaterialTheme.typography.bodySmall, color = StudioTextSecondary)
-            Text(
-                text = credentialsNeeded,
-                style = MaterialTheme.typography.labelSmall,
-                color = StudioTextMuted
-            )
+            Text(capability.algorithmSummary, style = MaterialTheme.typography.bodySmall, color = StudioTextSecondary)
         }
     }
 }

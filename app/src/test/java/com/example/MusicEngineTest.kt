@@ -862,4 +862,96 @@ class MusicEngineTest {
         assertEquals(0, plan.cursorPositionAtBeat(9.0)?.measureIndex)
         assertEquals(2, plan.cursorPositionAtBeat(13.0)?.measureIndex)
     }
+
+    @Test
+    fun `viterbi fingering AI produces smooth C-major scale thumb-under and updates score notes`() {
+        val cScalePitches = listOf(
+            Pitch('C', 0, 4), Pitch('D', 0, 4), Pitch('E', 0, 4), Pitch('F', 0, 4),
+            Pitch('G', 0, 4), Pitch('A', 0, 4), Pitch('B', 0, 4), Pitch('C', 0, 5)
+        )
+        val notes = cScalePitches.mapIndexed { idx, p ->
+            ScoreNote(
+                id = "sc_$idx",
+                pitch = p,
+                isRest = false,
+                hand = Hand.RIGHT,
+                staff = 1,
+                voice = 1,
+                startBeatInMeasure = (idx % 4).toDouble(),
+                durationBeats = 1.0,
+                noteType = NoteType.QUARTER
+            )
+        }
+        val doc = ScoreDocument(
+            id = "c_scale",
+            title = "C Scale",
+            composer = "AI Test",
+            measures = listOf(
+                ScoreMeasure(1, notes.subList(0, 4)),
+                ScoreMeasure(2, notes.subList(4, 8))
+            )
+        )
+
+        val fingered = FingeringAnalyzer.applyAiFingeringToScore(doc, overwriteExisting = true)
+        val rhFingers = fingered.measures.flatMap { it.notes }.mapNotNull { it.finger }
+        assertEquals(8, rhFingers.size)
+        assertTrue(rhFingers.all { it in 1..5 })
+        // Ascending 8-note C major scale should include a thumb-under reset to 1 in the middle (e.g. F4) and end on 4 or 5
+        assertTrue("Expected thumb-under crossing in $rhFingers", rhFingers.drop(1).dropLast(1).contains(1))
+        assertTrue("Expected top C5 on finger 4 or 5 in $rhFingers", rhFingers.last() in 4..5)
+    }
+
+    @Test
+    fun `harmony AI recognizes extended chords and splits sustain pedal on mid-bar harmonic change`() {
+        val m1Notes = listOf(
+            // Beat 0..2: C major triad
+            ScoreNote("c3", Pitch('C', 0, 3), false, Hand.LEFT, 2, 2, 0.0, 2.0, NoteType.HALF),
+            ScoreNote("e4", Pitch('E', 0, 4), false, Hand.RIGHT, 1, 1, 0.0, 1.0, NoteType.QUARTER),
+            ScoreNote("g4", Pitch('G', 0, 4), false, Hand.RIGHT, 1, 1, 0.0, 1.0, NoteType.QUARTER),
+            // Beat 2..4: G7 harmony
+            ScoreNote("g2", Pitch('G', 0, 2), false, Hand.LEFT, 2, 2, 2.0, 2.0, NoteType.HALF),
+            ScoreNote("b4", Pitch('B', 0, 4), false, Hand.RIGHT, 1, 1, 2.0, 1.0, NoteType.QUARTER),
+            ScoreNote("d5", Pitch('D', 0, 5), false, Hand.RIGHT, 1, 1, 2.0, 1.0, NoteType.QUARTER),
+            ScoreNote("f5", Pitch('F', 0, 5), false, Hand.RIGHT, 1, 1, 2.5, 1.0, NoteType.QUARTER)
+        )
+        val doc = ScoreDocument(
+            id = "harmony_test",
+            title = "Cadence",
+            composer = "AI Test",
+            keySignature = KeySignature(0, "major"),
+            timeSignature = TimeSignature(4, 4),
+            tempoBpm = 100,
+            measures = listOf(ScoreMeasure(1, m1Notes))
+        )
+
+        val firstHalfChord = com.example.ai.PianoHarmonyAnalyzer.inferChordSymbol(
+            m1Notes.filter { it.startBeatInMeasure < 2.0 },
+            doc.keySignature
+        )
+        val secondHalfChord = com.example.ai.PianoHarmonyAnalyzer.inferChordSymbol(
+            m1Notes.filter { it.startBeatInMeasure >= 2.0 },
+            doc.keySignature
+        )
+        assertEquals("C", firstHalfChord)
+        assertEquals("G7", secondHalfChord)
+
+        val pedals = com.example.ai.PianoHarmonyAnalyzer.generateSmartPedalEvents(doc)
+        assertEquals("Expected two pedal cycles (down/up x2) for mid-bar C -> G7 change", 4, pedals.size)
+        assertTrue(pedals[0].isDown)
+        assertFalse(pedals[1].isDown)
+        assertTrue(pedals[2].isDown)
+        assertEquals(2.0, pedals[2].beatGlobal, 0.05)
+
+        val report = com.example.ai.PianoHarmonyAnalyzer.buildReport(
+            score = doc.copy(pedalEvents = pedals),
+            sourceLabel = "Unit Test",
+            mediaDurationMs = 2400L,
+            usedVisualKeyframes = false,
+            confidencePercent = 94
+        )
+        assertEquals(94, report.confidencePercent)
+        assertTrue(report.practiceTips.isNotEmpty())
+        assertTrue(report.rhNoteCount > 0 && report.lhNoteCount > 0)
+    }
 }
+

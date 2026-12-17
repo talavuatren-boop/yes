@@ -589,6 +589,8 @@ fun PianoStudioAppShell(
                             audioImportInfo = audioImportInfo,
                             transcriptionState = transcriptionState,
                             pendingSharedFileName = pendingSharedMedia?.second,
+                            activeScoreTitle = activeScoreTitle,
+                            hasActiveNotationScore = activeContent is LoadedScoreContent.Notation,
                             engineMode = engineMode,
                             onEngineModeChange = viewModel::setEngineMode,
                             onRetryOfflineMedia = viewModel::transcribeLastMediaOffline,
@@ -607,6 +609,9 @@ fun PianoStudioAppShell(
                             onTranscribeLoadedAudio = {
                                 audioImportInfo?.uri?.let { viewModel.transcribeMediaUri(it) }
                             },
+                            onAnalyzeActiveScore = viewModel::analyzeActiveScoreWithAi,
+                            onApplyAiFingering = viewModel::applyAiFingeringToActiveScore,
+                            onApplyAiPedal = viewModel::applyAiSmartPedalToActiveScore,
                             onClearTranscription = viewModel::clearTranscriptionState,
                             onOpenTranscribedInScore = { navigateTo(StudioDestination.STUDIO) },
                             onOpenTranscribedInWaterfall = { navigateTo(StudioDestination.PLAYER) },

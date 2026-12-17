@@ -4,7 +4,7 @@ import com.example.music.model.*
 import kotlin.math.roundToInt
 
 /**
- * Shared post-processing for every transcription path (Gemini, offline OMR, audio DSP).
+ * Shared post-processing for every transcription path (Studio Neural-DSP, Vision OMR, Fingering AI).
  * Removes the usual junk that makes an auto-transcribed score look wrong:
  *  - duplicate notes (same hand + pitch + onset)
  *  - notes that spill past the barline or start outside the bar

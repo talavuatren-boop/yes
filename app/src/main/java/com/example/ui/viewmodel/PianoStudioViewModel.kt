@@ -11,7 +11,7 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiTranscriptionUiState
-import com.example.ai.GeminiPianoTranscriber
+import com.example.ai.LocalPianoAiEngine
 import com.example.ai.SheetConversionUiState
 import com.example.ai.TranscriptionEngineMode
 import com.example.audio.HandPlaybackMode
@@ -28,10 +28,8 @@ import com.example.data.repository.OnlineCatalogState
 import com.example.data.repository.OnlineSheetItem
 import com.example.data.repository.OnlineSheetRepository
 import com.example.data.repository.ScoreRepository
-import com.example.music.audio.OnDeviceAudioTranscriber
 import com.example.music.midi.MidiCodec
 import com.example.music.model.*
-import com.example.music.omr.OnDeviceSheetOmrEngine
 import com.example.music.xml.MusicXmlSerializer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -84,9 +82,7 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
     private val audioEngine = PianoAudioEngine(application, sampleBank)
     val playbackEngine = PlaybackEngine(audioEngine, viewModelScope)
     private val midiInputController = MidiInputController(application, playbackEngine)
-    private val transcriber = GeminiPianoTranscriber(application)
-    private val offlineOmrEngine = OnDeviceSheetOmrEngine(application)
-    private val offlineAudioTranscriber = OnDeviceAudioTranscriber(application)
+    private val localAiEngine = LocalPianoAiEngine(application)
 
     val playbackState: StateFlow<PlaybackState> = playbackEngine.state
     val sampleLoadState: StateFlow<SampleLoadState> = sampleBank.loadState
@@ -146,7 +142,7 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
     private val _pendingSharedMedia = MutableStateFlow<Pair<Uri, String>?>(null)
     val pendingSharedMedia: StateFlow<Pair<Uri, String>?> = _pendingSharedMedia.asStateFlow()
 
-    private val _engineMode = MutableStateFlow(TranscriptionEngineMode.OFFLINE_FREE)
+    private val _engineMode = MutableStateFlow(TranscriptionEngineMode.ON_DEVICE_STUDIO_AI)
     val engineMode: StateFlow<TranscriptionEngineMode> = _engineMode.asStateFlow()
 
     private var lastMediaUriForRetry: Uri? = null
@@ -381,13 +377,13 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun convertActiveReferenceOffline() {
-        _engineMode.value = TranscriptionEngineMode.OFFLINE_FREE
+        _engineMode.value = TranscriptionEngineMode.ON_DEVICE_STUDIO_AI
         val entity = when (val c = _activeContent.value) {
             is LoadedScoreContent.PdfReference -> c.entity
             is LoadedScoreContent.ImageReference -> c.entity
             else -> return
         }
-        convertEntityToNotation(entity, mode = TranscriptionEngineMode.OFFLINE_FREE)
+        convertEntityToNotation(entity, mode = TranscriptionEngineMode.ON_DEVICE_STUDIO_AI)
     }
 
     fun cancelSheetConversion() {
@@ -428,7 +424,7 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
                 streamedChars = 0
             )
             try {
-                val (scoreDoc, report) = offlineOmrEngine.transcribeSheetFile(
+                val (scoreDoc, report) = localAiEngine.transcribeSheetFile(
                     file = file,
                     title = entity.title,
                     isPdf = isPdf
@@ -855,7 +851,60 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
         _audioImportInfo.update { it?.copy(isPlayingPreview = false) }
     }
 
-    // --- Gemini AI Video & Audio Piano Transcription ---
+    // --- Studio On-Device AI Video, Audio & Score Intelligence ---
+
+    fun applyAiFingeringToActiveScore() {
+        val current = _activeContent.value as? LoadedScoreContent.Notation
+        if (current == null) {
+            _statusMessage.value = "Open a notation score first to run AI Fingering."
+            return
+        }
+        viewModelScope.launch {
+            val enhanced = withContext(Dispatchers.Default) {
+                localAiEngine.applySmartFingering(current.score)
+            }
+            val updatedEntity = repository.saveEditedScore(enhanced)
+            _activeContent.value = LoadedScoreContent.Notation(enhanced, updatedEntity)
+            playbackEngine.loadScore(enhanced)
+            val report = withContext(Dispatchers.Default) { localAiEngine.analyzeScore(enhanced) }
+            _transcriptionState.value = AiTranscriptionUiState.Success(report, enhanced)
+            _statusMessage.value = "Applied Conservatory AI Fingerings (1–5) to \"${enhanced.title}\"."
+        }
+    }
+
+    fun applyAiSmartPedalToActiveScore() {
+        val current = _activeContent.value as? LoadedScoreContent.Notation
+        if (current == null) {
+            _statusMessage.value = "Open a notation score first to run AI Smart Pedal."
+            return
+        }
+        viewModelScope.launch {
+            val enhanced = withContext(Dispatchers.Default) {
+                localAiEngine.applySmartPedaling(current.score)
+            }
+            val updatedEntity = repository.saveEditedScore(enhanced)
+            _activeContent.value = LoadedScoreContent.Notation(enhanced, updatedEntity)
+            playbackEngine.loadScore(enhanced)
+            val report = withContext(Dispatchers.Default) { localAiEngine.analyzeScore(enhanced) }
+            _transcriptionState.value = AiTranscriptionUiState.Success(report, enhanced)
+            _statusMessage.value = "Generated ${enhanced.pedalEvents.size} harmonic sustain pedal events."
+        }
+    }
+
+    fun analyzeActiveScoreWithAi() {
+        val current = _activeContent.value as? LoadedScoreContent.Notation
+        if (current == null) {
+            _statusMessage.value = "Open a notation score first to analyze harmony & difficulty."
+            return
+        }
+        viewModelScope.launch {
+            val report = withContext(Dispatchers.Default) {
+                localAiEngine.analyzeScore(current.score)
+            }
+            _transcriptionState.value = AiTranscriptionUiState.Success(report, current.score)
+            _statusMessage.value = "Analyzed \"${current.score.title}\": ${report.detectedKey}, ${report.difficultyEstimate}."
+        }
+    }
 
     fun handleIncomingShareIntent(uri: Uri) {
         val displayName = resolveUriDisplayName(uri) ?: "Shared Media"
@@ -872,8 +921,8 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
 
     fun transcribeLastMediaOffline() {
         val uri = lastMediaUriForRetry ?: _audioImportInfo.value?.uri ?: return
-        _engineMode.value = TranscriptionEngineMode.OFFLINE_FREE
-        transcribeMediaUri(uri, mode = TranscriptionEngineMode.OFFLINE_FREE)
+        _engineMode.value = TranscriptionEngineMode.ON_DEVICE_STUDIO_AI
+        transcribeMediaUri(uri, mode = TranscriptionEngineMode.ON_DEVICE_STUDIO_AI)
     }
 
     fun transcribeMediaUri(
@@ -886,10 +935,10 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
         transcriptionJob = viewModelScope.launch {
             _transcriptionState.value = AiTranscriptionUiState.PreparingMedia(
                 fileName = fileName,
-                detail = "Đang giải mã âm thanh trực tiếp trên máy (On-Device AI)..."
+                detail = "Decoding audio stream on device (Studio Neural-DSP AI)..."
             )
             try {
-                val (scoreDoc, report) = offlineAudioTranscriber.transcribeUri(uri) { stage, pct ->
+                val (scoreDoc, report) = localAiEngine.transcribeMedia(uri) { stage, pct ->
                     _transcriptionState.value = AiTranscriptionUiState.Transcribing(
                         fileName = fileName,
                         stageLabel = stage,
@@ -901,7 +950,7 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
                 playbackEngine.loadScore(scoreDoc)
                 _transcriptionState.value = AiTranscriptionUiState.Success(report, scoreDoc)
                 _pendingSharedMedia.value = null
-                _statusMessage.value = "Đã phiên âm xong: \"${scoreDoc.title}\" (${report.detectedKey}, ${report.tempoBpm} BPM)"
+                _statusMessage.value = "Transcribed \"${scoreDoc.title}\" (${report.detectedKey}, ${report.tempoBpm} BPM)"
             } catch (e: TimeoutCancellationException) {
                 Log.e("PianoStudioViewModel", "Transcription timed out", e)
                 _transcriptionState.value = AiTranscriptionUiState.Error(

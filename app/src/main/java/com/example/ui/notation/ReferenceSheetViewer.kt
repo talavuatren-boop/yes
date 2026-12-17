@@ -54,7 +54,7 @@ fun ReferenceSheetViewer(
     title: String,
     isPdf: Boolean,
     conversionState: SheetConversionUiState = SheetConversionUiState.Idle,
-    engineMode: TranscriptionEngineMode = TranscriptionEngineMode.OFFLINE_FREE,
+    engineMode: TranscriptionEngineMode = TranscriptionEngineMode.ON_DEVICE_STUDIO_AI,
     onToggleEngineMode: (TranscriptionEngineMode) -> Unit = {},
     onBack: () -> Unit,
     onConvertToNotation: () -> Unit,
@@ -344,7 +344,7 @@ fun ReferenceSheetViewer(
 
                     FilterChip(
                         selected = true,
-                        onClick = { onToggleEngineMode(TranscriptionEngineMode.OFFLINE_FREE) },
+                        onClick = { onToggleEngineMode(TranscriptionEngineMode.ON_DEVICE_STUDIO_AI) },
                         shape = RoundedCornerShape(50),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = StudioSuccess.copy(alpha = 0.2f),
