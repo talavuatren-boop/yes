@@ -1060,6 +1060,153 @@ class MusicEngineTest {
         assertTrue(doc.measures[0].notes.any { it.hand == Hand.LEFT && it.pitch?.step == 'C' && it.pitch?.octave == 4 })
         assertTrue(doc.measures[1].notes.any { it.hand == Hand.LEFT && it.noteType == NoteType.WHOLE })
     }
+
+    @Test
+    fun `audio engine prevents clipping on loud 10-note chords and deduplicates unison triggers`() {
+        val bank = com.example.audio.SalamanderSampleBank()
+        val sr = com.example.audio.SalamanderSampleBank.TARGET_SAMPLE_RATE
+        val sineC4 = FloatArray(sr) { i ->
+            val t = i.toDouble() / sr
+            (kotlin.math.sin(2.0 * Math.PI * 261.63 * t) * 0.78).toFloat()
+        }
+        bank.registerTestZone(60, "C4", sineC4)
+
+        // 1. Dense 10-note ff chord with sustain pedal should never hard-clip to Short.MAX_VALUE
+        val chordEng = com.example.audio.PianoAudioEngine(sampleBank = bank).apply {
+            setVolume(1.0f)
+            setSustainPedal(true)
+        }
+        for (midi in listOf(36, 43, 48, 55, 60, 64, 67, 72, 76, 79)) {
+            chordEng.noteOn("chord_$midi", midi, 127)
+        }
+        val buf = ShortArray(4096 * 2)
+        chordEng.renderStereoFrames(4096, buf)
+        val maxAbs = buf.maxOf { kotlin.math.abs(it.toInt()) }
+        val maxClippedSamples = buf.count { kotlin.math.abs(it.toInt()) >= Short.MAX_VALUE - 2 }
+        assertTrue("Expected rich output > 12000, got $maxAbs", maxAbs > 12000)
+        assertEquals("Expected zero flat-top clipped samples, got $maxClippedSamples", 0, maxClippedSamples)
+
+        // 2. Simultaneous unison triggers on the exact same MIDI key should not double waveform amplitude
+        val singleEng = com.example.audio.PianoAudioEngine(sampleBank = bank).apply {
+            setVolume(0.9f)
+            setReverbAmount(0f)
+            noteOn("u1", 60, 100)
+        }
+        val unisonEng = com.example.audio.PianoAudioEngine(sampleBank = bank).apply {
+            setVolume(0.9f)
+            setReverbAmount(0f)
+            noteOn("u1", 60, 100)
+            noteOn("u2", 60, 100)
+        }
+        val singlePcm = ShortArray(2048)
+        val unisonPcm = ShortArray(2048)
+        singleEng.renderMonoFrames(2048, singlePcm)
+        unisonEng.renderMonoFrames(2048, unisonPcm)
+        val singlePeak = singlePcm.drop(512).maxOf { kotlin.math.abs(it.toInt()) }
+        val unisonPeak = unisonPcm.drop(512).maxOf { kotlin.math.abs(it.toInt()) }
+        assertTrue(
+            "Simultaneous unison ($unisonPeak) should not stack to ~2x single note ($singlePeak)",
+            unisonPeak < singlePeak * 1.35
+        )
+    }
+
+    @Test
+    fun `musicxml parses notations tied tags and roundtrips multivoice 32nds triplets and double dots`() {
+        val tiedOnlyXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <score-partwise version="3.1">
+              <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+              <part id="P1">
+                <measure number="1">
+                  <attributes>
+                    <divisions>4</divisions>
+                    <time><beats>4</beats><beat-type>4</beat-type></time>
+                    <staves>2</staves>
+                  </attributes>
+                  <note>
+                    <pitch><step>C</step><octave>5</octave></pitch>
+                    <duration>16</duration>
+                    <voice>1</voice><type>whole</type><staff>1</staff>
+                    <notations><tied type="start"/></notations>
+                  </note>
+                </measure>
+                <measure number="2">
+                  <note>
+                    <pitch><step>C</step><octave>5</octave></pitch>
+                    <duration>16</duration>
+                    <voice>1</voice><type>whole</type><staff>1</staff>
+                    <notations><tied type="stop"/></notations>
+                  </note>
+                </measure>
+              </part>
+            </score-partwise>
+        """.trimIndent()
+        val tiedDoc = MusicXmlParser.parseXmlString(tiedOnlyXml, "tied_only")
+        val c5Events = tiedDoc.playbackEvents.filter { it.midiNumber == 72 && it.hand == Hand.RIGHT }
+        assertEquals("Tied note across barline must produce 1 sustained event, not 2 doubled hits", 1, c5Events.size)
+        assertEquals(8.0, c5Events.first().durationBeats, 0.05)
+
+        // Multi-voice + 32nd + triplet + double-dot roundtrip
+        val m1 = ScoreMeasure(
+            number = 1,
+            notes = listOf(
+                // Voice 1 RH: double-dotted quarter (1.75) + 32nd (0.125) at 1.75 + eighth at 1.875? Cleanly 1.75 + 0.25 + 2.0:
+                ScoreNote("v1_a", Pitch('C', 0, 5), false, Hand.RIGHT, 1, 1, 0.0, 1.75, NoteType.QUARTER, dotted = true),
+                ScoreNote("v1_b", Pitch('D', 0, 5), false, Hand.RIGHT, 1, 1, 1.75, 0.125, NoteType.THIRTY_SECOND),
+                ScoreNote("v1_c", Pitch('E', 0, 5), false, Hand.RIGHT, 1, 1, 1.875, 0.125, NoteType.THIRTY_SECOND),
+                ScoreNote("v1_t1", Pitch('F', 0, 5), false, Hand.RIGHT, 1, 1, 2.0, 1.0 / 3.0, NoteType.EIGHTH),
+                // Voice 2 RH: overlapping inner accompaniment at beat 0.5 while voice 1 plays 1.75!
+                ScoreNote("v2_a", Pitch('G', 0, 4), false, Hand.RIGHT, 1, 3, 0.5, 0.5, NoteType.EIGHTH),
+                ScoreNote("v2_b", Pitch('A', 0, 4), false, Hand.RIGHT, 1, 3, 1.0, 1.0, NoteType.QUARTER),
+                ScoreNote("lh_a", Pitch('C', 0, 3), false, Hand.LEFT, 2, 2, 0.0, 4.0, NoteType.WHOLE)
+            )
+        )
+        val multiDoc = ScoreDocument("multi", "MultiVoice", "Test", measures = listOf(m1))
+        val rt = MusicXmlParser.parseXmlString(MusicXmlSerializer.serialize(multiDoc), "multi")
+        val rh = rt.measures[0].notes.filter { it.hand == Hand.RIGHT && !it.isRest }
+
+        val c5 = rh.first { it.pitch?.step == 'C' }
+        val d5 = rh.first { it.pitch?.step == 'D' }
+        val e5 = rh.first { it.pitch?.step == 'E' }
+        val f5 = rh.first { it.pitch?.step == 'F' }
+        val g4 = rh.first { it.pitch?.step == 'G' }
+        val a4 = rh.first { it.pitch?.step == 'A' }
+
+        assertEquals(0.0, c5.startBeatInMeasure, 0.02)
+        assertEquals(1.75, c5.durationBeats, 0.02)
+        assertEquals(1.75, d5.startBeatInMeasure, 0.02)
+        assertEquals(0.125, d5.durationBeats, 0.02)
+        assertEquals(1.875, e5.startBeatInMeasure, 0.02)
+        assertEquals(1.0 / 3.0, f5.durationBeats, 0.02)
+        assertEquals("Voice 2 inner note must stay at beat 0.5, not shift after voice 1", 0.5, g4.startBeatInMeasure, 0.02)
+        assertEquals(1.0, a4.startBeatInMeasure, 0.02)
+    }
+
+    @Test
+    fun `omr keeps shared-stem 2nd interval chord notes together without splitting beats`() {
+        val raw = com.example.music.omr.RawOmrMeasure(
+            notes = listOf(
+                com.example.music.omr.RawOmrNote(
+                    xCenter = 120f, yCenter = 100f, diatonicIndex = 30, hand = Hand.RIGHT,
+                    isHollow = false, hasStem = true, stemX = 129, stemIsUp = true
+                ),
+                // Harmonic 2nd on opposite side of the SAME stem (x offset > 0.55*d = 8px, but same stemX=129!)
+                com.example.music.omr.RawOmrNote(
+                    xCenter = 138f, yCenter = 93f, diatonicIndex = 31, hand = Hand.RIGHT,
+                    isHollow = false, hasStem = true, stemX = 129, stemIsUp = true
+                )
+            ),
+            xStart = 100,
+            xEnd = 400,
+            staffSpace = 14f,
+            timeSigHint = TimeSignature(4, 4)
+        )
+        val (doc, _) = com.example.music.omr.SheetOmrAnalyzer.buildScoreDocument(listOf(raw), "Chord_2nd", "Test")
+        val rhReal = doc.measures[0].notes.filter { it.hand == Hand.RIGHT && !it.isRest }
+        assertEquals(2, rhReal.size)
+        assertEquals("Both notes of 2nd interval must share the same beat", rhReal[0].startBeatInMeasure, rhReal[1].startBeatInMeasure, 0.001)
+    }
 }
+
 
 

@@ -5,7 +5,7 @@ import kotlin.math.roundToInt
 
 object MusicXmlSerializer {
 
-    private const val DIVISIONS = 4 // 1 quarter note = 4 divisions (supports 16ths cleanly)
+    private const val DIVISIONS = 48 // Exact integer ticks for 32nds (6), dotted 16ths (18), double-dots, and triplets (8, 16, 32)
 
     fun serialize(score: ScoreDocument): String {
         val sb = StringBuilder()
@@ -99,11 +99,12 @@ object MusicXmlSerializer {
 
             val rightNotes = measure.notes.filter { it.hand == Hand.RIGHT }
             val leftNotes = measure.notes.filter { it.hand == Hand.LEFT }
+            val rhVoices = rightNotes.map { it.voice }.toSet()
 
-            appendStaffNotes(sb, rightNotes, staff = 1, voice = 1, measureTicks = measureTicks)
+            appendStaffNotes(sb, rightNotes, staff = 1, baseVoice = 1, reservedVoices = emptySet(), measureTicks = measureTicks)
             if (leftNotes.isNotEmpty()) {
                 sb.appendLine("""      <backup><duration>$measureTicks</duration></backup>""")
-                appendStaffNotes(sb, leftNotes, staff = 2, voice = 2, measureTicks = measureTicks)
+                appendStaffNotes(sb, leftNotes, staff = 2, baseVoice = 2, reservedVoices = rhVoices, measureTicks = measureTicks)
             }
 
             val stopEndingHere = measure.endingNumbers.isNotEmpty() &&
@@ -133,68 +134,115 @@ object MusicXmlSerializer {
         sb: StringBuilder,
         notes: List<ScoreNote>,
         staff: Int,
-        voice: Int,
+        baseVoice: Int,
+        reservedVoices: Set<Int>,
         measureTicks: Int
     ) {
         if (notes.isEmpty()) return
-        val sorted = notes.sortedWith(compareBy({ it.startBeatInMeasure }, { if (it.isGrace) 0 else 1 }))
-        var cursorTicks = 0
-        var lastStartTicks = -1
+        val maxReserved = (reservedVoices.maxOrNull() ?: 0).coerceAtLeast(baseVoice - 1)
+        val byVoice = notes.groupBy { it.voice }.toSortedMap()
+        var voiceOffset = 0
+        var prevCursorTicks = 0
 
-        for (note in sorted) {
-            val startTicks = (note.startBeatInMeasure * DIVISIONS).roundToInt().coerceIn(0, measureTicks)
-            val isChord = startTicks == lastStartTicks && !note.isRest && !note.isGrace
-            if (!isChord && startTicks > cursorTicks) {
-                val gap = startTicks - cursorTicks
-                sb.appendLine("""      <forward><duration>$gap</duration></forward>""")
-                cursorTicks = startTicks
-            }
-            val durTicks = (note.durationBeats * DIVISIONS).roundToInt().coerceAtLeast(1)
-
-            sb.appendLine("""      <note>""")
-            if (note.isGrace) sb.appendLine("""        <grace slash="yes"/>""")
-            if (isChord) sb.appendLine("""        <chord/>""")
-            if (note.isRest || note.pitch == null) {
-                sb.appendLine("""        <rest/>""")
+        byVoice.entries.forEachIndexed { vIdx, (origVoice, voiceNotes) ->
+            val xmlVoice = if (origVoice !in reservedVoices && origVoice > 0) {
+                origVoice
             } else {
-                sb.appendLine("""        <pitch>""")
-                sb.appendLine("""          <step>${note.pitch.step.uppercaseChar()}</step>""")
-                if (note.pitch.alter != 0) {
-                    sb.appendLine("""          <alter>${note.pitch.alter}</alter>""")
-                }
-                sb.appendLine("""          <octave>${note.pitch.octave}</octave>""")
-                sb.appendLine("""        </pitch>""")
+                maxReserved + 1 + voiceOffset++
             }
-            if (!note.isGrace) {
-                sb.appendLine("""        <duration>$durTicks</duration>""")
+            if (vIdx > 0 && prevCursorTicks > 0) {
+                sb.appendLine("""      <backup><duration>$prevCursorTicks</duration></backup>""")
             }
-            if (note.tieStop) sb.appendLine("""        <tie type="stop"/>""")
-            if (note.tieStart) sb.appendLine("""        <tie type="start"/>""")
-            sb.appendLine("""        <voice>$voice</voice>""")
-            sb.appendLine("""        <type>${if (note.isGrace) "eighth" else note.noteType.xmlName}</type>""")
-            if (note.dotted && !note.isGrace) sb.appendLine("""        <dot/>""")
-            val accText = when (note.accidental) {
-                Accidental.SHARP -> "sharp"
-                Accidental.FLAT -> "flat"
-                Accidental.NATURAL -> "natural"
-                Accidental.DOUBLE_SHARP -> "double-sharp"
-                Accidental.DOUBLE_FLAT -> "flat-flat"
-                Accidental.NONE -> null
-            }
-            if (accText != null) sb.appendLine("""        <accidental>$accText</accidental>""")
-            sb.appendLine("""        <staff>$staff</staff>""")
-            if (note.finger != null) {
-                sb.appendLine("""        <notations><technical><fingering>${note.finger}</fingering></technical></notations>""")
-            }
-            sb.appendLine("""      </note>""")
 
-            if (!isChord && !note.isGrace) {
-                lastStartTicks = startTicks
-                cursorTicks = (startTicks + durTicks).coerceAtMost(measureTicks)
+            val sorted = voiceNotes.sortedWith(
+                compareBy({ it.startBeatInMeasure }, { if (it.isGrace) 0 else 1 }, { -(it.pitch?.midiNumber ?: 0) })
+            )
+            var cursorTicks = 0
+            var lastStartTicks = -1
+
+            for (note in sorted) {
+                val startTicks = (note.startBeatInMeasure * DIVISIONS).roundToInt().coerceIn(0, measureTicks)
+                val isChord = startTicks == lastStartTicks && !note.isRest && !note.isGrace
+                if (!isChord) {
+                    if (startTicks > cursorTicks) {
+                        val gap = startTicks - cursorTicks
+                        sb.appendLine("""      <forward><duration>$gap</duration></forward>""")
+                        cursorTicks = startTicks
+                    } else if (startTicks < cursorTicks) {
+                        val back = cursorTicks - startTicks
+                        sb.appendLine("""      <backup><duration>$back</duration></backup>""")
+                        cursorTicks = startTicks
+                    }
+                }
+                val durTicks = (note.durationBeats * DIVISIONS).roundToInt().coerceAtLeast(1)
+                val isTriplet = durTicks == 8 || durTicks == 16 || durTicks == 32 || durTicks == 64
+                val doubleDotted = !note.isGrace && !isTriplet && (
+                    kotlin.math.abs(note.durationBeats - note.noteType.baseBeats * 1.75) < 0.04 ||
+                        (note.dotted && durTicks == (note.noteType.baseBeats * 1.75 * DIVISIONS).roundToInt())
+                    )
+                val singleDotted = !note.isGrace && !isTriplet && !doubleDotted && (
+                    note.dotted || kotlin.math.abs(note.durationBeats - note.noteType.baseBeats * 1.5) < 0.04
+                    )
+
+                sb.appendLine("""      <note>""")
+                if (note.isGrace) sb.appendLine("""        <grace slash="yes"/>""")
+                if (isChord) sb.appendLine("""        <chord/>""")
+                if (note.isRest || note.pitch == null) {
+                    sb.appendLine("""        <rest/>""")
+                } else {
+                    sb.appendLine("""        <pitch>""")
+                    sb.appendLine("""          <step>${note.pitch.step.uppercaseChar()}</step>""")
+                    if (note.pitch.alter != 0) {
+                        sb.appendLine("""          <alter>${note.pitch.alter}</alter>""")
+                    }
+                    sb.appendLine("""          <octave>${note.pitch.octave}</octave>""")
+                    sb.appendLine("""        </pitch>""")
+                }
+                if (!note.isGrace) {
+                    sb.appendLine("""        <duration>$durTicks</duration>""")
+                }
+                if (note.tieStop) sb.appendLine("""        <tie type="stop"/>""")
+                if (note.tieStart) sb.appendLine("""        <tie type="start"/>""")
+                sb.appendLine("""        <voice>$xmlVoice</voice>""")
+                sb.appendLine("""        <type>${if (note.isGrace) "eighth" else note.noteType.xmlName}</type>""")
+                if (singleDotted) {
+                    sb.appendLine("""        <dot/>""")
+                } else if (doubleDotted) {
+                    sb.appendLine("""        <dot/>""")
+                    sb.appendLine("""        <dot/>""")
+                }
+                if (isTriplet && !note.isGrace) {
+                    sb.appendLine("""        <time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>""")
+                }
+                val accText = when (note.accidental) {
+                    Accidental.SHARP -> "sharp"
+                    Accidental.FLAT -> "flat"
+                    Accidental.NATURAL -> "natural"
+                    Accidental.DOUBLE_SHARP -> "double-sharp"
+                    Accidental.DOUBLE_FLAT -> "flat-flat"
+                    Accidental.NONE -> null
+                }
+                if (accText != null) sb.appendLine("""        <accidental>$accText</accidental>""")
+                sb.appendLine("""        <staff>$staff</staff>""")
+                if (note.finger != null || note.tieStart || note.tieStop) {
+                    sb.append("""        <notations>""")
+                    if (note.tieStop) sb.append("""<tied type="stop"/>""")
+                    if (note.tieStart) sb.append("""<tied type="start"/>""")
+                    if (note.finger != null) sb.append("""<technical><fingering>${note.finger}</fingering></technical>""")
+                    sb.appendLine("""</notations>""")
+                }
+                sb.appendLine("""      </note>""")
+
+                if (!isChord && !note.isGrace) {
+                    lastStartTicks = startTicks
+                    cursorTicks = (startTicks + durTicks).coerceAtMost(measureTicks)
+                }
             }
-        }
-        if (cursorTicks < measureTicks) {
-            sb.appendLine("""      <forward><duration>${measureTicks - cursorTicks}</duration></forward>""")
+            if (cursorTicks < measureTicks) {
+                sb.appendLine("""      <forward><duration>${measureTicks - cursorTicks}</duration></forward>""")
+                cursorTicks = measureTicks
+            }
+            prevCursorTicks = cursorTicks
         }
     }
 

@@ -194,7 +194,9 @@ data class RawOmrNote(
     val hasStem: Boolean,
     val beamCount: Int = 0,
     val dotCount: Int = 0,
-    val detectedAlter: Int? = null
+    val detectedAlter: Int? = null,
+    val stemX: Int? = null,
+    val stemIsUp: Boolean? = null
 ) {
     val isDotted: Boolean get() = dotCount > 0
     val hasFlagOrBeam: Boolean get() = beamCount > 0
@@ -1762,7 +1764,9 @@ object SheetOmrAnalyzer {
                 hasStem = stem != null,
                 beamCount = beamInfo.count,
                 dotCount = dotCount,
-                detectedAlter = accidentalAlter
+                detectedAlter = accidentalAlter,
+                stemX = stem?.stemX,
+                stemIsUp = stem?.isUp
             )
         }
     }
@@ -2108,22 +2112,43 @@ object SheetOmrAnalyzer {
                     continue
                 }
 
-                // Tight horizontal clustering (0.55*d) prevents fast 16th/8th notes from merging into a chord
-                val clusters = clusterByX(handRaw, raw.staffSpace * 0.55f)
+                // Stem-aware chord clustering: keeps 2nds sharing a vertical stem together without merging sequential notes
+                val clusters = clusterByChordAndX(handRaw, raw.staffSpace * 0.55f, raw.staffSpace * 0.45f)
                 val clusterReps = clusters.map { cl ->
                     val maxBeam = cl.maxOf { it.beamCount }
                     val maxDot = cl.maxOf { it.dotCount }
                     cl.first().copy(beamCount = maxBeam, dotCount = maxDot)
                 }
                 val shapeDurations = clusterReps.map { shapeBeats(it) }
-                val shapesFillBar = abs(shapeDurations.sum() - timeSig.measureQuarterBeats) < 0.05
+                val totalShape = shapeDurations.sum()
+                val shapesFillBar = abs(totalShape - timeSig.measureQuarterBeats) < 0.05
                 val beatGrid = 0.25
+                val firstX = clusters.first().map { it.xCenter }.average().toFloat()
+                val contentStart = if (firstX - raw.xStart <= raw.staffSpace * 3.6f) {
+                    (firstX - raw.staffSpace * 0.5f).coerceAtLeast(raw.xStart.toFloat())
+                } else {
+                    raw.xStart.toFloat()
+                }
+                val contentSpan = (raw.xEnd - contentStart).coerceAtLeast(raw.staffSpace * 4f)
+
                 val mappedBeats = if (shapesFillBar) {
                     var acc = 0.0
                     shapeDurations.map { dur -> val b = acc; acc += dur; b }.toMutableList()
+                } else if (clusters.size >= 2 && totalShape in (timeSig.measureQuarterBeats * 0.72)..(timeSig.measureQuarterBeats * 1.28)) {
+                    // Preserve proportional engraved rhythmic timing when overall bar duration is close
+                    val scale = timeSig.measureQuarterBeats / totalShape.coerceAtLeast(0.25)
+                    var acc = if (firstX - raw.xStart <= raw.staffSpace * 3.6f) 0.0 else {
+                        val leadRatio = ((firstX - raw.xStart) / measureSpan).coerceIn(0f, 0.5f)
+                        ((leadRatio * timeSig.measureQuarterBeats / beatGrid).roundToInt() * beatGrid)
+                    }
+                    shapeDurations.mapIndexed { idx, dur ->
+                        val b = acc.coerceIn(0.0, timeSig.measureQuarterBeats - 0.25)
+                        acc += (((dur * scale) / beatGrid).roundToInt() * beatGrid).coerceAtLeast(beatGrid)
+                        if (idx == 0) b else b
+                    }.toMutableList()
                 } else clusters.map { cluster ->
                     val avgX = cluster.map { it.xCenter }.average().toFloat()
-                    val ratio = ((avgX - raw.xStart) / measureSpan).coerceIn(0f, 0.94f)
+                    val ratio = ((avgX - contentStart) / contentSpan).coerceIn(0f, 0.94f)
                     val rawBeat = ratio * timeSig.measureQuarterBeats
                     ((rawBeat / beatGrid).roundToInt() * beatGrid)
                         .coerceIn(0.0, timeSig.measureQuarterBeats - 0.25)
@@ -2131,8 +2156,7 @@ object SheetOmrAnalyzer {
 
                 // First note near left barline / header clearance begins on beat 0.0
                 if (!shapesFillBar && mappedBeats.isNotEmpty() && mappedBeats[0] == 0.25) {
-                    val firstAvgX = clusters.first().map { it.xCenter }.average().toFloat()
-                    if (firstAvgX - raw.xStart <= raw.staffSpace * 3.2f) {
+                    if (firstX - raw.xStart <= raw.staffSpace * 3.6f) {
                         mappedBeats[0] = 0.0
                     }
                 }
@@ -2161,13 +2185,13 @@ object SheetOmrAnalyzer {
                         else -> gapBeats.coerceIn(0.5, 2.0)
                     }.coerceAtMost((timeSig.measureQuarterBeats - beat).coerceAtLeast(0.25))
 
-                    val (noteType, dotted) = NoteType.fromDurationBeats(baseTarget)
-                    val quantizedDur = if (rep.dotCount >= 2 && abs(baseTarget - 1.75) < 0.2) {
-                        1.75
-                    } else if (dotted) {
-                        noteType.baseBeats * 1.5
-                    } else {
-                        noteType.baseBeats
+                    val (noteType, dotCnt) = NoteType.fromDurationWithDots(baseTarget)
+                    val dotted = dotCnt > 0
+                    val quantizedDur = when {
+                        dotCnt >= 2 || (rep.dotCount >= 2 && abs(baseTarget - noteType.baseBeats * 1.75) < 0.2) ->
+                            noteType.baseBeats * 1.75
+                        dotted -> noteType.baseBeats * 1.5
+                        else -> noteType.baseBeats
                     }
 
                     val seenDiatonic = HashSet<Int>()
@@ -2268,11 +2292,22 @@ object SheetOmrAnalyzer {
         }
     }
 
-    private fun clusterByX(handRaw: List<RawOmrNote>, tol: Float): List<List<RawOmrNote>> {
+    private fun clusterByChordAndX(
+        handRaw: List<RawOmrNote>,
+        xTol: Float,
+        stemTol: Float
+    ): List<List<RawOmrNote>> {
         val clusters = mutableListOf<MutableList<RawOmrNote>>()
         for (n in handRaw) {
-            val last = clusters.lastOrNull()
-            if (last != null && abs(last.first().xCenter - n.xCenter) <= tol) last.add(n) else clusters.add(mutableListOf(n))
+            val match = clusters.lastOrNull { cl ->
+                val sameStem = n.stemX != null && cl.any { prev ->
+                    prev.stemX != null &&
+                        prev.stemIsUp == n.stemIsUp &&
+                        abs(prev.stemX - n.stemX) <= stemTol
+                }
+                sameStem || abs(cl.first().xCenter - n.xCenter) <= xTol
+            }
+            if (match != null) match.add(n) else clusters.add(mutableListOf(n))
         }
         return clusters
     }
@@ -2296,7 +2331,7 @@ object SheetOmrAnalyzer {
             for (hand in listOf(Hand.RIGHT, Hand.LEFT)) {
                 val handRaw = m.notes.filter { it.hand == hand }.sortedBy { it.xCenter }
                 if (handRaw.size < 2) continue
-                val clusters = clusterByX(handRaw, m.staffSpace * 0.55f)
+                val clusters = clusterByChordAndX(handRaw, m.staffSpace * 0.55f, m.staffSpace * 0.45f)
                 val sum = clusters.sumOf { shapeBeats(it.first()) }
                 val hasBeamedTriplets = clusters.count { it.first().beamCount == 1 } >= 6
                 candidates.forEachIndexed { i, (ts, len) ->

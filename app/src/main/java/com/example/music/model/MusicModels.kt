@@ -42,22 +42,29 @@ enum class NoteType(
         }
 
         fun fromDurationBeats(beats: Double): Pair<NoteType, Boolean> {
+            val (t, dots) = fromDurationWithDots(beats)
+            return t to (dots > 0)
+        }
+
+        fun fromDurationWithDots(beats: Double): Pair<NoteType, Int> {
             val candidates = listOf(
-                WHOLE to false,
-                HALF to true,
-                HALF to false,
-                QUARTER to true,
-                QUARTER to false,
-                EIGHTH to true,
-                EIGHTH to false,
-                SIXTEENTH to true,
-                SIXTEENTH to false,
-                THIRTY_SECOND to false
+                Triple(WHOLE, 0, 4.0),
+                Triple(HALF, 2, 3.5),
+                Triple(HALF, 1, 3.0),
+                Triple(HALF, 0, 2.0),
+                Triple(QUARTER, 2, 1.75),
+                Triple(QUARTER, 1, 1.5),
+                Triple(QUARTER, 0, 1.0),
+                Triple(EIGHTH, 2, 0.875),
+                Triple(EIGHTH, 1, 0.75),
+                Triple(EIGHTH, 0, 0.5),
+                Triple(SIXTEENTH, 1, 0.375),
+                Triple(SIXTEENTH, 0, 0.25),
+                Triple(THIRTY_SECOND, 0, 0.125)
             )
-            return candidates.minByOrNull { (type, dotted) ->
-                val target = if (dotted) type.baseBeats * 1.5 else type.baseBeats
-                abs(target - beats)
-            } ?: (QUARTER to false)
+            val best = candidates.minByOrNull { (_, _, target) -> abs(target - beats) }
+                ?: return QUARTER to 0
+            return best.first to best.second
         }
     }
 }
@@ -494,11 +501,11 @@ data class ScoreDocument(
                 if (!note.isRest && note.pitch != null) {
                     val midi = note.pitch.midiNumber
                     val globalStart = if (note.isGrace) {
-                        (mStart + note.startBeatInMeasure - 0.055).coerceAtLeast(mStart)
+                        (mStart + note.startBeatInMeasure - 0.055).coerceAtLeast(0.0)
                     } else {
                         mStart + note.startBeatInMeasure
                     }
-                    val noteDur = if (note.isGrace) 0.065 else note.durationBeats.coerceAtLeast(0.125)
+                    val noteDur = if (note.isGrace) 0.065 else note.durationBeats.coerceAtLeast(1.0 / 16.0)
                     val key = midi to note.hand
                     if (!note.isGrace && note.tieStop) {
                         val pending = openTies[key]?.removeFirstOrNull()

@@ -473,8 +473,8 @@ class SalamanderSampleBank(
                 val a = abs(s)
                 if (a > peak) peak = a
             }
-            val normGain = if (peak > 0.01f) (0.78f / peak).coerceIn(0.65f, 1.8f) else 1.0f
-            val fadeInSamples = min(36, trimmed.size)
+            val normGain = if (peak > 0.01f) (0.76f / peak).coerceIn(0.65f, 1.8f) else 1.0f
+            val fadeInSamples = min(72, trimmed.size)
             val fadeOutSamples = min(1800, trimmed.size / 4)
 
             for (i in trimmed.indices) {

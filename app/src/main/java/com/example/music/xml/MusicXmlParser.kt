@@ -359,12 +359,20 @@ object MusicXmlParser {
                             val voice = el.firstChildElement("voice")?.textContent?.trim()?.toIntOrNull() ?: 1
                             val staff = el.firstChildElement("staff")?.textContent?.trim()?.toIntOrNull() ?: 1
                             val typeText = el.firstChildElement("type")?.textContent?.trim()
-                            val dotted = el.firstChildElement("dot") != null
+                            val dotCount = el.childElements("dot").size
+                            val dotted = dotCount > 0
 
                             var tieStart = false
                             var tieStop = false
                             el.childElements("tie").forEach { tieEl ->
                                 when (tieEl.getAttribute("type").lowercase()) {
+                                    "start" -> tieStart = true
+                                    "stop" -> tieStop = true
+                                }
+                            }
+                            val notationsEl = el.firstChildElement("notations")
+                            notationsEl?.childElements("tied")?.forEach { tiedEl ->
+                                when (tiedEl.getAttribute("type").lowercase()) {
                                     "start" -> tieStart = true
                                     "stop" -> tieStop = true
                                 }
@@ -379,7 +387,7 @@ object MusicXmlParser {
                                 "flat-flat" -> Accidental.DOUBLE_FLAT
                                 else -> null
                             }
-                            val finger = el.firstChildElement("notations")
+                            val finger = notationsEl
                                 ?.firstChildElement("technical")
                                 ?.firstChildElement("fingering")
                                 ?.textContent?.trim()?.toIntOrNull()?.takeIf { it in 1..5 }
@@ -392,7 +400,7 @@ object MusicXmlParser {
                             }
 
                             val startBeat = snapBeat(startTicks / div)
-                            val durBeats = if (isGrace) 0.125 else (durTicks / div).coerceAtLeast(0.125)
+                            val durBeats = if (isGrace) 0.125 else snapBeat(durTicks / div).coerceAtLeast(1.0 / 16.0)
                             val noteType = if (typeText != null) NoteType.fromXml(typeText) else NoteType.fromDurationBeats(durBeats).first
 
                             val hand = when {
