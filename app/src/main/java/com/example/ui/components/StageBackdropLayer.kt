@@ -49,7 +49,7 @@ data class StageAppearanceSettings(
     val customBackgroundUri: String? = null,
     val backgroundBlurDp: Float = 8f,
     val backgroundClarity: Float = 0.72f,
-    val particlesEnabled: Boolean = true,
+    val particlesEnabled: Boolean = false,
     val particleStyle: ParticleStyle = ParticleStyle.GOLD_DUST
 )
 

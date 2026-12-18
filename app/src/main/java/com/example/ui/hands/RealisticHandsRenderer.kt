@@ -54,14 +54,14 @@ enum class HandSkinPreset(
 ) {
     STUDIO_3D(
         label = "3D Studio",
-        subtitle = "Mặc định · Khối 3D tự nhiên",
+        subtitle = "Mặc định · Tay người 3D chân thực",
         alpha = 1f,
         highlightColor = Color(0xFFFDE6D4),
-        midColor = Color(0xFFEAC0A4),
-        shadowColor = Color(0xFFBA8466),
+        midColor = Color(0xFFE7BA9B),
+        shadowColor = Color(0xFFB57C5D),
         nailColor = Color(0xFFFFF3EC),
-        outlineColor = Color(0xFF6B4634).copy(alpha = 0.42f),
-        outlineWidth = 1.15f,
+        outlineColor = Color(0xFF6B4634).copy(alpha = 0.25f),
+        outlineWidth = 0.9f,
         showNails = true,
         concertCuff = true,
         is3DSculpted = true
@@ -116,6 +116,9 @@ class SmoothedHandPose(initialCenterMidi: Float) {
     val fingerPress = FloatArray(6) // 1..5
     val fingerTargetX = FloatArray(6)
     val fingerTargetIsBlack = BooleanArray(6)
+    val fingerBlackBlend = FloatArray(6) // smooth 0..1 transition between white & black keys
+    var smoothAvgDeltaNorm: Float = 0f
+    var smoothAvgPress: Float = 0f
     var fallbackCenterMidi: Float = initialCenterMidi
 }
 
@@ -223,7 +226,9 @@ fun updateSmoothedHandPose(
         ?: keyMap[(minMidi + maxMidi) / 2]
         ?: return
     val targetCenterX = anchorKey.xFraction + anchorKey.widthFraction * 0.5f
-    val moveAlpha = (1f - exp(-11.0 * dtSec)).toFloat().coerceIn(0.08f, 1f)
+    val moveAlpha = (1f - exp(-10.5 * dtSec)).toFloat().coerceIn(0.06f, 1f)
+    val fingerSlideAlpha = (1f - exp(-15.0 * dtSec)).toFloat().coerceIn(0.08f, 1f)
+    val blackKeyBlendAlpha = (1f - exp(-14.0 * dtSec)).toFloat().coerceIn(0.08f, 1f)
 
     if (!pose.initialized) {
         pose.centerXNorm = targetCenterX
@@ -234,27 +239,48 @@ fun updateSmoothedHandPose(
 
     val whiteKeySpan = keyMap.values.firstOrNull { !it.isBlack }?.widthFraction ?: (1f / 28f)
     val fingerOrder = if (hand == Hand.LEFT) listOf(5, 4, 3, 2, 1) else listOf(1, 2, 3, 4, 5)
-    val pressAlpha = (1f - exp(-22.0 * dtSec)).toFloat().coerceIn(0.14f, 1f)
-    val releaseAlpha = (1f - exp(-14.0 * dtSec)).toFloat().coerceIn(0.10f, 1f)
+    val restKeyOffsets = if (hand == Hand.LEFT) {
+        floatArrayOf(-1.90f, -1.00f, -0.10f, +0.80f, +1.95f)
+    } else {
+        floatArrayOf(-1.95f, -0.80f, +0.10f, +1.00f, +1.90f)
+    }
+    val pressAlpha = (1f - exp(-20.0 * dtSec)).toFloat().coerceIn(0.12f, 1f)
+    val releaseAlpha = (1f - exp(-12.5 * dtSec)).toFloat().coerceIn(0.08f, 1f)
+
+    var deltaAccum = 0f
+    var activeCount = 0
+    var pressAccum = 0f
 
     fingerOrder.forEachIndexed { idx, f ->
-        val restOffset = (idx - 2) * (whiteKeySpan * 0.98f)
+        val restOffset = restKeyOffsets[idx] * whiteKeySpan
         val restX = (pose.centerXNorm + restOffset).coerceIn(0.02f, 0.98f)
         val pressedMidi = pressedFingerToMidi[f]
         val keyRect = if (pressedMidi != null) keyMap[pressedMidi.coerceIn(minMidi, maxMidi)] else null
 
         val desiredX = if (keyRect != null) keyRect.xFraction + keyRect.widthFraction * 0.5f else restX
         val desiredPress = if (keyRect != null) 1f else 0f
+        val desiredBlack = if (keyRect?.isBlack == true) 1f else 0f
 
         if (pose.fingerTargetX[f] == 0f) {
             pose.fingerTargetX[f] = desiredX
+            pose.fingerBlackBlend[f] = desiredBlack
         } else {
-            pose.fingerTargetX[f] += (desiredX - pose.fingerTargetX[f]) * (if (keyRect != null) pressAlpha else moveAlpha)
+            pose.fingerTargetX[f] += (desiredX - pose.fingerTargetX[f]) * (if (keyRect != null) fingerSlideAlpha else moveAlpha)
+            pose.fingerBlackBlend[f] += (desiredBlack - pose.fingerBlackBlend[f]) * blackKeyBlendAlpha
         }
         pose.fingerTargetIsBlack[f] = keyRect?.isBlack ?: false
         val pAlpha = if (desiredPress > pose.fingerPress[f]) pressAlpha else releaseAlpha
         pose.fingerPress[f] += (desiredPress - pose.fingerPress[f]) * pAlpha
+        pressAccum += pose.fingerPress[f]
+        if (keyRect != null) {
+            deltaAccum += pose.fingerTargetX[f] - pose.centerXNorm
+            activeCount++
+        }
     }
+
+    val targetAvgDelta = if (activeCount > 0) deltaAccum / activeCount else 0f
+    pose.smoothAvgDeltaNorm += (targetAvgDelta - pose.smoothAvgDeltaNorm) * moveAlpha
+    pose.smoothAvgPress += ((pressAccum / 5f) - pose.smoothAvgPress) * moveAlpha
 }
 
 fun DrawScope.drawRealisticPianoAndHandsStage(
@@ -534,14 +560,7 @@ private fun DrawScope.drawPerspectiveWaterfallStage(
             val sliceStep = 14f
             val sliceCount = (spanPx / sliceStep).roundToInt().coerceIn(1, 14)
 
-            if (isStriking) {
-                val hitCenter = Offset((pBL.x + pBR.x) * 0.5f, pBL.y)
-                drawFestiveStrikeConfetti(
-                    center = hitCenter,
-                    primaryColor = noteColor,
-                    seed = shiftedMidi * 31 + ev.startBeatGlobal.toInt()
-                )
-            }
+            // Subtle keybed contact line on strike (no flashing confetti bursts)
 
             // Draw from top slice down to bottom slice so slices overlap cleanly forward like stacked coins/pills
             for (s in sliceCount - 1 downTo 0) {
@@ -614,14 +633,10 @@ private fun DrawScope.drawPerspectiveWaterfallStage(
 
             if (isStriking) {
                 val hitCenter = Offset((pBL.x + pBR.x) * 0.5f, pBL.y)
-                val bloomR = ((pBR.x - pBL.x) * 2.1f).coerceAtLeast(20f)
+                val glowR = ((pBR.x - pBL.x) * 1.15f).coerceAtLeast(10f)
                 drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color.White.copy(alpha = 0.52f), highlightColor.copy(alpha = 0.45f), Color.Transparent),
-                        center = hitCenter,
-                        radius = bloomR
-                    ),
-                    radius = bloomR,
+                    color = highlightColor.copy(alpha = 0.20f),
+                    radius = glowR,
                     center = hitCenter
                 )
             }

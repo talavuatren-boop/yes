@@ -9,7 +9,9 @@ import android.net.Uri
 import android.os.Build
 import com.example.ai.SeparatedStemResult
 import com.example.ai.StemType
+import com.example.audio.AppMediaCodecCoordinator
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -79,9 +81,30 @@ class AudioStemSeparator(private val context: Context) {
         uri: Uri,
         targetSampleRate: Int,
         maxDurationSec: Double
+    ): DecodedStereo = AppMediaCodecCoordinator.withExclusiveCodec {
+        var lastError: Throwable? = null
+        repeat(2) { attempt ->
+            try {
+                return@withExclusiveCodec decodeStereoPcmOnce(uri, targetSampleRate, maxDurationSec)
+            } catch (e: MediaCodec.CodecException) {
+                lastError = e
+                if (attempt == 0) delay(160L) else throw e
+            } catch (e: IllegalStateException) {
+                lastError = e
+                if (attempt == 0) delay(160L) else throw e
+            }
+        }
+        throw lastError ?: IllegalStateException("MediaCodec stereo decode failed")
+    }
+
+    private suspend fun decodeStereoPcmOnce(
+        uri: Uri,
+        targetSampleRate: Int,
+        maxDurationSec: Double
     ): DecodedStereo {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
+        var codecStarted = false
         try {
             extractor.setDataSource(context, uri, null)
             var audioTrack = -1
@@ -112,9 +135,10 @@ class AudioStemSeparator(private val context: Context) {
                 format.getInteger(MediaFormat.KEY_PCM_ENCODING)
             } else AudioFormat.ENCODING_PCM_16BIT
 
-            codec = MediaCodec.createDecoderByType(mime)
+            codec = AppMediaCodecCoordinator.createPreferredAudioDecoder(mime)
             codec.configure(format, null, null, 0)
             codec.start()
+            codecStarted = true
 
             val maxFrames = (maxDurationSec * srcRate).toInt().coerceAtLeast(srcRate)
             val leftChunks = ArrayList<FloatArray>()
@@ -195,8 +219,13 @@ class AudioStemSeparator(private val context: Context) {
                 sampleRate = targetSampleRate
             )
         } finally {
-            runCatching { codec?.stop() }
+            if (codecStarted) {
+                runCatching { codec?.stop() }
+            }
             runCatching { codec?.release() }
+            if (codec != null) {
+                AppMediaCodecCoordinator.markCodecReleased()
+            }
             runCatching { extractor.release() }
         }
     }

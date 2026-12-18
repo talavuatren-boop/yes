@@ -130,29 +130,31 @@ fun PianoPlayerScreen(
     val hasStageBackdrop = stageAppearanceSettings.backgroundPreset != StageBackgroundPreset.NONE ||
         stageAppearanceSettings.particlesEnabled
 
-    Column(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(if (hasStageBackdrop) Color.Transparent else c.bg)
     ) {
-        // Synthesia Pro Stage Header
-        Surface(
-            color = c.surface,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(c.heroTop.copy(alpha = 0.78f), c.surface)
+        val isCompactHeight = maxHeight < 480.dp
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Synthesia Pro Stage Header
+            Surface(
+                color = c.surface,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(c.heroTop.copy(alpha = 0.78f), c.surface)
+                                )
                             )
-                        )
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                            .padding(horizontal = 8.dp, vertical = if (isCompactHeight) 2.dp else 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
                     Row(
                         modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
@@ -363,77 +365,79 @@ fun PianoPlayerScreen(
             }
         }
 
-        // Full-Stage Zero-Jank Waterfall + Crimson Velvet Felt + Sleek 3D Keybed
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-        ) {
-            WaterfallCanvas(
-                score = score,
-                keys = keys,
-                playbackState = playbackState,
-                guiMode = guiMode,
-                beatProvider = beatProvider,
-                pausedBeatSnapshot = if (playbackState.isPlaying) 0.0 else playbackState.currentBeat,
-                translucentBackdrop = hasStageBackdrop,
+            // Full-Stage Zero-Jank Waterfall + Crimson Velvet Felt + Sleek 3D Keybed
+            Column(
                 modifier = Modifier
-                    .weight(0.65f)
+                    .weight(1f)
                     .fillMaxWidth()
-                    .testTag("waterfall_canvas")
-            )
-
-            // Concert Grand Felt / Crisp Divider Line
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(if (guiMode == AppGuiMode.FALLING_NOTE) 3.dp else 6.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            if (guiMode == AppGuiMode.FALLING_NOTE) {
-                                listOf(Color(0xFF1F222A), Color(0xFF343A46))
-                            } else {
-                                listOf(c.feltTop, c.feltMid, c.feltBot)
-                            }
-                        )
-                    )
             ) {
+                WaterfallCanvas(
+                    score = score,
+                    keys = keys,
+                    playbackState = playbackState,
+                    guiMode = guiMode,
+                    beatProvider = beatProvider,
+                    pausedBeatSnapshot = if (playbackState.isPlaying) 0.0 else playbackState.currentBeat,
+                    translucentBackdrop = hasStageBackdrop,
+                    modifier = Modifier
+                        .weight(if (isCompactHeight) 0.58f else 0.65f)
+                        .fillMaxWidth()
+                        .testTag("waterfall_canvas")
+                )
+
+                // Concert Grand Felt / Crisp Divider Line
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(1.dp)
-                        .align(Alignment.TopCenter)
+                        .height(if (guiMode == AppGuiMode.FALLING_NOTE) 3.dp else 5.dp)
                         .background(
-                            if (playbackState.sustainPedal || playbackState.fullPedalPiece) {
-                                c.secondary.copy(alpha = 0.92f)
-                            } else {
-                                c.hairlineAccent.copy(alpha = 0.45f)
-                            }
+                            Brush.verticalGradient(
+                                if (guiMode == AppGuiMode.FALLING_NOTE) {
+                                    listOf(Color(0xFF1F222A), Color(0xFF343A46))
+                                } else {
+                                    listOf(c.feltTop, c.feltMid, c.feltBot)
+                                }
+                            )
                         )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .align(Alignment.TopCenter)
+                            .background(
+                                if (playbackState.sustainPedal || playbackState.fullPedalPiece) {
+                                    c.secondary.copy(alpha = 0.92f)
+                                } else {
+                                    c.hairlineAccent.copy(alpha = 0.45f)
+                                }
+                            )
+                    )
+                }
+
+                InteractivePianoKeyboard(
+                    keys = keys,
+                    activeMidiHands = playbackState.activeMidiHands,
+                    manualMidiKeys = playbackState.manualMidiKeys,
+                    showLabels = showKeyLabels,
+                    guiMode = guiMode,
+                    onKeyDown = { midi -> playbackEngine.triggerManualKeyDown(midi) },
+                    onKeyUp = { midi -> playbackEngine.triggerManualKeyUp(midi) },
+                    modifier = Modifier
+                        .weight(if (isCompactHeight) 0.42f else 0.35f)
+                        .fillMaxWidth()
+                        .testTag("piano_keyboard_canvas")
                 )
             }
 
-            InteractivePianoKeyboard(
-                keys = keys,
-                activeMidiHands = playbackState.activeMidiHands,
-                manualMidiKeys = playbackState.manualMidiKeys,
-                showLabels = showKeyLabels,
-                guiMode = guiMode,
-                onKeyDown = { midi -> playbackEngine.triggerManualKeyDown(midi) },
-                onKeyUp = { midi -> playbackEngine.triggerManualKeyUp(midi) },
-                modifier = Modifier
-                    .weight(0.35f)
-                    .fillMaxWidth()
-                    .testTag("piano_keyboard_canvas")
+            // Clean Compact Transport Footer
+            WaterfallTransportFooter(
+                playbackState = playbackState,
+                playbackEngine = playbackEngine,
+                compact = isCompactHeight,
+                onOpenLoopDialog = onOpenLoopDialog
             )
         }
-
-        // Clean Compact Transport Footer
-        WaterfallTransportFooter(
-            playbackState = playbackState,
-            playbackEngine = playbackEngine,
-            onOpenLoopDialog = onOpenLoopDialog
-        )
     }
 
     if (showSettingsSheet) {
@@ -1111,14 +1115,13 @@ fun WaterfallCanvas(
                     val letterSize = (pillW * 0.56f).coerceIn(7.5f * densityPx, 11.5f * densityPx)
 
                     if (isStriking) {
-                        val hitY = (h - 5f).coerceAtLeast(4f)
-                        drawCircle(color = accentColor.copy(alpha = 0.20f), radius = pillW * 1.15f, center = Offset(cx, hitY))
-                        // Crisp festive confetti bursts
-                        drawRect(color = festiveGreen, topLeft = Offset(cx - pillW * 0.72f, hitY - 12f), size = Size(5f, 5f))
-                        drawRect(color = festiveRed, topLeft = Offset(cx + pillW * 0.52f, hitY - 10f), size = Size(5f, 5f))
-                        drawRect(color = Color.White, topLeft = Offset(cx - 2f, hitY - 15f), size = Size(4f, 4f))
-                        drawRect(color = Color(0xFF1F222A), topLeft = Offset(cx - pillW * 0.72f, hitY - 12f), size = Size(5f, 5f), style = Stroke(0.9f))
-                        drawRect(color = Color(0xFF1F222A), topLeft = Offset(cx + pillW * 0.52f, hitY - 10f), size = Size(5f, 5f), style = Stroke(0.9f))
+                        val hitY = (h - 3f).coerceAtLeast(3f)
+                        drawRoundRect(
+                            color = accentColor.copy(alpha = 0.22f),
+                            topLeft = Offset(pillX - 2f, hitY - 4f),
+                            size = Size(pillW + 4f, 6f),
+                            cornerRadius = CornerRadius(4f, 4f)
+                        )
                     }
 
                     for (s in 0 until sliceCount) {
@@ -1173,85 +1176,74 @@ fun WaterfallCanvas(
                         }
                     }
                 } else {
-                    // GUI 1: Luxury Obsidian, Pearl Platinum & Brushed Champagne Glass Beams
+                    // GUI 1: Clean Concert Luxury Champagne & Indigo Falling Notes (crisp beveled satin, zero trail/smear)
                     val baseColor = if (isRight) c.rightHand else c.leftHand
                     val highlightColor = if (isRight) c.rightHandHighlight else c.leftHandHighlight
                     val deepShade = if (isRight) c.rightHandDeep else c.leftHandDeep
-                    val radius = (barW * 0.44f).coerceIn(5f, 13f)
+                    val radius = (barW * 0.30f).coerceIn(3.5f, 8.5f)
                     val barRadius = CornerRadius(radius, radius)
 
+                    // Subtle keybed contact glow right along the felt line while note strikes
                     if (isStriking) {
-                        val shaftTop = (barTopY - h * 0.12f).coerceAtLeast(0f)
-                        drawRect(
-                            color = highlightColor.copy(alpha = 0.14f),
-                            topLeft = Offset(x - 1f, shaftTop),
-                            size = Size(barW + 2f, h - shaftTop)
-                        )
-                        val cx = x + barW * 0.5f
-                        val cy = (barBottomY - 2f).coerceIn(2f, h - 2f)
-                        val bloomR = (barW * 1.8f).coerceAtLeast(18f)
-                        drawCircle(
-                            color = highlightColor.copy(alpha = 0.22f),
-                            radius = bloomR,
-                            center = Offset(cx, cy)
-                        )
-                        drawCircle(
-                            color = Color.White.copy(alpha = 0.34f),
-                            radius = bloomR * 0.52f,
-                            center = Offset(cx, cy)
+                        val hitY = (h - 4f).coerceAtLeast(3f)
+                        drawRoundRect(
+                            color = highlightColor.copy(alpha = 0.34f),
+                            topLeft = Offset(x - 1.5f, hitY - 4f),
+                            size = Size(barW + 3f, 8f),
+                            cornerRadius = CornerRadius(5f, 5f)
                         )
                     }
 
-                    // Soft Outer Halo
+                    // Drop shadow for crisp separation over dark lanes
                     drawRoundRect(
-                        color = baseColor.copy(alpha = if (isStriking) 0.28f else 0.10f),
-                        topLeft = Offset(x - 1.5f, (barTopY - 1.5f).coerceAtLeast(0f)),
-                        size = Size(barW + 3f, barHeight + 2f),
-                        cornerRadius = CornerRadius(radius + 2f, radius + 2f)
+                        color = Color.Black.copy(alpha = 0.36f),
+                        topLeft = Offset(x + 1f, barTopY + 1.5f),
+                        size = Size(barW, barHeight),
+                        cornerRadius = barRadius
                     )
 
-                    // Capsule Body
+                    // Main sculpted bar body
                     drawRoundRect(
                         color = if (isStriking) highlightColor else baseColor,
                         topLeft = Offset(x, barTopY),
                         size = Size(barW, barHeight),
                         cornerRadius = barRadius
                     )
-                    if (barHeight > 6f) {
+
+                    // Lower depth tint + crisp left-edge specular sheen
+                    if (barHeight > 8f) {
                         drawRoundRect(
-                            color = if (isStriking) Color.White.copy(alpha = 0.30f) else deepShade.copy(alpha = 0.42f),
-                            topLeft = Offset(x, barTopY),
-                            size = Size(barW, barHeight * 0.42f),
+                            color = deepShade.copy(alpha = if (isStriking) 0.16f else 0.32f),
+                            topLeft = Offset(x, barTopY + barHeight * 0.56f),
+                            size = Size(barW, barHeight * 0.44f),
                             cornerRadius = barRadius
                         )
                     }
-
-                    // Inner Specular Edge Sheen
-                    if (barW >= 6f && barHeight >= 10f) {
-                        val sheenW = (barW * 0.22f).coerceIn(1.5f, 4f)
+                    if (barW >= 7f && barHeight >= 10f) {
+                        val sheenW = (barW * 0.14f).coerceIn(1.2f, 2.5f)
                         drawRoundRect(
-                            color = Color.White.copy(alpha = if (isStriking) 0.50f else 0.26f),
-                            topLeft = Offset(x + 1.8f, barTopY + 2f),
+                            color = Color.White.copy(alpha = if (isStriking) 0.42f else 0.24f),
+                            topLeft = Offset(x + 1.6f, barTopY + 2f),
                             size = Size(sheenW, (barHeight - 4f).coerceAtLeast(2f)),
                             cornerRadius = CornerRadius(sheenW * 0.5f, sheenW * 0.5f)
                         )
                     }
 
-                    // Crisp Rim
+                    // Crisp metallic rim
                     drawRoundRect(
-                        color = highlightColor.copy(alpha = if (isStriking) 0.96f else 0.55f),
+                        color = highlightColor.copy(alpha = if (isStriking) 0.96f else 0.56f),
                         topLeft = Offset(x, barTopY),
                         size = Size(barW, barHeight),
                         cornerRadius = barRadius,
                         style = if (isStriking) strokeStriking else strokeNormal
                     )
 
-                    // Bright Leading Strike Tip
+                    // Leading strike lip at bottom edge
                     drawRoundRect(
-                        color = (if (isStriking) Color.White else highlightColor).copy(alpha = if (isStriking) 0.95f else 0.72f),
-                        topLeft = Offset(x + 2f, (barTopY + barHeight - 4f).coerceAtLeast(barTopY)),
-                        size = Size((barW - 4f).coerceAtLeast(2f), 4f.coerceAtMost(barHeight)),
-                        cornerRadius = CornerRadius(4f, 4f)
+                        color = (if (isStriking) Color.White else highlightColor).copy(alpha = if (isStriking) 0.90f else 0.62f),
+                        topLeft = Offset(x + 2f, (barTopY + barHeight - 3.2f).coerceAtLeast(barTopY)),
+                        size = Size((barW - 4f).coerceAtLeast(2f), 3.2f.coerceAtMost(barHeight)),
+                        cornerRadius = CornerRadius(2.5f, 2.5f)
                     )
 
                     if (barW >= 18f && barHeight >= 18f && w > 28f && h > 24f) {
@@ -1347,36 +1339,51 @@ fun InteractivePianoKeyboard(
     // Pre-cached Brushes and Colors so 88 keys never allocate new Shaders on redraw
     val ivoryBrush = remember(isFallingNoteGui) {
         if (isFallingNoteGui) {
-            Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFFFFFFF), Color(0xFFF3F5F8)))
+            Brush.verticalGradient(listOf(Color(0xFFEDF0F6), Color(0xFFFFFFFF), Color(0xFFF6F8FB)))
         } else {
-            Brush.verticalGradient(listOf(Color(0xFFEBE8E0), Color(0xFFFCFBF8), Color(0xFFF3F0E8)))
+            Brush.verticalGradient(listOf(Color(0xFFDAD5C8), Color(0xFFFAF8F3), Color(0xFFFDFCF9), Color(0xFFF1ECE0)))
         }
     }
     val rhKeyBrush = remember(c.rightHand, c.rightHandHighlight) {
-        Brush.verticalGradient(listOf(Color(0xFFFFF4DC), c.rightHandHighlight, c.rightHand))
+        Brush.verticalGradient(listOf(Color(0xFFE0B86D), c.rightHandHighlight, Color(0xFFFFF6DE)))
     }
     val lhKeyBrush = remember(c.leftHand, c.leftHandHighlight) {
-        Brush.verticalGradient(listOf(Color(0xFFEAF7EF), c.leftHandHighlight, c.leftHand))
+        Brush.verticalGradient(listOf(c.leftHandDeep, c.leftHandHighlight, c.leftHand))
     }
-    val blackKeyBrush = remember(isFallingNoteGui) {
+    val blackSkirtBrush = remember(isFallingNoteGui) {
         if (isFallingNoteGui) {
-            Brush.verticalGradient(listOf(Color(0xFF282C38), Color(0xFF161922), Color(0xFF0E1016)))
+            Brush.verticalGradient(listOf(Color(0xFF14171F), Color(0xFF0A0C10)))
         } else {
-            Brush.verticalGradient(listOf(Color(0xFF2B3142), Color(0xFF141822), Color(0xFF090B10)))
+            Brush.verticalGradient(listOf(Color(0xFF151822), Color(0xFF07090D)))
+        }
+    }
+    val blackTopFaceBrush = remember(isFallingNoteGui) {
+        if (isFallingNoteGui) {
+            Brush.verticalGradient(listOf(Color(0xFF2B303D), Color(0xFF1B1E27), Color(0xFF232834)))
+        } else {
+            Brush.verticalGradient(listOf(Color(0xFF2C3242), Color(0xFF181C26), Color(0xFF212634)))
         }
     }
     val blackRhBrush = remember(c.rightHand, c.rightHandHighlight, c.rightHandDeep) {
-        Brush.verticalGradient(listOf(c.rightHandHighlight, c.rightHand, c.rightHandDeep))
+        Brush.verticalGradient(listOf(c.rightHandDeep, c.rightHand, c.rightHandHighlight))
     }
     val blackLhBrush = remember(c.leftHand, c.leftHandHighlight, c.leftHandDeep) {
-        Brush.verticalGradient(listOf(c.leftHandHighlight, c.leftHand, c.leftHandDeep))
+        Brush.verticalGradient(listOf(c.leftHandDeep, c.leftHand, c.leftHandHighlight))
     }
-    val keyEdgeStroke = remember(isFallingNoteGui) { Stroke(width = if (isFallingNoteGui) 1.55f else 0.85f) }
+    val keyBedVoidColor = remember(isFallingNoteGui) {
+        if (isFallingNoteGui) Color(0xFF181B22) else Color(0xFF080A0F)
+    }
     val litLabelArgb = remember { Color(0xFF0A0D14).toArgb() }
     val middleCLabelArgb = remember(c.secondary) { c.secondary.toArgb() }
     val cLabelArgb = remember { Color(0xFF5A6070).toArgb() }
-    val topFallboardShadowColor = remember(isFallingNoteGui) {
-        Color.Black.copy(alpha = if (isFallingNoteGui) 0.12f else 0.22f)
+    val topFallboardShadowBrush = remember(isFallingNoteGui) {
+        Brush.verticalGradient(
+            listOf(
+                Color.Black.copy(alpha = if (isFallingNoteGui) 0.22f else 0.38f),
+                Color.Black.copy(alpha = if (isFallingNoteGui) 0.06f else 0.12f),
+                Color.Transparent
+            )
+        )
     }
 
     val pointerToMidi = remember { mutableMapOf<PointerId, Int>() }
@@ -1399,7 +1406,7 @@ fun InteractivePianoKeyboard(
 
     Canvas(
         modifier = modifier
-            .background(c.keybedBg)
+            .background(keyBedVoidColor)
             .pointerInput(keys) {
                 awaitPointerEventScope {
                     while (true) {
@@ -1443,11 +1450,10 @@ fun InteractivePianoKeyboard(
         if (w <= 24f || h <= 24f) return@Canvas
 
         val densityPx = density
-        val whiteCorner = CornerRadius(if (isFallingNoteGui) 4f else 6f, if (isFallingNoteGui) 4f else 6f)
-        val lipCorner = CornerRadius(4f, 4f)
-        val fallboardH = (h * 0.10f).coerceAtLeast(4f)
+        val keyGap = (1.15f * densityPx).coerceIn(1.0f, 2.2f)
+        val fallboardH = (h * 0.11f).coerceIn(4f, 14f)
 
-        // 1. White Keys
+        // 1. Concert Grand White Keys (Flush square top edge under felt rail, sculpted 3D front lip)
         for (i in whiteKeys.indices) {
             val key = whiteKeys[i]
             val x = key.xFraction * w
@@ -1455,10 +1461,12 @@ fun InteractivePianoKeyboard(
             val hand = activeMidiHands[key.midi]
             val isManual = key.midi in manualMidiKeys
             val isLit = hand != null || isManual
-            val pressDip = if (isLit) 3.2f else 0f
-            val lipHeight = if (isLit) (h * 0.052f).coerceAtLeast(3f) else (h * 0.088f).coerceAtLeast(4.5f)
-            val keyW = (kw - 1.4f).coerceAtLeast(2f)
-            val keyH = (h - 2.5f - pressDip).coerceAtLeast(4f)
+            val pressDip = if (isLit) (2.6f * densityPx).coerceIn(2.5f, 5.5f) else 0f
+            val lipHeight = if (isLit) (h * 0.048f).coerceIn(3f, 7f) else (h * 0.082f).coerceIn(4.5f, 11f)
+            val keyX = x + keyGap * 0.5f
+            val keyW = (kw - keyGap).coerceAtLeast(2f)
+            val keyH = (h - 1.5f * densityPx - pressDip).coerceAtLeast(4f)
+            val topY = pressDip
 
             val faceBrush = when {
                 hand == Hand.RIGHT || isManual -> rhKeyBrush
@@ -1466,51 +1474,63 @@ fun InteractivePianoKeyboard(
                 else -> ivoryBrush
             }
 
-            drawRoundRect(
+            // Main key body flush at top
+            drawRect(
                 brush = faceBrush,
-                topLeft = Offset(x + 0.7f, pressDip),
-                size = Size(keyW, keyH),
-                cornerRadius = whiteCorner
+                topLeft = Offset(keyX, topY),
+                size = Size(keyW, (keyH - lipHeight).coerceAtLeast(2f))
             )
 
-            // Front 3D ivory key lip bevel
+            // Recessed front vertical ivory skirt bevel
             val lipColor = when {
                 hand == Hand.RIGHT || isManual -> c.rightHandDeep
                 hand == Hand.LEFT -> c.leftHandDeep
-                isFallingNoteGui -> Color(0xFFDCE1EC)
-                else -> Color(0xFFCEC9BC)
+                isFallingNoteGui -> Color(0xFFD5DBE6)
+                else -> Color(0xFFC8C2B4)
             }
-            drawRoundRect(
+            val lipY = (topY + keyH - lipHeight).coerceAtLeast(topY)
+            drawRect(
                 color = lipColor,
-                topLeft = Offset(x + 0.7f, (pressDip + keyH - lipHeight).coerceAtLeast(pressDip)),
-                size = Size(keyW, lipHeight),
-                cornerRadius = lipCorner
+                topLeft = Offset(keyX, lipY),
+                size = Size(keyW, lipHeight)
+            )
+            // Subtle crisp highlight crease separating key face from front bevel
+            drawLine(
+                color = if (isLit) Color.White.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.85f),
+                start = Offset(keyX, lipY),
+                end = Offset(keyX + keyW, lipY),
+                strokeWidth = 1f
             )
 
-            // Soft fallboard shadow near top of key
+            // Soft recessed drop-shadow from fallboard rail at top of key
             drawRect(
-                color = topFallboardShadowColor,
-                topLeft = Offset(x + 0.7f, 0f),
+                brush = topFallboardShadowBrush,
+                topLeft = Offset(keyX, 0f),
                 size = Size(keyW, fallboardH)
             )
 
-            // Key border
-            drawRoundRect(
-                color = when {
-                    isFallingNoteGui -> Color(0xFF1D2028)
-                    isLit -> Color.White.copy(alpha = 0.55f)
-                    else -> Color(0xFF212633).copy(alpha = 0.75f)
-                },
-                topLeft = Offset(x + 0.7f, pressDip),
-                size = Size(keyW, keyH),
-                cornerRadius = whiteCorner,
-                style = keyEdgeStroke
-            )
+            // Subtle inner side shadow when key is pressed down below neighbors
+            if (isLit) {
+                drawRect(
+                    color = Color.Black.copy(alpha = 0.16f),
+                    topLeft = Offset(keyX, topY),
+                    size = Size((1.8f * densityPx).coerceAtMost(keyW * 0.25f), keyH)
+                )
+            }
+
+            if (isFallingNoteGui) {
+                drawLine(
+                    color = Color(0xFF1E222B),
+                    start = Offset(keyX + keyW, topY),
+                    end = Offset(keyX + keyW, topY + keyH),
+                    strokeWidth = 1.15f
+                )
+            }
 
             if (showLabels && h >= 36f && w >= 28f && (key.midi % 12 == 0 || isLit) && kw >= 12f) {
-                val labelPx = (if (kw >= 22f) 8.5f else 7.0f) * densityPx
-                val kx = (x + 2.8f).coerceIn(0f, (w - 20f).coerceAtLeast(0f))
-                val ky = (h - lipHeight - 5f).coerceIn(labelPx + 2f, (h - 4f).coerceAtLeast(labelPx + 2f))
+                val labelPx = (if (kw >= 22f) 8.2f else 6.8f) * densityPx
+                val kx = (keyX + 2.5f * densityPx).coerceIn(0f, (w - 20f).coerceAtLeast(0f))
+                val ky = (lipY - 4f * densityPx).coerceIn(labelPx + 2f, (h - 4f).coerceAtLeast(labelPx + 2f))
                 drawIntoCanvas { canvas ->
                     keyLabelPaint.textSize = labelPx
                     keyLabelPaint.color = when {
@@ -1523,10 +1543,10 @@ fun InteractivePianoKeyboard(
             }
         }
 
-        // 2. Sculpted Recessed Ebony Black Keys
-        val blackH = h * 0.61f
-        val blackCorner = CornerRadius(4.5f, 4.5f)
-        val sheenCorner = CornerRadius(3.5f, 3.5f)
+        // 2. Sculpted 3D Chamfered Ebony Black Keys (NO milky translucent white block overlay)
+        val blackH = h * 0.60f
+        val baseCorner = CornerRadius(2.5f * densityPx, 2.5f * densityPx)
+        val faceCorner = CornerRadius(1.5f * densityPx, 1.5f * densityPx)
         for (i in blackKeys.indices) {
             val key = blackKeys[i]
             val x = key.xFraction * w
@@ -1534,35 +1554,69 @@ fun InteractivePianoKeyboard(
             val hand = activeMidiHands[key.midi]
             val isManual = key.midi in manualMidiKeys
             val isLit = hand != null || isManual
-            val dip = if (isLit) 2.2f else 0f
+            val dip = if (isLit) (2.0f * densityPx).coerceIn(1.5f, 4f) else 0f
+            val bodyH = (blackH - dip * 0.45f).coerceAtLeast(4f)
 
-            // Contact shadow onto white keys
+            // Soft directional cast shadow onto adjacent white keys
             drawRoundRect(
-                color = Color.Black.copy(alpha = if (isFallingNoteGui) 0.25f else 0.45f),
-                topLeft = Offset(x + 1.4f, 1.5f),
-                size = Size(kw.coerceAtLeast(2f), (blackH + 4f).coerceAtMost(h)),
-                cornerRadius = blackCorner
+                color = Color.Black.copy(alpha = if (isLit) 0.22f else 0.42f),
+                topLeft = Offset(x + 1.4f * densityPx, 1.5f * densityPx),
+                size = Size(kw.coerceAtLeast(2f), (bodyH + 3f * densityPx).coerceAtMost(h)),
+                cornerRadius = baseCorner
             )
 
-            val bodyBrush = when {
+            // Dark beveled lower key skirt (flush at top under fallboard)
+            drawRect(
+                brush = blackSkirtBrush,
+                topLeft = Offset(x, 0f),
+                size = Size(kw.coerceAtLeast(2f), (bodyH - 2f).coerceAtLeast(3f))
+            )
+            drawRoundRect(
+                brush = blackSkirtBrush,
+                topLeft = Offset(x, 0f),
+                size = Size(kw.coerceAtLeast(2f), bodyH),
+                cornerRadius = baseCorner
+            )
+
+            // Raised narrow upper playing surface with subtle front chamfer slope
+            val sideInset = (kw * 0.16f).coerceIn(1.2f, 4.2f)
+            val topFaceW = (kw - sideInset * 2f).coerceAtLeast(2f)
+            val frontSlopeH = (blackH * 0.085f).coerceIn(3f, 9f)
+            val topFaceH = (bodyH - frontSlopeH - 1.5f).coerceAtLeast(3f)
+            val topFaceBrush = when {
                 hand == Hand.RIGHT || isManual -> blackRhBrush
                 hand == Hand.LEFT -> blackLhBrush
-                else -> blackKeyBrush
+                else -> blackTopFaceBrush
             }
 
             drawRoundRect(
-                brush = bodyBrush,
-                topLeft = Offset(x, dip),
-                size = Size(kw.coerceAtLeast(2f), (blackH - dip).coerceAtLeast(4f)),
-                cornerRadius = blackCorner
+                brush = topFaceBrush,
+                topLeft = Offset(x + sideInset, dip * 0.35f),
+                size = Size(topFaceW, topFaceH),
+                cornerRadius = faceCorner
             )
 
-            if (kw >= 5f && blackH >= 16f) {
+            // Angled front bevel highlight (where finger meets black key nose)
+            if (topFaceW >= 3f && bodyH >= 14f) {
                 drawRoundRect(
-                    color = Color.White.copy(alpha = if (isLit) 0.34f else 0.14f),
-                    topLeft = Offset(x + 2f, dip + 2f),
-                    size = Size((kw - 4f).coerceAtLeast(1f), (blackH * 0.76f).coerceAtLeast(2f)),
-                    cornerRadius = sheenCorner
+                    color = when {
+                        hand == Hand.RIGHT || isManual -> c.rightHandHighlight.copy(alpha = 0.72f)
+                        hand == Hand.LEFT -> c.leftHandHighlight.copy(alpha = 0.72f)
+                        else -> Color(0xFF394054)
+                    },
+                    topLeft = Offset(x + sideInset, dip * 0.35f + topFaceH - 1.5f),
+                    size = Size(topFaceW, (frontSlopeH * 0.55f).coerceIn(2f, 5f)),
+                    cornerRadius = faceCorner
+                )
+            }
+
+            // Razor-thin left chamfer edge glint for subtle 3D depth
+            if (kw >= 6f && topFaceH >= 12f) {
+                drawLine(
+                    color = Color.White.copy(alpha = if (isLit) 0.38f else 0.13f),
+                    start = Offset(x + sideInset + 0.5f, dip * 0.35f + 2f),
+                    end = Offset(x + sideInset + 0.5f, dip * 0.35f + topFaceH - 2f),
+                    strokeWidth = 0.9f
                 )
             }
         }
@@ -1573,31 +1627,56 @@ fun InteractivePianoKeyboard(
 private fun WaterfallTransportFooter(
     playbackState: PlaybackState,
     playbackEngine: PlaybackEngine,
+    compact: Boolean = false,
     onOpenLoopDialog: () -> Unit
 ) {
     val c = StudioTheme.colors
+    val sustainOn = playbackState.sustainPedal || playbackState.fullPedalPiece
+    val sustainBg by animateColorAsState(
+        targetValue = if (sustainOn) c.secondaryContainer else c.surfaceElevated,
+        animationSpec = tween(180),
+        label = "sustainQuickBg"
+    )
     Surface(
         color = c.surface,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             HorizontalDivider(thickness = 0.7.dp, color = c.border.copy(alpha = 0.7f))
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
+            if (compact) {
+                // Single sleek horizontal row for Landscape mode so Waterfall & Keyboard own the screen
                 Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
                         text = "M.${playbackState.currentMeasureIndex + 1}",
                         style = MaterialTheme.typography.labelSmall,
                         color = c.secondary
                     )
+                    Surface(
+                        color = sustainBg,
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(
+                            0.8.dp,
+                            if (sustainOn) c.secondary else c.border.copy(alpha = 0.7f)
+                        ),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { playbackEngine.setSustainPedal(!playbackState.sustainPedal) }
+                            .minimumInteractiveComponentSize()
+                    ) {
+                        Text(
+                            text = if (playbackState.fullPedalPiece) "Full" else "Ped",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (sustainOn) c.onSecondaryContainer else c.textSecondary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
                     Slider(
                         value = playbackState.currentBeat.toFloat().coerceIn(0f, playbackState.totalBeats.toFloat().coerceAtLeast(1f)),
                         onValueChange = { playbackEngine.seekToBeat(it.toDouble()) },
@@ -1607,116 +1686,203 @@ private fun WaterfallTransportFooter(
                             activeTrackColor = c.secondary,
                             inactiveTrackColor = c.surfaceHighest
                         ),
-                        modifier = Modifier.weight(1f).height(22.dp)
+                        modifier = Modifier.weight(1f).height(24.dp)
                     )
                     Text(
-                        text = "${playbackState.effectiveBpm} BPM",
+                        text = "${playbackState.effectiveBpm}",
                         style = MaterialTheme.typography.labelSmall,
                         color = c.textSecondary
                     )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    val sustainOn = playbackState.sustainPedal || playbackState.fullPedalPiece
-                    val sustainBg by animateColorAsState(
-                        targetValue = if (sustainOn) c.secondaryContainer else c.surfaceElevated,
-                        animationSpec = tween(180),
-                        label = "sustainQuickBg"
-                    )
-                    Surface(
-                        color = sustainBg,
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(
-                            0.8.dp,
-                            if (sustainOn) c.secondary else c.border.copy(alpha = 0.7f)
+                    FilledTonalIconButton(
+                        onClick = { playbackEngine.rewind() },
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = c.surfaceElevated,
+                            contentColor = c.textPrimary
+                        ),
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(Icons.Filled.FastRewind, "Rewind", modifier = Modifier.size(18.dp))
+                    }
+                    FilledIconButton(
+                        onClick = { playbackEngine.togglePlayPause() },
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = c.secondary,
+                            contentColor = c.onSecondary
                         ),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .clickable { playbackEngine.setSustainPedal(!playbackState.sustainPedal) }
-                            .minimumInteractiveComponentSize()
+                            .size(48.dp)
+                            .testTag("waterfall_play_pause_button")
+                    ) {
+                        Icon(
+                            if (playbackState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            "Play or Pause",
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                    FilledTonalIconButton(
+                        onClick = { playbackEngine.stop() },
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = c.surfaceElevated,
+                            contentColor = c.textPrimary
+                        ),
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(Icons.Filled.Stop, "Stop", modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(
+                        onClick = { playbackEngine.setMetronomeEnabled(!playbackState.metronomeEnabled) },
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            Icons.Outlined.Timer,
+                            contentDescription = "Metronome",
+                            tint = if (playbackState.metronomeEnabled) c.secondary else c.textMuted,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenLoopDialog,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            Icons.Outlined.Repeat,
+                            contentDescription = "Loop",
+                            tint = if (playbackState.loopEnabled) c.secondary else c.textMuted,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = if (playbackState.fullPedalPiece) "Full Ped." else "Ped.",
+                            text = "M.${playbackState.currentMeasureIndex + 1}",
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (sustainOn) c.onSecondaryContainer else c.textSecondary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            color = c.secondary
+                        )
+                        Slider(
+                            value = playbackState.currentBeat.toFloat().coerceIn(0f, playbackState.totalBeats.toFloat().coerceAtLeast(1f)),
+                            onValueChange = { playbackEngine.seekToBeat(it.toDouble()) },
+                            valueRange = 0f..playbackState.totalBeats.toFloat().coerceAtLeast(1f),
+                            colors = SliderDefaults.colors(
+                                thumbColor = c.secondary,
+                                activeTrackColor = c.secondary,
+                                inactiveTrackColor = c.surfaceHighest
+                            ),
+                            modifier = Modifier.weight(1f).height(22.dp)
+                        )
+                        Text(
+                            text = "${playbackState.effectiveBpm} BPM",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = c.textSecondary
                         )
                     }
 
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        FilledTonalIconButton(
-                            onClick = { playbackEngine.rewind() },
-                            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = c.surfaceElevated,
-                                contentColor = c.textPrimary
-                            ),
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        ) {
-                            Icon(Icons.Filled.FastRewind, "Rewind", modifier = Modifier.size(18.dp))
-                        }
-
-                        FilledIconButton(
-                            onClick = { playbackEngine.togglePlayPause() },
-                            colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = c.secondary,
-                                contentColor = c.onSecondary
+                        Surface(
+                            color = sustainBg,
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(
+                                0.8.dp,
+                                if (sustainOn) c.secondary else c.border.copy(alpha = 0.7f)
                             ),
                             modifier = Modifier
-                                .size(48.dp)
-                                .testTag("waterfall_play_pause_button")
+                                .clip(RoundedCornerShape(50))
+                                .clickable { playbackEngine.setSustainPedal(!playbackState.sustainPedal) }
+                                .minimumInteractiveComponentSize()
                         ) {
-                            Icon(
-                                if (playbackState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                "Play or Pause",
-                                modifier = Modifier.size(22.dp)
+                            Text(
+                                text = if (playbackState.fullPedalPiece) "Full Ped." else "Ped.",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (sustainOn) c.onSecondaryContainer else c.textSecondary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                             )
                         }
 
-                        FilledTonalIconButton(
-                            onClick = { playbackEngine.stop() },
-                            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = c.surfaceElevated,
-                                contentColor = c.textPrimary
-                            ),
-                            modifier = Modifier.minimumInteractiveComponentSize()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Filled.Stop, "Stop", modifier = Modifier.size(18.dp))
-                        }
-                    }
+                            FilledTonalIconButton(
+                                onClick = { playbackEngine.rewind() },
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = c.surfaceElevated,
+                                    contentColor = c.textPrimary
+                                ),
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(Icons.Filled.FastRewind, "Rewind", modifier = Modifier.size(18.dp))
+                            }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        IconButton(
-                            onClick = { playbackEngine.setMetronomeEnabled(!playbackState.metronomeEnabled) },
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        ) {
-                            Icon(
-                                Icons.Outlined.Timer,
-                                contentDescription = "Metronome",
-                                tint = if (playbackState.metronomeEnabled) c.secondary else c.textMuted,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            FilledIconButton(
+                                onClick = { playbackEngine.togglePlayPause() },
+                                colors = IconButtonDefaults.filledIconButtonColors(
+                                    containerColor = c.secondary,
+                                    contentColor = c.onSecondary
+                                ),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("waterfall_play_pause_button")
+                            ) {
+                                Icon(
+                                    if (playbackState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    "Play or Pause",
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+
+                            FilledTonalIconButton(
+                                onClick = { playbackEngine.stop() },
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = c.surfaceElevated,
+                                    contentColor = c.textPrimary
+                                ),
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(Icons.Filled.Stop, "Stop", modifier = Modifier.size(18.dp))
+                            }
                         }
-                        IconButton(
-                            onClick = onOpenLoopDialog,
-                            modifier = Modifier.minimumInteractiveComponentSize()
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Icon(
-                                Icons.Outlined.Repeat,
-                                contentDescription = "Loop",
-                                tint = if (playbackState.loopEnabled) c.secondary else c.textMuted,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            IconButton(
+                                onClick = { playbackEngine.setMetronomeEnabled(!playbackState.metronomeEnabled) },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Timer,
+                                    contentDescription = "Metronome",
+                                    tint = if (playbackState.metronomeEnabled) c.secondary else c.textMuted,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = onOpenLoopDialog,
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Repeat,
+                                    contentDescription = "Loop",
+                                    tint = if (playbackState.loopEnabled) c.secondary else c.textMuted,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }

@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,6 +21,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,10 +46,10 @@ import com.example.ui.components.GuiAndHandAppearanceSection
 import com.example.ui.components.StageAppearanceSettings
 import com.example.ui.hands.GlHandsRenderState
 import com.example.ui.hands.Hand3DKinematics
-import com.example.ui.hands.Hand3DSkeleton
 import com.example.ui.hands.HandSkinPreset
 import com.example.ui.hands.HandViewMode
 import com.example.ui.hands.OpenGl3DPianoHandsView
+import com.example.ui.hands.Piano3DStageController
 import com.example.ui.hands.SmoothedHandPose
 import com.example.ui.hands.updateSmoothedHandPose
 import com.example.ui.piano.KeyboardRangePreset
@@ -53,11 +59,10 @@ import com.example.ui.theme.StudioTheme
 import kotlinx.coroutines.isActive
 import kotlin.math.abs
 
-private class LiveHandsFrameState {
-    var leftFingerMidis: Map<Int, Int> = emptyMap()
-    var rightFingerMidis: Map<Int, Int> = emptyMap()
-    var nextLeftMidis: Set<Int> = emptySet()
-    var nextRightMidis: Set<Int> = emptySet()
+private tailrec fun Context.findHandsHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHandsHostActivity()
+    else -> null
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -78,16 +83,29 @@ fun VirtualHandsScreen(
     onConvertActiveReference: () -> Unit = {}
 ) {
     val c = StudioTheme.colors
+    val context = LocalContext.current
+    val hostActivity = remember(context) { context.findHandsHostActivity() }
     val score = (activeContent as? LoadedScoreContent.Notation)?.score
 
     var viewMode by remember { mutableStateOf(HandViewMode.MODE_3D) }
-    var cameraPitchDeg by remember { mutableFloatStateOf(48f) }
+    var cameraPitchDeg by remember { mutableFloatStateOf(58f) }
     var cameraYawDeg by remember { mutableFloatStateOf(0f) }
     var cameraZoom by remember { mutableFloatStateOf(1.0f) }
     var rangePreset by remember { mutableStateOf(KeyboardRangePreset.CENTER_61) }
     var showFingerNumbers by remember { mutableStateOf(true) }
     var showWaterfall by remember { mutableStateOf(true) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+
+    DisposableEffect(hostActivity, stageSettings.waterfallRequireLandscape) {
+        if (stageSettings.waterfallRequireLandscape) {
+            hostActivity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            hostActivity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        onDispose {
+            hostActivity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
 
     LaunchedEffect(score?.id) {
         val evs = score?.playbackEvents ?: return@LaunchedEffect
@@ -121,27 +139,28 @@ fun VirtualHandsScreen(
 
     val leftPose = remember(rangePreset) { SmoothedHandPose(48f) }
     val rightPose = remember(rangePreset) { SmoothedHandPose(67f) }
-    val frameHolder = remember(rangePreset) { LiveHandsFrameState() }
-    val liveBeatState = remember(score?.id) { mutableDoubleStateOf(playbackState.currentBeat) }
-    var leftSkeletonState by remember(rangePreset) { mutableStateOf<Hand3DSkeleton?>(null) }
-    var rightSkeletonState by remember(rangePreset) { mutableStateOf<Hand3DSkeleton?>(null) }
+    val stageController = remember { Piano3DStageController() }
+    var liveFingerHudText by remember { mutableStateOf("") }
 
     val latestState by rememberUpdatedState(playbackState)
     val latestEvents by rememberUpdatedState(events)
     val latestMaxDur by rememberUpdatedState(maxEventDurationBeats)
     val latestTranspose by rememberUpdatedState(transposeOffset)
     val latestRange by rememberUpdatedState(rangePreset)
+    val latestSkin by rememberUpdatedState(handSkinPreset)
+    val latestGuiMode by rememberUpdatedState(guiMode)
+    val latestViewMode by rememberUpdatedState(viewMode)
+    val latestPitch by rememberUpdatedState(cameraPitchDeg)
+    val latestYaw by rememberUpdatedState(cameraYawDeg)
+    val latestZoom by rememberUpdatedState(cameraZoom)
+    val latestShowWaterfall by rememberUpdatedState(showWaterfall)
+    val latestShowFingerHud by rememberUpdatedState(showFingerNumbers)
     val beatProvider: () -> Double = remember(playbackEngine) {
         { playbackEngine.interpolatedBeat() }
     }
 
-    LaunchedEffect(playbackState.currentBeat, playbackState.isPlaying) {
-        if (!playbackState.isPlaying) {
-            liveBeatState.doubleValue = playbackState.currentBeat
-        }
-    }
-
-    // Smooth 60-120fps VSync kinematics & 3-joint Finger IK solver feeding OpenGL ES 3.0 scene
+    // Smooth VSync kinematics & 3-joint Finger IK solver pushing frames directly to OpenGL
+    // without triggering 60fps Compose tree recompositions (eliminating trails & frame desync).
     LaunchedEffect(keyMap, rangePreset, score?.id) {
         var lastFrameNs = System.nanoTime()
         while (isActive) {
@@ -151,7 +170,6 @@ fun VirtualHandsScreen(
 
                 val st = latestState
                 val nowBeat = if (st.isPlaying) beatProvider() else st.currentBeat
-                liveBeatState.doubleValue = nowBeat
 
                 val evList = latestEvents
                 val tOff = latestTranspose
@@ -200,20 +218,15 @@ fun VirtualHandsScreen(
                     }
                 }
 
-                frameHolder.leftFingerMidis = lFingers
-                frameHolder.rightFingerMidis = rFingers
-                frameHolder.nextLeftMidis = nextLeftSet
-                frameHolder.nextRightMidis = nextRightSet
-
                 val lCenterRaw = when {
-                    lActiveCount > 0 -> lActiveSum / lActiveCount
-                    nextLeftSet.isNotEmpty() -> nextLeftSet.sum() / nextLeftSet.size
-                    else -> 48
+                    lActiveCount > 0 -> (lActiveSum / lActiveCount).also { leftPose.fallbackCenterMidi = it.toFloat() }
+                    nextLeftSet.isNotEmpty() -> (nextLeftSet.sum() / nextLeftSet.size).also { leftPose.fallbackCenterMidi = it.toFloat() }
+                    else -> leftPose.fallbackCenterMidi.toInt()
                 }
                 val rCenterRaw = when {
-                    rActiveCount > 0 -> rActiveSum / rActiveCount
-                    nextRightSet.isNotEmpty() -> nextRightSet.sum() / nextRightSet.size
-                    else -> 67
+                    rActiveCount > 0 -> (rActiveSum / rActiveCount).also { rightPose.fallbackCenterMidi = it.toFloat() }
+                    nextRightSet.isNotEmpty() -> (nextRightSet.sum() / nextRightSet.size).also { rightPose.fallbackCenterMidi = it.toFloat() }
+                    else -> rightPose.fallbackCenterMidi.toInt()
                 }
 
                 val leftMinBound = (rp.minMidi + 2).coerceAtMost(rp.maxMidi)
@@ -242,29 +255,71 @@ fun VirtualHandsScreen(
                     dtSec = dt
                 )
 
-                leftSkeletonState = Hand3DKinematics.solveHandSkeleton(
+                val leftSk = Hand3DKinematics.solveHandSkeleton(
                     hand = Hand.LEFT,
                     pose = leftPose,
                     pressedFingerToMidi = lFingers,
                     keys = keys,
                     keyMap = keyMap
                 )
-                rightSkeletonState = Hand3DKinematics.solveHandSkeleton(
+                val rightSk = Hand3DKinematics.solveHandSkeleton(
                     hand = Hand.RIGHT,
                     pose = rightPose,
                     pressedFingerToMidi = rFingers,
                     keys = keys,
                     keyMap = keyMap
                 )
+
+                stageController.pushFrame(
+                    GlHandsRenderState(
+                        keys = keys,
+                        activeMidiHands = st.activeMidiHands,
+                        manualMidiKeys = st.manualMidiKeys,
+                        leftSkeleton = leftSk,
+                        rightSkeleton = rightSk,
+                        handSkinPreset = latestSkin,
+                        guiMode = latestGuiMode,
+                        viewMode = latestViewMode,
+                        cameraPitchDeg = latestPitch,
+                        cameraYawDeg = latestYaw,
+                        cameraZoom = latestZoom,
+                        showWaterfall = latestShowWaterfall,
+                        waterfallEvents = evList,
+                        currentBeat = nowBeat,
+                        waterfallSpeed = st.waterfallSpeed,
+                        handMode = st.handMode,
+                        transposeOffset = tOff,
+                        sustainPedalDown = st.sustainPedal || st.fullPedalPiece
+                    )
+                )
+
+                if (latestShowFingerHud) {
+                    val lhStr = if (lFingers.isEmpty()) "" else lFingers.entries.sortedBy { it.key }
+                        .joinToString(" ") { "F${it.key}:${midiNoteName(it.value)}" }
+                    val rhStr = if (rFingers.isEmpty()) "" else rFingers.entries.sortedBy { it.key }
+                        .joinToString(" ") { "F${it.key}:${midiNoteName(it.value)}" }
+                    val hud = listOfNotNull(
+                        lhStr.takeIf { it.isNotEmpty() }?.let { "LH [$it]" },
+                        rhStr.takeIf { it.isNotEmpty() }?.let { "RH [$it]" }
+                    ).joinToString("  ·  ")
+                    if (hud != liveFingerHudText) {
+                        liveFingerHudText = hud
+                    }
+                } else if (liveFingerHudText.isNotEmpty()) {
+                    liveFingerHudText = ""
+                }
             }
         }
     }
 
-    Column(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Transparent)
     ) {
+        val isCompactHeight = maxHeight < 480.dp
+        val isLand = stageSettings.waterfallRequireLandscape
+        Column(modifier = Modifier.fillMaxSize()) {
         // Commercial Workstation Header: Live LH / RH Pitch Readout + Hand Skin & Camera Settings
         Surface(
             color = c.surface,
@@ -274,7 +329,7 @@ fun VirtualHandsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                        .padding(horizontal = 8.dp, vertical = if (isCompactHeight) 2.dp else 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -307,6 +362,38 @@ fun VirtualHandsScreen(
                         modifier = Modifier.weight(1f)
                     )
                     Surface(
+                        color = if (isLand) c.secondaryContainer else c.surfaceElevated,
+                        border = BorderStroke(0.8.dp, if (isLand) c.secondary else c.border),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable {
+                                onStageSettingsChange(
+                                    stageSettings.copy(waterfallRequireLandscape = !isLand)
+                                )
+                            }
+                            .minimumInteractiveComponentSize()
+                            .testTag("hands_landscape_toggle")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                Icons.Outlined.ScreenRotation,
+                                contentDescription = "Landscape lock",
+                                tint = if (isLand) c.secondary else c.textSecondary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                "Wide",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isLand) c.onSecondaryContainer else c.textPrimary
+                            )
+                        }
+                    }
+                    Surface(
                         color = if (showSettingsSheet) c.primaryContainer else c.surfaceElevated,
                         border = BorderStroke(
                             1.dp,
@@ -320,7 +407,7 @@ fun VirtualHandsScreen(
                             .testTag("hands_settings_button")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
@@ -382,26 +469,28 @@ fun VirtualHandsScreen(
         }
 
         // Genuine OpenGL ES 3.0 3D Articulated Hands + 3D Keybed + Waterfall Stage
-        val glRenderState = GlHandsRenderState(
-            keys = keys,
-            activeMidiHands = playbackState.activeMidiHands,
-            manualMidiKeys = playbackState.manualMidiKeys,
-            leftSkeleton = leftSkeletonState,
-            rightSkeleton = rightSkeletonState,
-            handSkinPreset = handSkinPreset,
-            guiMode = guiMode,
-            viewMode = viewMode,
-            cameraPitchDeg = cameraPitchDeg,
-            cameraYawDeg = cameraYawDeg,
-            cameraZoom = cameraZoom,
-            showWaterfall = showWaterfall,
-            waterfallEvents = events,
-            currentBeat = liveBeatState.doubleValue,
-            waterfallSpeed = playbackState.waterfallSpeed,
-            handMode = playbackState.handMode,
-            transposeOffset = transposeOffset,
-            sustainPedalDown = playbackState.sustainPedal || playbackState.fullPedalPiece
-        )
+        val initialRenderState = remember(
+            keys, handSkinPreset, guiMode, viewMode, cameraPitchDeg, cameraYawDeg, cameraZoom, showWaterfall
+        ) {
+            GlHandsRenderState(
+                keys = keys,
+                activeMidiHands = playbackState.activeMidiHands,
+                manualMidiKeys = playbackState.manualMidiKeys,
+                handSkinPreset = handSkinPreset,
+                guiMode = guiMode,
+                viewMode = viewMode,
+                cameraPitchDeg = cameraPitchDeg,
+                cameraYawDeg = cameraYawDeg,
+                cameraZoom = cameraZoom,
+                showWaterfall = showWaterfall,
+                waterfallEvents = events,
+                currentBeat = playbackState.currentBeat,
+                waterfallSpeed = playbackState.waterfallSpeed,
+                handMode = playbackState.handMode,
+                transposeOffset = transposeOffset,
+                sustainPedalDown = playbackState.sustainPedal || playbackState.fullPedalPiece
+            )
+        }
 
         Box(
             modifier = Modifier
@@ -409,7 +498,8 @@ fun VirtualHandsScreen(
                 .fillMaxWidth()
         ) {
             OpenGl3DPianoHandsView(
-                renderState = glRenderState,
+                renderState = initialRenderState,
+                controller = stageController,
                 onManualKeyDown = { midi -> playbackEngine.triggerManualKeyDown(midi) },
                 onManualKeyUp = { midi -> playbackEngine.triggerManualKeyUp(midi) },
                 modifier = Modifier
@@ -418,7 +508,7 @@ fun VirtualHandsScreen(
             )
 
             // Crisp live finger HUD overlay when enabled
-            if (showFingerNumbers && (frameHolder.leftFingerMidis.isNotEmpty() || frameHolder.rightFingerMidis.isNotEmpty())) {
+            if (showFingerNumbers && liveFingerHudText.isNotEmpty()) {
                 Surface(
                     color = c.surface.copy(alpha = 0.86f),
                     border = BorderStroke(0.8.dp, c.border),
@@ -427,15 +517,8 @@ fun VirtualHandsScreen(
                         .align(Alignment.TopStart)
                         .padding(10.dp)
                 ) {
-                    val lhStr = frameHolder.leftFingerMidis.entries.sortedBy { it.key }
-                        .joinToString(" ") { "F${it.key}:${midiNoteName(it.value)}" }
-                    val rhStr = frameHolder.rightFingerMidis.entries.sortedBy { it.key }
-                        .joinToString(" ") { "F${it.key}:${midiNoteName(it.value)}" }
                     Text(
-                        text = listOfNotNull(
-                            lhStr.takeIf { it.isNotEmpty() }?.let { "LH [$it]" },
-                            rhStr.takeIf { it.isNotEmpty() }?.let { "RH [$it]" }
-                        ).joinToString("  ·  "),
+                        text = liveFingerHudText,
                         style = MaterialTheme.typography.labelSmall,
                         color = c.secondary,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -454,7 +537,7 @@ fun VirtualHandsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .padding(horizontal = 14.dp, vertical = if (isCompactHeight) 3.dp else 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -532,6 +615,7 @@ fun VirtualHandsScreen(
                     }
                 }
             }
+        }
         }
     }
 

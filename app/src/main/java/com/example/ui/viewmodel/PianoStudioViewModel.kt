@@ -311,7 +311,7 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
             customBackgroundUri = studioPrefs.getString("stage_custom_bg_uri", null),
             backgroundBlurDp = studioPrefs.getFloat("stage_bg_blur_dp", 8f),
             backgroundClarity = studioPrefs.getFloat("stage_bg_clarity", 0.72f),
-            particlesEnabled = studioPrefs.getBoolean("stage_particles_enabled", true),
+            particlesEnabled = studioPrefs.getBoolean("stage_particles_enabled", false),
             particleStyle = particleStyle
         )
     }

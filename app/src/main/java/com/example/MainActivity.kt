@@ -379,9 +379,13 @@ fun PianoStudioAppShell(
         )
 
         val isWideScreen = maxWidth >= 720.dp
+        val isCompactHeight = maxHeight < 500.dp
+        val useNavigationRail = isWideScreen || isCompactHeight
+        val isStageRoute = currentRoute == StudioDestination.PLAYER.route ||
+            currentRoute == StudioDestination.HANDS.route
         val showChrome = !(studioFullscreen && currentRoute == StudioDestination.STUDIO.route)
-        val showGlobalTopBar = showChrome && (
-            isWideScreen ||
+        val showGlobalTopBar = showChrome && !isStageRoute && (
+            (isWideScreen && !isCompactHeight) ||
                 currentRoute == StudioDestination.LIBRARY.route ||
                 currentRoute == StudioDestination.AI_LAB.route
             )
@@ -409,7 +413,7 @@ fun PianoStudioAppShell(
                 }
             },
             bottomBar = {
-                if (!isWideScreen && showChrome) {
+                if (!useNavigationRail && showChrome) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -478,7 +482,7 @@ fun PianoStudioAppShell(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (isWideScreen && showChrome) {
+                if (useNavigationRail && showChrome && !(isStageRoute && isCompactHeight)) {
                     NavigationRail(
                         containerColor = c.surface.copy(alpha = if (hasStageBackdrop) 0.90f else 1f),
                         contentColor = c.textPrimary,

@@ -10,10 +10,12 @@ import android.os.Build
 import android.provider.OpenableColumns
 import com.example.ai.AiTranscriptionReport
 import com.example.ai.PianoHarmonyAnalyzer
+import com.example.audio.AppMediaCodecCoordinator
 import com.example.music.ScoreSanitizer
 import com.example.music.fingering.FingeringAnalyzer
 import com.example.music.model.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.nio.ByteOrder
@@ -146,9 +148,30 @@ class OnDeviceAudioTranscriber(private val context: Context) {
         uri: Uri,
         targetSampleRate: Int,
         maxDurationSec: Double
+    ): DecodedPcm = AppMediaCodecCoordinator.withExclusiveCodec {
+        var lastError: Throwable? = null
+        repeat(2) { attempt ->
+            try {
+                return@withExclusiveCodec decodeUriToMonoPcmOnce(uri, targetSampleRate, maxDurationSec)
+            } catch (e: MediaCodec.CodecException) {
+                lastError = e
+                if (attempt == 0) delay(160L) else throw e
+            } catch (e: IllegalStateException) {
+                lastError = e
+                if (attempt == 0) delay(160L) else throw e
+            }
+        }
+        throw lastError ?: IllegalStateException("MediaCodec audio decode failed")
+    }
+
+    private suspend fun decodeUriToMonoPcmOnce(
+        uri: Uri,
+        targetSampleRate: Int,
+        maxDurationSec: Double
     ): DecodedPcm {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
+        var codecStarted = false
         try {
             extractor.setDataSource(context, uri, null)
             var audioTrack = -1
@@ -186,9 +209,10 @@ class OnDeviceAudioTranscriber(private val context: Context) {
                 format.getLong(MediaFormat.KEY_DURATION)
             } else 0L
 
-            codec = MediaCodec.createDecoderByType(mime)
+            codec = AppMediaCodecCoordinator.createPreferredAudioDecoder(mime)
             codec.configure(format, null, null, 0)
             codec.start()
+            codecStarted = true
 
             val maxSrcSamples = (maxDurationSec * srcSampleRate).toInt().coerceAtLeast(srcSampleRate)
             val monoChunks = ArrayList<FloatArray>()
@@ -327,8 +351,13 @@ class OnDeviceAudioTranscriber(private val context: Context) {
             }
             return DecodedPcm(resampled, targetSampleRate, actualDurationMs, hasVideoTrack)
         } finally {
-            runCatching { codec?.stop() }
+            if (codecStarted) {
+                runCatching { codec?.stop() }
+            }
             runCatching { codec?.release() }
+            if (codec != null) {
+                AppMediaCodecCoordinator.markCodecReleased()
+            }
             runCatching { extractor.release() }
         }
     }

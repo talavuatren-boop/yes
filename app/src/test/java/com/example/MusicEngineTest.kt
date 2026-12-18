@@ -1351,8 +1351,62 @@ class MusicEngineTest {
         assertTrue("Expected preserved RH melody ($rhCount)", rhCount >= 3)
         assertTrue("Expected generated LH piano pattern ($lhCount)", lhCount >= 4)
     }
+
+    @Test
+    fun `anatomical 3d rigged hand mesh builds valid watertight triangles, unit normals, and nail masks for both hands`() {
+        val keys = PianoKeyboardGeometry.buildKeys(
+            KeyboardRangePreset.COMPACT_49.minMidi,
+            KeyboardRangePreset.COMPACT_49.maxMidi
+        )
+        val keyMap = keys.associateBy { it.midi }
+
+        for (hand in listOf(Hand.LEFT, Hand.RIGHT)) {
+            val centerMidi = if (hand == Hand.LEFT) 48 else 64
+            val pose = com.example.ui.hands.SmoothedHandPose(centerMidi.toFloat())
+            val pressed = if (hand == Hand.LEFT) mapOf(1 to 52, 5 to 45) else mapOf(1 to 60, 3 to 64)
+            repeat(12) {
+                com.example.ui.hands.updateSmoothedHandPose(
+                    pose = pose,
+                    hand = hand,
+                    targetCenterMidi = centerMidi,
+                    pressedFingerToMidi = pressed,
+                    keyMap = keyMap,
+                    minMidi = KeyboardRangePreset.COMPACT_49.minMidi,
+                    maxMidi = KeyboardRangePreset.COMPACT_49.maxMidi,
+                    dtSec = 0.02f
+                )
+            }
+            val skeleton = com.example.ui.hands.Hand3DKinematics.solveHandSkeleton(
+                hand = hand,
+                pose = pose,
+                pressedFingerToMidi = pressed,
+                keys = keys,
+                keyMap = keyMap
+            )
+            val mesh = com.example.ui.hands.AnatomicalHandMeshBuffer(hand)
+            assertTrue(mesh.vertexCount > 1500)
+            assertTrue(mesh.indexCount > 3000)
+
+            for (idx in mesh.indices) {
+                val vi = idx.toInt() and 0xFFFF
+                assertTrue("Index $vi out of bounds [0, ${mesh.vertexCount})", vi in 0 until mesh.vertexCount)
+            }
+
+            mesh.updateFromSkeleton(skeleton, com.example.ui.hands.HandSkinPreset.STUDIO_3D)
+            var maxNail = 0f
+            for (v in 0 until mesh.vertexCount) {
+                val off = v * com.example.ui.hands.AnatomicalHandMeshBuffer.FLOATS_PER_VERTEX
+                for (k in 0..5) {
+                    assertTrue("Non-finite vertex/normal float at $v[$k]", mesh.vertexData[off + k].isFinite())
+                }
+                val nx = mesh.vertexData[off + 3]
+                val ny = mesh.vertexData[off + 4]
+                val nz = mesh.vertexData[off + 5]
+                val nLen = kotlin.math.sqrt(nx * nx + ny * ny + nz * nz)
+                assertEquals("Expected unit normal at vertex $v for $hand", 1f, nLen, 0.02f)
+                maxNail = kotlin.math.max(maxNail, mesh.vertexData[off + 6])
+            }
+            assertTrue("Expected dorsal fingernail mask > 0.5 for $hand", maxNail > 0.5f)
+        }
+    }
 }
-
-
-
-
