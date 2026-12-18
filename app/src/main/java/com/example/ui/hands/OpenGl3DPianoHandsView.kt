@@ -31,6 +31,8 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.nio.ShortBuffer
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -248,7 +250,8 @@ private class GlRenderThread(
     initialPaused: Boolean
 ) : Thread("Piano3DGLThread") {
 
-    private val lock = Object()
+    private val lock = ReentrantLock()
+    private val wakeCondition = lock.newCondition()
     private var width = initialWidth.coerceAtLeast(1)
     private var height = initialHeight.coerceAtLeast(1)
     private var paused = initialPaused
@@ -262,34 +265,34 @@ private class GlRenderThread(
     private var eglConfig: EGLConfig? = null
 
     fun requestRender() {
-        synchronized(lock) {
+        lock.withLock {
             renderRequested = true
-            lock.notifyAll()
+            wakeCondition.signalAll()
         }
     }
 
     fun onWindowResize(newWidth: Int, newHeight: Int) {
-        synchronized(lock) {
+        lock.withLock {
             width = newWidth.coerceAtLeast(1)
             height = newHeight.coerceAtLeast(1)
             sizeChanged = true
             renderRequested = true
-            lock.notifyAll()
+            wakeCondition.signalAll()
         }
     }
 
     fun setPaused(isPaused: Boolean) {
-        synchronized(lock) {
+        lock.withLock {
             paused = isPaused
             if (!isPaused) renderRequested = true
-            lock.notifyAll()
+            wakeCondition.signalAll()
         }
     }
 
     fun requestExitAndWait() {
-        synchronized(lock) {
+        lock.withLock {
             shouldExit = true
-            lock.notifyAll()
+            wakeCondition.signalAll()
         }
         if (currentThread() !== this) {
             try {
@@ -306,25 +309,27 @@ private class GlRenderThread(
             var surfaceInitialized = false
 
             while (true) {
-                var w: Int
-                var h: Int
-                var needResize: Boolean
-                synchronized(lock) {
+                var w = 0
+                var h = 0
+                var needResize = false
+                lock.withLock {
                     while (!shouldExit && (paused || width <= 0 || height <= 0 || (!renderRequested && !sizeChanged))) {
                         try {
-                            lock.wait()
+                            wakeCondition.await()
                         } catch (_: InterruptedException) {
                             shouldExit = true
                             break
                         }
                     }
-                    if (shouldExit) break
-                    w = width
-                    h = height
-                    needResize = sizeChanged
-                    sizeChanged = false
-                    renderRequested = false
+                    if (!shouldExit) {
+                        w = width
+                        h = height
+                        needResize = sizeChanged
+                        sizeChanged = false
+                        renderRequested = false
+                    }
                 }
+                if (shouldExit) break
 
                 if (!surfaceInitialized) {
                     if (!createWindowSurface(w, h)) break
@@ -343,7 +348,7 @@ private class GlRenderThread(
                     renderer.onSurfaceChanged(w, h)
                 }
 
-                val pendingResize = synchronized(lock) {
+                val pendingResize = lock.withLock {
                     if (sizeChanged && !shouldExit) {
                         w = width
                         h = height
