@@ -291,13 +291,13 @@ object MidiCodec {
         for (raw in dedupedRaw.sortedBy { it.startTick }) {
             val effectiveEndTick = max(raw.endTick, raw.startTick + minKeepTicks)
             val startBeatGlobal = snapBeat(raw.startTick.toDouble() / ppq)
-            val durBeatsRaw = snapBeat((effectiveEndTick - raw.startTick).toDouble() / ppq).coerceAtLeast(0.25)
+            val durBeatsRaw = snapBeat((effectiveEndTick - raw.startTick).toDouble() / ppq).coerceAtLeast(0.125)
             val mIdx = (startBeatGlobal / measureQuarterBeats).toInt().coerceIn(0, numMeasures - 1)
             val startInMeasure = snapBeat(startBeatGlobal - mIdx * measureQuarterBeats)
                 .coerceIn(0.0, (measureQuarterBeats - 0.125).coerceAtLeast(0.0))
-            val remainingInMeasure = (measureQuarterBeats - startInMeasure).coerceAtLeast(0.25)
+            val remainingInMeasure = (measureQuarterBeats - startInMeasure).coerceAtLeast(0.125)
             val clampedDur = durBeatsRaw.coerceAtMost(remainingInMeasure)
-            val (noteType, dotted) = NoteType.fromDurationBeats(clampedDur)
+            val (noteType, dotCnt) = NoteType.fromDurationWithDots(clampedDur)
             val pitch = Pitch.fromMidi(raw.midi, preferFlat = preferFlat)
             val hand = when {
                 twoTrackRightIdx != null -> if (raw.trackIndex == twoTrackRightIdx) Hand.RIGHT else Hand.LEFT
@@ -331,9 +331,10 @@ object MidiCodec {
                     startBeatInMeasure = startInMeasure,
                     durationBeats = clampedDur,
                     noteType = noteType,
-                    dotted = dotted,
+                    dotted = dotCnt > 0,
                     accidental = accidental,
-                    velocity = raw.velocity
+                    velocity = raw.velocity,
+                    dotCount = dotCnt
                 )
             )
         }

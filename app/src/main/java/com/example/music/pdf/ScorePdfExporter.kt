@@ -427,9 +427,12 @@ object ScorePdfExporter {
                         val hw = musicPaint.measureText(headGlyph).coerceAtLeast(headBlackW) * 0.5f
                         canvas.drawText(headGlyph, nx - hw, ny, musicPaint)
 
-                        if (note.dotted) {
+                        val dotCnt = note.effectiveDotCount
+                        if (dotCnt > 0) {
                             val dotShiftY = if (abs((ny - staffTop) / step) % 2f < 0.45f) -0.45f * step else 0f
-                            canvas.drawCircle(nx + hw + 3.2f, ny + dotShiftY, 1.55f, inkPaint)
+                            for (dIdx in 0 until dotCnt.coerceAtMost(2)) {
+                                canvas.drawCircle(nx + hw + 3.2f + dIdx * 4.2f, ny + dotShiftY, 1.55f, inkPaint)
+                            }
                         }
 
                         val beatBucket = (note.startBeatInMeasure * 48.0).roundToInt()

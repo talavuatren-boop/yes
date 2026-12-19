@@ -143,20 +143,23 @@ object MusicXmlParser {
 
         val partElements = root.childElements("part")
         partElements.forEachIndexed { partIndex, partEl ->
-            var currentDivisions = 1
+            var currentDivisions = 1.0
             var currentStaves = 1
             var activeKey = globalKey
+            val activeClefs = mutableMapOf<Int, Clef>()
             var openEndingNumbers: List<Int> = emptyList()
 
             partEl.childElements("measure").forEachIndexed { mIdx, measureEl ->
                 val numStr = measureEl.getAttribute("number")
                 val measureNum = numStr.toIntOrNull() ?: (mIdx + 1)
+                val isImplicit = measureEl.getAttribute("implicit").equals("yes", ignoreCase = true)
                 if (!measureNotesMap.containsKey(measureNum)) {
                     measureOrder.add(measureNum)
                     measureNotesMap[measureNum] = mutableListOf()
-                    measureMetaMap[measureNum] = MeasureMeta()
+                    measureMetaMap[measureNum] = MeasureMeta(isImplicit = isImplicit)
                 } else {
                     measureMetaMap[measureNum]?.keySignature?.let { activeKey = it }
+                    if (isImplicit) measureMetaMap[measureNum]?.isImplicit = true
                 }
                 if (partIndex == 0 && openEndingNumbers.isNotEmpty()) {
                     measureMetaMap[measureNum]?.let { meta ->
@@ -164,8 +167,10 @@ object MusicXmlParser {
                     }
                 }
 
-                var cursorTicks = 0
-                var lastNoteStartTicks = 0
+                // Reset measure-specific accidental memory at every barline
+                val activeMeasureAlters = HashMap<Triple<Int, Char, Int>, Int>()
+                var cursorTicks = 0.0
+                var lastNoteStartTicks = 0.0
 
                 val children = measureEl.childNodes
                 for (i in 0 until children.length) {
@@ -174,11 +179,24 @@ object MusicXmlParser {
                     val el = node as Element
                     when (el.tagName) {
                         "attributes" -> {
-                            el.firstChildElement("divisions")?.textContent?.trim()?.toIntOrNull()?.let {
-                                if (it > 0) currentDivisions = it
+                            el.firstChildElement("divisions")?.textContent?.trim()?.toDoubleOrNull()?.let {
+                                if (it > 0.0) currentDivisions = it
                             }
                             el.firstChildElement("staves")?.textContent?.trim()?.toIntOrNull()?.let {
                                 if (it > 0) currentStaves = it
+                            }
+                            el.childElements("clef").forEach { clefEl ->
+                                val cNum = clefEl.getAttribute("number").toIntOrNull() ?: (if (partIndex >= 1) 2 else 1)
+                                val sign = clefEl.firstChildElement("sign")?.textContent?.trim()?.uppercase()
+                                val parsedClef = when (sign) {
+                                    "F" -> Clef.BASS
+                                    "G" -> Clef.TREBLE
+                                    else -> null
+                                }
+                                if (parsedClef != null) {
+                                    activeClefs[cNum] = parsedClef
+                                    measureMetaMap[measureNum]?.clefChanges?.set(cNum, parsedClef)
+                                }
                             }
                             el.firstChildElement("key")?.let { keyEl ->
                                 val fifths = keyEl.firstChildElement("fifths")?.textContent?.trim()?.toIntOrNull()
@@ -194,9 +212,20 @@ object MusicXmlParser {
                                 }
                             }
                             el.firstChildElement("time")?.let { timeEl ->
+                                val symbol = timeEl.getAttribute("symbol").lowercase()
                                 val beats = timeEl.firstChildElement("beats")?.textContent?.trim()?.toIntOrNull()
+                                    ?: when (symbol) {
+                                        "common" -> 4
+                                        "cut" -> 2
+                                        else -> null
+                                    }
                                 val beatType = timeEl.firstChildElement("beat-type")?.textContent?.trim()?.toIntOrNull()
-                                if (beats != null && beatType != null) {
+                                    ?: when (symbol) {
+                                        "common" -> 4
+                                        "cut" -> 2
+                                        else -> null
+                                    }
+                                if (beats != null && beatType != null && beats > 0 && beatType > 0) {
                                     val t = TimeSignature(beats, beatType)
                                     if (!hasSetGlobalTime) {
                                         globalTime = t
@@ -223,9 +252,9 @@ object MusicXmlParser {
                                 measureMetaMap[measureNum]?.tempoBpm = tempo
                             }
 
-                            val offsetTicks = el.firstChildElement("offset")?.textContent?.trim()?.toIntOrNull() ?: 0
-                            val div = currentDivisions.coerceAtLeast(1).toDouble()
-                            val dirBeat = ((cursorTicks + offsetTicks).coerceAtLeast(0)) / div
+                            val offsetTicks = el.firstChildElement("offset")?.textContent?.trim()?.toDoubleOrNull() ?: 0.0
+                            val div = currentDivisions.coerceAtLeast(1.0)
+                            val dirBeat = ((cursorTicks + offsetTicks).coerceAtLeast(0.0)) / div
 
                             // Check <pedal type="start|stop|change|continue"/>
                             val pedalEl = dirTypeEl?.firstChildElement("pedal")
@@ -339,19 +368,19 @@ object MusicXmlParser {
                             // MIDI damper attributes on <sound damper-pedal="yes|no"/>
                             when (el.getAttribute("damper-pedal").lowercase()) {
                                 "yes", "127" -> rawPedals.add(
-                                    RawPedal(measureNum, cursorTicks / currentDivisions.coerceAtLeast(1).toDouble(), true, PedalType.SUSTAIN)
+                                    RawPedal(measureNum, cursorTicks / currentDivisions.coerceAtLeast(1.0), true, PedalType.SUSTAIN)
                                 )
                                 "no", "0" -> rawPedals.add(
-                                    RawPedal(measureNum, cursorTicks / currentDivisions.coerceAtLeast(1).toDouble(), false, PedalType.SUSTAIN)
+                                    RawPedal(measureNum, cursorTicks / currentDivisions.coerceAtLeast(1.0), false, PedalType.SUSTAIN)
                                 )
                             }
                         }
                         "backup" -> {
-                            val dur = el.firstChildElement("duration")?.textContent?.trim()?.toIntOrNull() ?: 0
-                            cursorTicks = (cursorTicks - dur).coerceAtLeast(0)
+                            val dur = el.firstChildElement("duration")?.textContent?.trim()?.toDoubleOrNull() ?: 0.0
+                            cursorTicks = (cursorTicks - dur).coerceAtLeast(0.0)
                         }
                         "forward" -> {
-                            val dur = el.firstChildElement("duration")?.textContent?.trim()?.toIntOrNull() ?: 0
+                            val dur = el.firstChildElement("duration")?.textContent?.trim()?.toDoubleOrNull() ?: 0.0
                             cursorTicks += dur
                         }
                         "note" -> {
@@ -366,11 +395,11 @@ object MusicXmlParser {
                                 if (step != null) Pitch(step = step, alter = alter, octave = octave) else null
                             } else null
 
-                            val durTicks = el.firstChildElement("duration")?.textContent?.trim()?.toIntOrNull() ?: 1
+                            val durTicks = el.firstChildElement("duration")?.textContent?.trim()?.toDoubleOrNull() ?: 1.0
                             val voice = el.firstChildElement("voice")?.textContent?.trim()?.toIntOrNull() ?: 1
                             val staff = el.firstChildElement("staff")?.textContent?.trim()?.toIntOrNull() ?: 1
                             val typeText = el.firstChildElement("type")?.textContent?.trim()
-                            val dotCount = el.childElements("dot").size
+                            val dotCount = el.childElements("dot").size.coerceIn(0, 2)
                             val dotted = dotCount > 0
 
                             var tieStart = false
@@ -395,7 +424,9 @@ object MusicXmlParser {
                                 "flat" -> Accidental.FLAT
                                 "natural" -> Accidental.NATURAL
                                 "double-sharp", "sharp-sharp" -> Accidental.DOUBLE_SHARP
-                                "flat-flat" -> Accidental.DOUBLE_FLAT
+                                "flat-flat", "double-flat" -> Accidental.DOUBLE_FLAT
+                                "natural-sharp" -> Accidental.SHARP
+                                "natural-flat" -> Accidental.FLAT
                                 else -> null
                             }
                             val finger = notationsEl
@@ -406,7 +437,7 @@ object MusicXmlParser {
                             val tupletActual = timeModEl?.firstChildElement("actual-notes")?.textContent?.trim()?.toIntOrNull()
                             val tupletNormal = timeModEl?.firstChildElement("normal-notes")?.textContent?.trim()?.toIntOrNull()
 
-                            val div = currentDivisions.coerceAtLeast(1).toDouble()
+                            val div = currentDivisions.coerceAtLeast(1.0)
                             val startTicks = if (isChord) lastNoteStartTicks else cursorTicks
                             if (!isChord) {
                                 lastNoteStartTicks = startTicks
@@ -415,20 +446,42 @@ object MusicXmlParser {
 
                             val startBeat = snapBeat(startTicks / div)
                             val durBeats = if (isGrace) 0.125 else snapBeat(durTicks / div).coerceAtLeast(1.0 / 16.0)
-                            val noteType = if (typeText != null) NoteType.fromXml(typeText) else NoteType.fromDurationBeats(durBeats).first
+                            val noteType = if (typeText != null) NoteType.fromXml(typeText) else NoteType.fromDurationWithDots(durBeats).first
 
+                            val staffClef = activeClefs[staff] ?: activeClefs[if (partIndex >= 1) 2 else 1]
                             val hand = when {
                                 staff >= 2 -> Hand.LEFT
                                 currentStaves >= 2 -> Hand.RIGHT
                                 partIndex >= 1 -> Hand.LEFT
+                                staffClef == Clef.BASS -> Hand.LEFT
+                                staffClef == Clef.TREBLE -> Hand.RIGHT
                                 pitch != null && pitch.midiNumber < 60 -> Hand.LEFT
                                 else -> Hand.RIGHT
                             }
                             val finalStaff = if (hand == Hand.RIGHT) 1 else 2
-                            val acc = explicitAcc ?: inferExplicitAccidental(
-                                pitch = pitch,
-                                key = activeKey
-                            )
+                            val acc = if (pitch != null) {
+                                val keyAlter = activeKey.keyAlterForStep(pitch.step)
+                                val mKey = Triple(finalStaff, pitch.step.uppercaseChar(), pitch.octave)
+                                val prevailing = activeMeasureAlters[mKey] ?: keyAlter
+                                val resolved = explicitAcc ?: if (pitch.alter != prevailing) {
+                                    when (pitch.alter) {
+                                        1 -> Accidental.SHARP
+                                        -1 -> Accidental.FLAT
+                                        0 -> Accidental.NATURAL
+                                        2 -> Accidental.DOUBLE_SHARP
+                                        -2 -> Accidental.DOUBLE_FLAT
+                                        else -> Accidental.NONE
+                                    }
+                                } else {
+                                    Accidental.NONE
+                                }
+                                if (resolved != Accidental.NONE || pitch.alter != prevailing) {
+                                    activeMeasureAlters[mKey] = pitch.alter
+                                }
+                                resolved
+                            } else {
+                                Accidental.NONE
+                            }
 
                             measureNotesMap[measureNum]?.add(
                                 ScoreNote(
@@ -449,7 +502,9 @@ object MusicXmlParser {
                                     finger = finger,
                                     isGrace = isGrace,
                                     tupletActual = tupletActual,
-                                    tupletNormal = tupletNormal
+                                    tupletNormal = tupletNormal,
+                                    dotCount = dotCount,
+                                    clef = staffClef
                                 )
                             )
                         }
@@ -459,21 +514,29 @@ object MusicXmlParser {
         }
 
         var activeTsForRest = globalTime
-        val measures = measureOrder.map { num ->
+        val measures = measureOrder.mapIndexed { idx, num ->
             val meta = measureMetaMap[num]
             meta?.timeSignature?.let { activeTsForRest = it }
             val notes = (measureNotesMap[num] ?: mutableListOf()).toMutableList()
             val mQuarter = activeTsForRest.measureQuarterBeats
-            val (rt, rd) = NoteType.fromDurationBeats(mQuarter)
+            val maxContentEnd = notes.filter { !it.isGrace }.maxOfOrNull { it.startBeatInMeasure + it.durationBeats } ?: 0.0
+            val isPickup = (meta?.isImplicit == true) || (idx == 0 && maxContentEnd > 0.1 && maxContentEnd < mQuarter - 0.15)
+            val actualDur = if (isPickup && maxContentEnd > 0.1 && maxContentEnd < mQuarter - 0.05) {
+                snapBeat(maxContentEnd)
+            } else {
+                null
+            }
+            val effectiveBarDur = actualDur ?: mQuarter
+            val (rt, rd) = NoteType.fromDurationBeats(effectiveBarDur)
             if (notes.none { it.hand == Hand.RIGHT }) {
-                notes.add(ScoreNote("${scoreId}_m${num}_r_rest", null, true, Hand.RIGHT, 1, 1, 0.0, mQuarter, rt, rd))
+                notes.add(ScoreNote("${scoreId}_m${num}_r_rest", null, true, Hand.RIGHT, 1, 1, 0.0, effectiveBarDur, rt, rd))
             }
             if (notes.none { it.hand == Hand.LEFT }) {
-                notes.add(ScoreNote("${scoreId}_m${num}_l_rest", null, true, Hand.LEFT, 2, 2, 0.0, mQuarter, rt, rd))
+                notes.add(ScoreNote("${scoreId}_m${num}_l_rest", null, true, Hand.LEFT, 2, 2, 0.0, effectiveBarDur, rt, rd))
             }
             ScoreMeasure(
                 number = num,
-                notes = notes.sortedWith(compareBy({ it.startBeatInMeasure }, { it.staff }, { -(it.pitch?.midiNumber ?: 0) })),
+                notes = notes.sortedWith(compareBy({ it.startBeatInMeasure }, { it.staff }, { it.voice }, { -(it.pitch?.midiNumber ?: 0) })),
                 keySignature = meta?.keySignature,
                 timeSignature = meta?.timeSignature,
                 tempoBpm = meta?.tempoBpm,
@@ -482,7 +545,10 @@ object MusicXmlParser {
                 repeatTimes = meta?.repeatTimes ?: 2,
                 endingNumbers = meta?.endingNumbers ?: emptyList(),
                 endingStop = meta?.endingStop ?: false,
-                navigationMarker = meta?.navigationMarker
+                navigationMarker = meta?.navigationMarker,
+                isPickup = isPickup,
+                actualDurationBeats = actualDur,
+                clefChanges = meta?.clefChanges?.toMap() ?: emptyMap()
             )
         }.ifEmpty {
             listOf(
@@ -581,7 +647,9 @@ object MusicXmlParser {
         var repeatTimes: Int = 2,
         var endingNumbers: List<Int> = emptyList(),
         var endingStop: Boolean = false,
-        var navigationMarker: String? = null
+        var navigationMarker: String? = null,
+        var isImplicit: Boolean = false,
+        val clefChanges: MutableMap<Int, Clef> = mutableMapOf()
     )
 
     private data class RawPedal(

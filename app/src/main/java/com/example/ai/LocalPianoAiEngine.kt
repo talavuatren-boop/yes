@@ -82,25 +82,7 @@ class LocalPianoAiEngine(context: Context) {
     }
 
     fun listUncertainNotes(score: ScoreDocument): List<VerificationIssue> {
-        val issues = ArrayList<VerificationIssue>()
-        score.measures.forEach { m ->
-            m.notes.forEach { n ->
-                if (!n.isRest && (n.isUncertain || n.confidence < 0.72f)) {
-                    val label = n.pitch?.label ?: "?"
-                    issues.add(
-                        VerificationIssue(
-                            measureNumber = m.number,
-                            beatPosition = n.startBeatInMeasure,
-                            issueType = if (n.hand == Hand.RIGHT) "RH Uncertain Pitch" else "LH Uncertain Pitch",
-                            confidence = n.confidence,
-                            detail = "M.${m.number} beat ${String.format("%.2f", n.startBeatInMeasure + 1.0)}: $label (${(n.confidence * 100).roundToInt()}% conf)",
-                            noteId = n.id
-                        )
-                    )
-                }
-            }
-        }
-        return issues
+        return com.example.music.omr.OmrSelfVerifier.verify(score, validateXmlRoundtrip = false).issues
     }
 
     fun applySmartFingering(score: ScoreDocument): ScoreDocument {

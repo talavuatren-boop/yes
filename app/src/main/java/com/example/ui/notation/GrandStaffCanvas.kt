@@ -935,9 +935,11 @@ private fun DrawScope.drawStaticMeasureNotesSmufl(
             drawRestSmufl(
                 musicPaint = musicPaint,
                 type = note.noteType,
+                dotCount = note.effectiveDotCount,
                 x = baseX,
                 staffTop = if (note.hand == Hand.RIGHT) trebleTop else bassTop,
                 step = step,
+                scale = scale,
                 inkArgb = inkArgb
             )
             return@forEach
@@ -1078,13 +1080,17 @@ private fun DrawScope.drawStaticMeasureNotesSmufl(
             canvas.nativeCanvas.drawText(headGlyph, nx - thisHalfW, ny, musicPaint)
         }
 
-        if (note.dotted) {
+        val dotCnt = note.effectiveDotCount
+        if (dotCnt > 0) {
             val dotShiftY = if (abs((ny - staffTop) / step) % 2f < 0.45f) -0.45f * step else 0f
-            drawCircle(
-                color = MusicInk,
-                radius = (1.55f * scale).coerceAtLeast(1.1f),
-                center = Offset(nx + thisHalfW + 3.2f * scale, ny + dotShiftY)
-            )
+            val dotRadius = (1.55f * scale).coerceAtLeast(1.1f)
+            for (dIdx in 0 until dotCnt.coerceAtMost(2)) {
+                drawCircle(
+                    color = MusicInk,
+                    radius = dotRadius,
+                    center = Offset(nx + thisHalfW + (3.2f + dIdx * 4.2f) * scale, ny + dotShiftY)
+                )
+            }
         }
 
         val beatBucket = (note.startBeatInMeasure * 48.0).roundToInt()
@@ -1143,9 +1149,11 @@ private fun DrawScope.drawStaticMeasureNotesSmufl(
 private fun DrawScope.drawRestSmufl(
     musicPaint: Paint,
     type: NoteType,
+    dotCount: Int,
     x: Float,
     staffTop: Float,
     step: Float,
+    scale: Float,
     inkArgb: Int
 ) {
     val glyph = when (type) {
@@ -1165,6 +1173,17 @@ private fun DrawScope.drawRestSmufl(
         musicPaint.color = inkArgb
         musicPaint.textAlign = Paint.Align.LEFT
         canvas.nativeCanvas.drawText(glyph, x - gw * 0.5f, refY, musicPaint)
+    }
+    if (dotCount > 0) {
+        val dotY = staffTop + 3f * step
+        val dotRadius = (1.55f * scale).coerceAtLeast(1.1f)
+        for (dIdx in 0 until dotCount.coerceAtMost(2)) {
+            drawCircle(
+                color = MusicInk,
+                radius = dotRadius,
+                center = Offset(x + gw * 0.5f + (3.2f + dIdx * 4.2f) * scale, dotY)
+            )
+        }
     }
 }
 

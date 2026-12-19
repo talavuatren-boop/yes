@@ -5,7 +5,7 @@ import kotlin.math.roundToInt
 
 object MusicXmlSerializer {
 
-    private const val DIVISIONS = 48 // Exact integer ticks for 32nds (6), dotted 16ths (18), double-dots, and triplets (8, 16, 32)
+    private const val DIVISIONS = 480 // Exact integer ticks for 32nds (60), double-dots (105/210/420/840), triplets (40/80/160/320), quintuplets (48/96)
 
     fun serialize(score: ScoreDocument): String {
         val sb = StringBuilder()
@@ -29,7 +29,8 @@ object MusicXmlSerializer {
             val prevMeasure = score.measures.getOrNull(index - 1)
             val nextMeasure = score.measures.getOrNull(index + 1)
             val mStartBeat = timelines.getOrNull(index)?.startBeatGlobal ?: 0.0
-            sb.appendLine("""    <measure number="${measure.number}">""")
+            val implicitAttr = if (measure.isPickup) """ implicit="yes"""" else ""
+            sb.appendLine("""    <measure number="${measure.number}"$implicitAttr>""")
 
             val startEndingHere = measure.endingNumbers.isNotEmpty() &&
                 (prevMeasure == null || prevMeasure.endingStop || prevMeasure.endingNumbers != measure.endingNumbers)
@@ -44,7 +45,7 @@ object MusicXmlSerializer {
                 sb.appendLine("""      </barline>""")
             }
 
-            val emitAttributes = index == 0 || measure.keySignature != null || measure.timeSignature != null
+            val emitAttributes = index == 0 || measure.keySignature != null || measure.timeSignature != null || measure.clefChanges.isNotEmpty()
             if (emitAttributes) {
                 sb.appendLine("""      <attributes>""")
                 if (index == 0) {
@@ -61,8 +62,14 @@ object MusicXmlSerializer {
                 }
                 if (index == 0) {
                     sb.appendLine("""        <staves>2</staves>""")
-                    sb.appendLine("""        <clef number="1"><sign>G</sign><line>2</line></clef>""")
-                    sb.appendLine("""        <clef number="2"><sign>F</sign><line>4</line></clef>""")
+                    val c1 = measure.clefChanges[1] ?: Clef.TREBLE
+                    val c2 = measure.clefChanges[2] ?: Clef.BASS
+                    sb.appendLine("""        <clef number="1"><sign>${if (c1 == Clef.BASS) "F" else "G"}</sign><line>${if (c1 == Clef.BASS) 4 else 2}</line></clef>""")
+                    sb.appendLine("""        <clef number="2"><sign>${if (c2 == Clef.TREBLE) "G" else "F"}</sign><line>${if (c2 == Clef.TREBLE) 2 else 4}</line></clef>""")
+                } else {
+                    measure.clefChanges.forEach { (sNum, clf) ->
+                        sb.appendLine("""        <clef number="$sNum"><sign>${if (clf == Clef.BASS) "F" else "G"}</sign><line>${if (clf == Clef.BASS) 4 else 2}</line></clef>""")
+                    }
                 }
                 sb.appendLine("""      </attributes>""")
             }
@@ -75,7 +82,7 @@ object MusicXmlSerializer {
                 sb.appendLine("""      <direction placement="above"><direction-type><words font-style="italic">${escapeXml(measure.navigationMarker)}</words></direction-type></direction>""")
             }
 
-            val mDur = activeTime.measureQuarterBeats
+            val mDur = measure.actualDurationBeats?.takeIf { it > 0.05 } ?: activeTime.measureQuarterBeats
             val measureTicks = (mDur * DIVISIONS).roundToInt().coerceAtLeast(1)
             val mPedals = score.pedalEvents.filter {
                 it.beatGlobal >= mStartBeat - 0.02 && it.beatGlobal < mStartBeat + mDur - 0.01
@@ -176,20 +183,21 @@ object MusicXmlSerializer {
                     }
                 }
                 val durTicks = (note.durationBeats * DIVISIONS).roundToInt().coerceAtLeast(1)
-                val isTriplet = durTicks == 8 || durTicks == 16 || durTicks == 32 || durTicks == 64
-                val doubleDotted = !note.isGrace && !isTriplet && (
-                    kotlin.math.abs(note.durationBeats - note.noteType.baseBeats * 1.75) < 0.04 ||
-                        (note.dotted && durTicks == (note.noteType.baseBeats * 1.75 * DIVISIONS).roundToInt())
-                    )
-                val singleDotted = !note.isGrace && !isTriplet && !doubleDotted && (
-                    note.dotted || kotlin.math.abs(note.durationBeats - note.noteType.baseBeats * 1.5) < 0.04
-                    )
+                val hasExplicitTuplet = note.tupletActual != null && note.tupletNormal != null &&
+                    note.tupletActual > 0 && note.tupletNormal > 0 && note.tupletActual != note.tupletNormal
+                val isTripletTick = !hasExplicitTuplet && !note.isGrace &&
+                    (durTicks == 40 || durTicks == 80 || durTicks == 160 || durTicks == 320 || durTicks == 640)
+                val dotCount = if (note.isGrace || hasExplicitTuplet || isTripletTick) 0 else note.effectiveDotCount
 
                 sb.appendLine("""      <note>""")
                 if (note.isGrace) sb.appendLine("""        <grace slash="yes"/>""")
                 if (isChord) sb.appendLine("""        <chord/>""")
                 if (note.isRest || note.pitch == null) {
-                    sb.appendLine("""        <rest/>""")
+                    if (startTicks == 0 && durTicks >= measureTicks - 2) {
+                        sb.appendLine("""        <rest measure="yes"/>""")
+                    } else {
+                        sb.appendLine("""        <rest/>""")
+                    }
                 } else {
                     sb.appendLine("""        <pitch>""")
                     sb.appendLine("""          <step>${note.pitch.step.uppercaseChar()}</step>""")
@@ -206,13 +214,10 @@ object MusicXmlSerializer {
                 if (note.tieStart) sb.appendLine("""        <tie type="start"/>""")
                 sb.appendLine("""        <voice>$xmlVoice</voice>""")
                 sb.appendLine("""        <type>${if (note.isGrace) "eighth" else note.noteType.xmlName}</type>""")
-                if (singleDotted) {
-                    sb.appendLine("""        <dot/>""")
-                } else if (doubleDotted) {
-                    sb.appendLine("""        <dot/>""")
+                repeat(dotCount) {
                     sb.appendLine("""        <dot/>""")
                 }
-                if ((isTriplet || (note.tupletActual != null && note.tupletNormal != null)) && !note.isGrace) {
+                if ((hasExplicitTuplet || isTripletTick) && !note.isGrace) {
                     val actual = note.tupletActual ?: 3
                     val normal = note.tupletNormal ?: 2
                     sb.appendLine("""        <time-modification><actual-notes>$actual</actual-notes><normal-notes>$normal</normal-notes></time-modification>""")
@@ -225,7 +230,7 @@ object MusicXmlSerializer {
                     Accidental.DOUBLE_FLAT -> "flat-flat"
                     Accidental.NONE -> null
                 }
-                if (accText != null) sb.appendLine("""        <accidental>$accText</accidental>""")
+                if (accText != null && !note.isRest) sb.appendLine("""        <accidental>$accText</accidental>""")
                 sb.appendLine("""        <staff>$staff</staff>""")
                 if (note.finger != null || note.tieStart || note.tieStop) {
                     sb.append("""        <notations>""")

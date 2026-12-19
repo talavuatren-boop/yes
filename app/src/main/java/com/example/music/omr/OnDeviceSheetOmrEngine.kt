@@ -198,7 +198,10 @@ data class RawOmrNote(
     val stemX: Int? = null,
     val stemIsUp: Boolean? = null,
     val confidence: Float = 0.94f,
-    val isUncertain: Boolean = false
+    val isUncertain: Boolean = false,
+    val isRest: Boolean = false,
+    val restType: NoteType? = null,
+    val clef: Clef = if (hand == Hand.RIGHT) Clef.TREBLE else Clef.BASS
 ) {
     val isDotted: Boolean get() = dotCount > 0
     val hasFlagOrBeam: Boolean get() = beamCount > 0
@@ -211,14 +214,17 @@ data class RawOmrMeasure(
     val staffSpace: Float,
     val keyFifthsHint: Int? = null,
     val timeSigHint: TimeSignature? = null,
-    val tempoBpmHint: Int? = null
+    val tempoBpmHint: Int? = null,
+    val trebleClef: Clef = Clef.TREBLE,
+    val bassClef: Clef = Clef.BASS
 )
 
 data class HeaderInfo(
     val endX: Int,
     val fifths: Int?,
     val timeSignature: TimeSignature? = null,
-    val tempoBpm: Int? = null
+    val tempoBpm: Int? = null,
+    val clef: Clef? = null
 )
 
 private data class StemAttachment(
@@ -278,7 +284,8 @@ object SheetOmrAnalyzer {
         height: Int,
         enableDeskew: Boolean
     ): List<RawOmrMeasure> {
-        val luma = if (enableDeskew) deskewLumaIfTilted(initialLuma, width, height) else initialLuma
+        val contrasted = normalizeContrastIfLow(initialLuma)
+        val luma = if (enableDeskew) deskewLumaIfTilted(contrasted, width, height) else contrasted
         val binary = binarizeAdaptive(luma, width, height)
         val staves = detectStaves(binary, width, height)
         if (staves.isEmpty()) return emptyList()
@@ -362,8 +369,20 @@ object SheetOmrAnalyzer {
             }
             a += 0.75
         }
+        // Fine pass around best coarse deskew angle for sub-degree staff leveling
+        if (abs(bestAngle) >= 0.5) {
+            var fa = bestAngle - 0.5
+            while (fa <= bestAngle + 0.51) {
+                val sc = projectionVariance(fa)
+                if (sc > bestScore) {
+                    bestScore = sc
+                    bestAngle = fa
+                }
+                fa += 0.25
+            }
+        }
 
-        if (abs(bestAngle) < 0.75 || bestScore < zeroScore * 1.12) return luma
+        if (abs(bestAngle) < 0.5 || bestScore < zeroScore * 1.10) return luma
 
         val rad = Math.toRadians(-bestAngle)
         val cosA = cos(rad)
@@ -384,6 +403,43 @@ object SheetOmrAnalyzer {
             }
         }
         return out
+    }
+
+    /**
+     * Stretches luma dynamic range when camera photos are dim or low-contrast so thin staff lines,
+     * ledger lines, and accidental stems survive binarization without altering crisp PDF pages.
+     */
+    private fun normalizeContrastIfLow(luma: IntArray): IntArray {
+        if (luma.size < 64) return luma
+        val hist = IntArray(256)
+        val step = max(1, luma.size / 16000)
+        var sampled = 0
+        var i = 0
+        while (i < luma.size) {
+            hist[luma[i].coerceIn(0, 255)]++
+            sampled++
+            i += step
+        }
+        val lowTarget = (sampled * 0.02).toInt()
+        val highTarget = (sampled * 0.98).toInt()
+        var acc = 0
+        var pLow = 0
+        var pHigh = 255
+        for (v in 0..255) {
+            acc += hist[v]
+            if (acc >= lowTarget) { pLow = v; break }
+        }
+        acc = 0
+        for (v in 0..255) {
+            acc += hist[v]
+            if (acc >= highTarget) { pHigh = v; break }
+        }
+        val range = pHigh - pLow
+        if (range < 24 || range >= 195) return luma
+        val lut = IntArray(256) { v ->
+            (((v - pLow) * 255f) / range).roundToInt().coerceIn(0, 255)
+        }
+        return IntArray(luma.size) { idx -> lut[luma[idx].coerceIn(0, 255)] }
     }
 
     private fun binarizeAdaptive(luma: IntArray, width: Int, height: Int): BooleanArray {
@@ -682,8 +738,11 @@ object SheetOmrAnalyzer {
                     x++
                 }
                 val barWidth = x - startX + 1
-                if (barWidth <= max(5, (d * 0.45f).roundToInt())) {
-                    barXs.add((startX + x) / 2)
+                val barCenter = (startX + x) / 2
+                val looksLikeNoteStem = bass == null && treble != null &&
+                    hasAttachedNoteheadOnStem(cleaned, width, height, treble, barCenter, d)
+                if (barWidth <= max(5, (d * 0.45f).roundToInt()) && !looksLikeNoteStem) {
+                    barXs.add(barCenter)
                 }
             }
             x++
@@ -702,6 +761,9 @@ object SheetOmrAnalyzer {
             else -> bassHeader?.fifths
         }
         val headerTimeSig = trebleHeader?.timeSignature ?: bassHeader?.timeSignature
+        // Single-staff systems respect detected clef (Bass-only staff -> LEFT/F clef, not hardcoded Treble!)
+        val topStaffClef = trebleHeader?.clef ?: Clef.TREBLE
+        val bottomStaffClef = bassHeader?.clef ?: Clef.BASS
 
         val defaultStart = leftX + (d * 5.2f).roundToInt()
         val maxHeaderEnd = max(trebleHeader?.endX ?: 0, bassHeader?.endX ?: 0)
@@ -770,36 +832,63 @@ object SheetOmrAnalyzer {
             val (mx0, mx1) = bounds
             val measureNotes = mutableListOf<RawOmrNote>()
             if (treble != null && trebleYTop < trebleYBot) {
-                measureNotes.addAll(
-                    detectNotesInStaffMeasure(
-                        stemless = stemless,
-                        cleanedWithStems = cleaned,
-                        width = width,
-                        height = height,
-                        staff = treble,
-                        hand = Hand.RIGHT,
-                        xStart = mx0,
-                        xEnd = mx1,
-                        ySearchTop = trebleYTop,
-                        ySearchBot = trebleYBot
-                    )
+                val topHand = if (bass == null && topStaffClef == Clef.BASS) Hand.LEFT else Hand.RIGHT
+                val topDetectedNotes = detectNotesInStaffMeasure(
+                    stemless = stemless,
+                    cleanedWithStems = cleaned,
+                    width = width,
+                    height = height,
+                    staff = treble,
+                    hand = topHand,
+                    clef = topStaffClef,
+                    xStart = mx0,
+                    xEnd = mx1,
+                    ySearchTop = trebleYTop,
+                    ySearchBot = trebleYBot
                 )
+                val topDetectedRests = detectRestsInStaffMeasure(
+                    cleanedWithStems = cleaned,
+                    stemless = stemless,
+                    width = width,
+                    height = height,
+                    staff = treble,
+                    hand = topHand,
+                    clef = topStaffClef,
+                    xStart = mx0,
+                    xEnd = mx1,
+                    existingNotes = topDetectedNotes
+                )
+                measureNotes.addAll(topDetectedNotes)
+                measureNotes.addAll(topDetectedRests)
             }
             if (bass != null && bassYTop < bassYBot) {
-                measureNotes.addAll(
-                    detectNotesInStaffMeasure(
-                        stemless = stemless,
-                        cleanedWithStems = cleaned,
-                        width = width,
-                        height = height,
-                        staff = bass,
-                        hand = Hand.LEFT,
-                        xStart = mx0,
-                        xEnd = mx1,
-                        ySearchTop = bassYTop,
-                        ySearchBot = bassYBot
-                    )
+                val botDetectedNotes = detectNotesInStaffMeasure(
+                    stemless = stemless,
+                    cleanedWithStems = cleaned,
+                    width = width,
+                    height = height,
+                    staff = bass,
+                    hand = Hand.LEFT,
+                    clef = bottomStaffClef,
+                    xStart = mx0,
+                    xEnd = mx1,
+                    ySearchTop = bassYTop,
+                    ySearchBot = bassYBot
                 )
+                val botDetectedRests = detectRestsInStaffMeasure(
+                    cleanedWithStems = cleaned,
+                    stemless = stemless,
+                    width = width,
+                    height = height,
+                    staff = bass,
+                    hand = Hand.LEFT,
+                    clef = bottomStaffClef,
+                    xStart = mx0,
+                    xEnd = mx1,
+                    existingNotes = botDetectedNotes
+                )
+                measureNotes.addAll(botDetectedNotes)
+                measureNotes.addAll(botDetectedRests)
             }
             outMeasures.add(
                 RawOmrMeasure(
@@ -809,7 +898,9 @@ object SheetOmrAnalyzer {
                     staffSpace = d,
                     keyFifthsHint = if (measureIdx == 0) headerFifths else null,
                     timeSigHint = if (measureIdx == 0) headerTimeSig else null,
-                    tempoBpmHint = if (measureIdx == 0) tempoBpm else null
+                    tempoBpmHint = if (measureIdx == 0) tempoBpm else null,
+                    trebleClef = topStaffClef,
+                    bassClef = bottomStaffClef
                 )
             )
         }
@@ -843,6 +934,54 @@ object SheetOmrAnalyzer {
             }
         }
         return darkCount >= (spanH * minFrac).toInt() && longestRun >= (spanH * (minFrac - 0.03f)).toInt()
+    }
+
+    private fun hasAttachedNoteheadOnStem(
+        cleaned: BooleanArray,
+        width: Int,
+        height: Int,
+        staff: DetectedStaff,
+        barX: Int,
+        d: Float
+    ): Boolean {
+        val y0 = (staff.topY - (d * 0.6f).roundToInt()).coerceAtLeast(0)
+        val y1 = (staff.bottomY + (d * 0.6f).roundToInt()).coerceAtMost(height - 1)
+        val minW = max(4, (d * 0.55f).roundToInt())
+        val minH = max(4, (d * 0.45f).roundToInt())
+        val maxSide = (d * 1.35f).roundToInt().coerceAtLeast(8)
+
+        for (dir in intArrayOf(-1, 1)) {
+            var y = y0
+            while (y <= y1) {
+                var run = 0
+                for (dx in 2..maxSide) {
+                    val px = barX + dir * dx
+                    if (px !in 0 until width) break
+                    if (cleaned[y * width + px]) run++ else break
+                }
+                if (run >= minW) {
+                    var thickRows = 1
+                    var yy = y + 1
+                    while (yy <= y1) {
+                        var r = 0
+                        for (dx in 2..maxSide) {
+                            val px = barX + dir * dx
+                            if (px !in 0 until width) break
+                            if (cleaned[yy * width + px]) r++ else break
+                        }
+                        if (r >= minW - 1) {
+                            thickRows++
+                            yy++
+                        } else break
+                    }
+                    if (thickRows >= minH) return true
+                    y = yy + 1
+                } else {
+                    y++
+                }
+            }
+        }
+        return false
     }
 
     private fun detectHeader(
@@ -931,12 +1070,45 @@ object SheetOmrAnalyzer {
         val clefW = clef.x1 - clef.x0 + 1
         if (clefW < d * 1.0f || clefW > d * 6.5f) return fallback
 
+        val detectedClef = detectClefType(cleaned, width, height, staff, clef.x0, clef.x1, d)
+
         var endX = clef.x1
         var prevEnd = clef.x1
         var sharps = 0
         var flats = 0
         var detectedTimeSig: TimeSignature? = null
         idx++
+
+        // Bass clef includes two small flanking dots around line 1 (F3); skip them so they are not misread as a sharp
+        if (detectedClef == Clef.BASS && idx < rawGroups.size) {
+            val g = rawGroups[idx]
+            val gw = g.x1 - g.x0 + 1
+            val gap = g.x0 - prevEnd
+            if (gw <= (d * 0.75f).roundToInt() && gap <= (d * 0.95f).roundToInt()) {
+                val f3Y = staff.lineYs[1]
+                var aboveInk = 0
+                var belowInk = 0
+                var maxColRun = 0
+                for (cx in g.x0..g.x1) {
+                    var run = 0
+                    for (y in max(0, staff.lineYs[0] - 2)..min(height - 1, staff.lineYs[2] + 2)) {
+                        if (cleaned[y * width + cx]) {
+                            run++
+                            if (run > maxColRun) maxColRun = run
+                            if (y < f3Y - 1) aboveInk++
+                            else if (y > f3Y + 1) belowInk++
+                        } else {
+                            run = 0
+                        }
+                    }
+                }
+                if (aboveInk >= 4 && belowInk >= 4 && maxColRun < (d * 0.85f).roundToInt()) {
+                    endX = g.x1
+                    prevEnd = g.x1
+                    idx++
+                }
+            }
+        }
 
         while (idx < rawGroups.size && detectedTimeSig == null) {
             val g = rawGroups[idx]
@@ -958,12 +1130,12 @@ object SheetOmrAnalyzer {
             if (gy1 < gy0) break
             val gh = gy1 - gy0 + 1
 
-            // Check stacked Time Signature digits (e.g., 4/4, 3/4, 2/4, 6/8); never extend far past top/bottom staff lines
-            val looksLikeStackedTime = gh >= d * 3.2f &&
-                gw in (d * 0.75f).toInt()..(d * 2.8f).toInt() &&
-                gy0 >= staff.lineYs[0] - d * 0.55f &&
+            // Check stacked Time Signature digits (supports 2/4, 3/4, 4/4, 5/4, 6/8, 9/8, 12/8, 2/2, 3/8, 7/8)
+            val looksLikeStackedTime = gh >= d * 3.1f &&
+                gw in (d * 0.72f).toInt()..(d * 3.5f).toInt() &&
+                gy0 >= staff.lineYs[0] - d * 0.60f &&
                 gy0 <= staff.lineYs[0] + d * 0.75f &&
-                gy1 <= staff.lineYs[4] + d * 0.55f &&
+                gy1 <= staff.lineYs[4] + d * 0.60f &&
                 gy1 >= staff.lineYs[4] - d * 0.75f &&
                 hasMiddleHorizontalSplit(cleaned, width, g.x0, g.x1, staff.lineYs[2], d) &&
                 topAndBottomHorizontallyAligned(cleaned, width, g.x0, g.x1, gy0, staff.lineYs[2], gy1, d)
@@ -976,19 +1148,21 @@ object SheetOmrAnalyzer {
                     x1 = g.x1,
                     topY = gy0,
                     midY = staff.lineYs[2],
-                    botY = gy1
+                    botY = gy1,
+                    d = d
                 )
                 endX = g.x1
                 break
             }
 
-            // Common time 'C' centered around middle staff line
-            val looksLikeCommonTime = gw in (d * 1.1f).toInt()..(d * 2.3f).toInt() &&
-                gh in (d * 1.65f).toInt()..(d * 2.65f).toInt() &&
+            // Common time 'C' (4/4) or Cut time '¢' (2/2) centered around middle staff line
+            val looksLikeCommonTime = gw in (d * 1.0f).toInt()..(d * 2.4f).toInt() &&
+                gh in (d * 1.65f).toInt()..(d * 3.4f).toInt() &&
                 abs((gy0 + gy1) * 0.5f - staff.lineYs[2]) <= d * 0.55f &&
                 isOpenRightCShape(cleaned, width, g.x0, g.x1, gy0, gy1)
             if (looksLikeCommonTime) {
-                detectedTimeSig = TimeSignature(4, 4)
+                val isCut = hasVerticalCutSlash(cleaned, width, g.x0, g.x1, gy0, gy1, d)
+                detectedTimeSig = if (isCut) TimeSignature(2, 2) else TimeSignature(4, 4)
                 endX = g.x1
                 break
             }
@@ -1042,7 +1216,85 @@ object SheetOmrAnalyzer {
             flats >= sharps -> -flats
             else -> sharps
         }
-        return HeaderInfo(endX = endX, fifths = fifths, timeSignature = detectedTimeSig)
+        return HeaderInfo(endX = endX, fifths = fifths, timeSignature = detectedTimeSig, clef = detectedClef)
+    }
+
+    /**
+     * Distinguishes Treble (G) vs Bass (F) clef from glyph geometry around the 5 staff lines:
+     * - Treble clef extends above top line and below bottom line.
+     * - Bass clef starts near top line, terminates before/at bottom line, and carries heavier upper-half ink + two F-line dots.
+     */
+    private fun detectClefType(
+        cleaned: BooleanArray,
+        width: Int,
+        height: Int,
+        staff: DetectedStaff,
+        x0: Int,
+        x1: Int,
+        d: Float
+    ): Clef {
+        val yMin = max(0, staff.topY - (d * 1.9f).roundToInt())
+        val yMax = min(height - 1, staff.bottomY + (d * 1.9f).roundToInt())
+        var gy0 = yMax
+        var gy1 = yMin
+        var topExtInk = 0
+        var botExtInk = 0
+        var upperInk = 0
+        var lowerInk = 0
+        val midY = staff.lineYs[2]
+
+        for (y in yMin..yMax) {
+            for (x in x0..x1) {
+                if (!cleaned[y * width + x]) continue
+                if (y < gy0) gy0 = y
+                if (y > gy1) gy1 = y
+                if (y < staff.topY - max(2, (d * 0.35f).roundToInt())) topExtInk++
+                if (y > staff.bottomY + max(2, (d * 0.35f).roundToInt())) botExtInk++
+                if (y < midY) upperInk++ else lowerInk++
+            }
+        }
+        val gh = gy1 - gy0 + 1
+        // Classic Treble clef reaches well above line 0 and/or below line 4 (~5.5..7.5 * d)
+        if (topExtInk >= max(4, (d * 0.45f).roundToInt()) || botExtInk >= max(4, (d * 0.45f).roundToInt()) || gh > d * 4.9f) {
+            return Clef.TREBLE
+        }
+        // Check for two small Bass clef dots immediately to the right of the curl flanking line 1 (F3)
+        val dotX0 = (x1 + 2).coerceAtMost(width - 1)
+        val dotX1 = (x1 + (d * 1.35f).roundToInt()).coerceAtMost(width - 1)
+        var upperDotInk = 0
+        var lowerDotInk = 0
+        if (dotX0 < dotX1) {
+            val uY0 = (staff.lineYs[0] + d * 0.15f).roundToInt().coerceIn(0, height - 1)
+            val uY1 = (staff.lineYs[1] - d * 0.10f).roundToInt().coerceIn(0, height - 1)
+            val lY0 = (staff.lineYs[1] + d * 0.10f).roundToInt().coerceIn(0, height - 1)
+            val lY1 = (staff.lineYs[2] - d * 0.10f).roundToInt().coerceIn(0, height - 1)
+            for (y in uY0..uY1) for (x in dotX0..dotX1) if (cleaned[y * width + x]) upperDotInk++
+            for (y in lY0..lY1) for (x in dotX0..dotX1) if (cleaned[y * width + x]) lowerDotInk++
+        }
+        if (upperDotInk >= 3 && lowerDotInk >= 3) return Clef.BASS
+        // Compact upper-heavy glyph stopping above bottom line 4 -> Bass clef
+        if (gy1 <= staff.bottomY - d * 0.25f && upperInk >= lowerInk * 1.15f) return Clef.BASS
+        return Clef.TREBLE
+    }
+
+    private fun hasVerticalCutSlash(
+        cleaned: BooleanArray,
+        width: Int,
+        x0: Int,
+        x1: Int,
+        y0: Int,
+        y1: Int,
+        d: Float
+    ): Boolean {
+        val midX = (x0 + x1) / 2
+        val spanH = (y1 - y0 + 1).coerceAtLeast(1)
+        for (x in (midX - max(2, (d * 0.22f).roundToInt()))..(midX + max(2, (d * 0.22f).roundToInt()))) {
+            if (x !in 0 until width) continue
+            var dark = 0
+            for (y in y0..y1) if (cleaned[y * width + x]) dark++
+            if (dark >= (spanH * 0.78f).toInt()) return true
+        }
+        return false
     }
 
     private fun topAndBottomHorizontallyAligned(
@@ -1230,10 +1482,22 @@ object SheetOmrAnalyzer {
         x1: Int,
         topY: Int,
         midY: Int,
-        botY: Int
+        botY: Int,
+        d: Float
     ): TimeSignature? {
-        val topDigit = classifyDigitInBox(cleaned, width, x0, x1, topY, midY - 1, listOf(2, 3, 4, 5, 6))
-        val botDigit = classifyDigitInBox(cleaned, width, x0, x1, midY + 1, botY, listOf(4, 8))
+        val boxW = x1 - x0 + 1
+        // Support 2-digit numerators like 12/8 when top row is significantly wider than 1 digit
+        val topSub = if (boxW >= d * 1.55f) {
+            splitTouchClusterByValleys(cleaned, width, x0, x1, topY, midY - 1, d * 0.65f)
+        } else listOf(x0 to x1)
+        val topDigit = if (topSub.size == 2) {
+            val d1 = classifyDigitInBox(cleaned, width, topSub[0].first, topSub[0].second, topY, midY - 1, listOf(1))
+            val d2 = classifyDigitInBox(cleaned, width, topSub[1].first, topSub[1].second, topY, midY - 1, listOf(0, 2, 4, 6))
+            if (d1 != null && d2 != null) d1 * 10 + d2 else classifyDigitInBox(cleaned, width, x0, x1, topY, midY - 1, listOf(2, 3, 4, 5, 6, 7, 9))
+        } else {
+            classifyDigitInBox(cleaned, width, x0, x1, topY, midY - 1, listOf(2, 3, 4, 5, 6, 7, 9))
+        }
+        val botDigit = classifyDigitInBox(cleaned, width, x0, x1, midY + 1, botY, listOf(2, 4, 8, 16))
         if (topDigit == null || botDigit == null) return TimeSignature(4, 4)
         return TimeSignature(topDigit, botDigit)
     }
@@ -1505,8 +1769,8 @@ object SheetOmrAnalyzer {
         val ledgerRange = if (targetLedgerHs < 0) (targetLedgerHs..-2 step 2) else (10..targetLedgerHs step 2)
         for (hs in ledgerRange) {
             val ly = (staff.lineYs[0] + hs * half).roundToInt()
-            val left = thinLineAt(ly, (cx - d * 1.05f).roundToInt(), (cx - d * 0.65f).roundToInt())
-            val right = thinLineAt(ly, (cx + d * 0.65f).roundToInt(), (cx + d * 1.05f).roundToInt())
+            val left = thinLineAt(ly, (cx - d * 1.15f).roundToInt(), (cx - d * 0.48f).roundToInt())
+            val right = thinLineAt(ly, (cx + d * 0.48f).roundToInt(), (cx + d * 1.15f).roundToInt())
             if (!left || !right) return false
         }
         return true
@@ -1570,6 +1834,7 @@ object SheetOmrAnalyzer {
         height: Int,
         staff: DetectedStaff,
         hand: Hand,
+        clef: Clef,
         xStart: Int,
         xEnd: Int,
         ySearchTop: Int,
@@ -1587,7 +1852,8 @@ object SheetOmrAnalyzer {
         val ry = max(2, (d * 0.42f).roundToInt())
         val topLineY = staff.lineYs[0].toFloat()
         val halfSpace = d / 2.0f
-        val topRefDiatonic = if (hand == Hand.RIGHT) 38 else 26
+        // Map top staff line diatonically from ACTUAL detected clef (F5=38 for Treble, A3=26 for Bass)
+        val topRefDiatonic = if (clef == Clef.BASS) 26 else 38
         val ledgerTol = max(1, (staff.lineThickness + 1) / 2)
 
         data class Hit(val x: Int, val y: Int, val score: Float, val innerFill: Float, val hollow: Boolean)
@@ -1760,8 +2026,10 @@ object SheetOmrAnalyzer {
 
         val stemTol = max(5, (d * 0.45f).roundToInt())
         return attachedHits.mapNotNull { (h, stem, beamInfo) ->
-            val halfSteps = ((h.y - topLineY) / halfSpace).roundToInt()
-            val rawDistFromHalf = abs(((h.y - topLineY) / halfSpace) - halfSteps)
+            // Sub-pixel intensity-weighted centroid prevents integer-grid rounding from flipping line vs space pitches!
+            val (refinedX, refinedY) = refineNoteheadCentroid(stemless, width, height, h.x, h.y, rx, ry)
+            val halfSteps = ((refinedY - topLineY) / halfSpace).roundToInt()
+            val rawDistFromHalf = abs(((refinedY - topLineY) / halfSpace) - halfSteps)
             // Engraved noteheads always align cleanly onto a staff line or space center
             if (rawDistFromHalf > 0.40f || (h.hollow && stem == null && rawDistFromHalf > 0.34f)) {
                 return@mapNotNull null
@@ -1806,8 +2074,8 @@ object SheetOmrAnalyzer {
             val noteUncertain = finalConfidence < 0.72f || accDet.uncertain
 
             RawOmrNote(
-                xCenter = h.x.toFloat(),
-                yCenter = h.y.toFloat(),
+                xCenter = refinedX,
+                yCenter = refinedY,
                 diatonicIndex = diatonic,
                 hand = hand,
                 isHollow = h.hollow,
@@ -1818,9 +2086,290 @@ object SheetOmrAnalyzer {
                 stemX = stem?.stemX,
                 stemIsUp = stem?.isUp,
                 confidence = finalConfidence,
-                isUncertain = noteUncertain
+                isUncertain = noteUncertain,
+                clef = clef
             )
         }
+    }
+
+    private fun refineNoteheadCentroid(
+        stemless: BooleanArray,
+        width: Int,
+        height: Int,
+        cx: Int,
+        cy: Int,
+        rx: Int,
+        ry: Int
+    ): Pair<Float, Float> {
+        var sumX = 0.0
+        var sumY = 0.0
+        var count = 0
+        for (dy in -(ry + 1)..(ry + 1)) {
+            val py = cy + dy
+            if (py !in 0 until height) continue
+            val rowOff = py * width
+            for (dx in -(rx + 1)..(rx + 1)) {
+                val px = cx + dx
+                if (px !in 0 until width) continue
+                val nd = (dx * dx).toFloat() / ((rx + 1) * (rx + 1)) + (dy * dy).toFloat() / ((ry + 1) * (ry + 1))
+                if (nd <= 1.1f && stemless[rowOff + px]) {
+                    sumX += px
+                    sumY += py
+                    count++
+                }
+            }
+        }
+        return if (count >= 4) {
+            (sumX / count).toFloat() to (sumY / count).toFloat()
+        } else {
+            cx.toFloat() to cy.toFloat()
+        }
+    }
+
+    /**
+     * Detects genuine printed rests inside empty horizontal gaps of a staff measure:
+     * whole rest (hanging below line 1), half rest (sitting on line 2),
+     * quarter rest (tall zigzag centered in staff), and 8th/16th/32nd flagged rests,
+     * plus right-side augmentation dots for dotted rests.
+     */
+    private fun detectRestsInStaffMeasure(
+        cleanedWithStems: BooleanArray,
+        stemless: BooleanArray,
+        width: Int,
+        height: Int,
+        staff: DetectedStaff,
+        hand: Hand,
+        clef: Clef,
+        xStart: Int,
+        xEnd: Int,
+        existingNotes: List<RawOmrNote>
+    ): List<RawOmrNote> {
+        val d = staff.staffSpace
+        val barClear = max(4, (d * 0.45f).roundToInt())
+        val x0 = max(0, xStart + barClear)
+        val x1 = min(width - 1, xEnd - barClear)
+        if (x1 - x0 < (d * 0.8f).roundToInt()) return emptyList()
+
+        val yScanTop = max(0, staff.lineYs[0] - (d * 0.35f).roundToInt())
+        val yScanBot = min(height - 1, staff.lineYs[4] + (d * 0.35f).roundToInt())
+        if (yScanBot <= yScanTop) return emptyList()
+
+        val results = mutableListOf<RawOmrNote>()
+        val minNoteClear = d * 1.15f
+
+        var x = x0
+        while (x <= x1) {
+            var hasInk = false
+            for (y in yScanTop..yScanBot) {
+                if (cleanedWithStems[y * width + x]) {
+                    hasInk = true
+                    break
+                }
+            }
+            if (!hasInk) {
+                x++
+                continue
+            }
+            val gx0 = x
+            var lastInk = x
+            var emptyStreak = 0
+            var xEnd = x + 1
+            while (xEnd <= x1) {
+                var col = false
+                for (y in yScanTop..yScanBot) {
+                    if (cleanedWithStems[y * width + xEnd]) {
+                        col = true
+                        break
+                    }
+                }
+                if (col) {
+                    lastInk = xEnd
+                    emptyStreak = 0
+                } else {
+                    emptyStreak++
+                    if (emptyStreak >= max(2, (d * 0.22f).roundToInt())) break
+                }
+                xEnd++
+            }
+            val gx1 = lastInk
+            x = xEnd + 1
+            val gw = gx1 - gx0 + 1
+            val gcx = (gx0 + gx1) * 0.5f
+
+            // Skip any component overlapping an existing detected notehead or its stem/accidental zone
+            val nearNote = existingNotes.any { n ->
+                abs(n.xCenter - gcx) < minNoteClear || (n.stemX != null && abs(n.stemX - gcx) < d * 0.72f)
+            }
+            if (nearNote) continue
+
+            var by0 = yScanBot
+            var by1 = yScanTop
+            var totalInk = 0
+            for (y in yScanTop..yScanBot) {
+                for (cx in gx0..gx1) {
+                    if (cleanedWithStems[y * width + cx]) {
+                        totalInk++
+                        if (y < by0) by0 = y
+                        if (y > by1) by1 = y
+                    }
+                }
+            }
+            if (totalInk < 8 || by1 <= by0) continue
+            val bh = by1 - by0 + 1
+            val fill = totalInk.toFloat() / (gw * bh).coerceAtLeast(1)
+            val midY = (by0 + by1) * 0.5f
+
+            // 1) Whole rest: filled solid rectangle hanging BELOW line 1 (D5 treble / F3 bass)
+            val line1 = staff.lineYs[1].toFloat()
+            val line2 = staff.lineYs[2].toFloat()
+            if (gw.toFloat() in d * 0.85f..d * 1.65f &&
+                bh.toFloat() in d * 0.30f..d * 0.72f &&
+                fill >= 0.72f
+            ) {
+                if (abs(by0 - line1) <= d * 0.30f && by1 > line1 + d * 0.25f) {
+                    val dots = countRightAugmentationDots(stemless, width, height, gcx.roundToInt(), midY.roundToInt(), d)
+                    results.add(
+                        RawOmrNote(
+                            xCenter = gcx,
+                            yCenter = midY,
+                            diatonicIndex = if (clef == Clef.BASS) 20 else 32,
+                            hand = hand,
+                            isHollow = true,
+                            hasStem = false,
+                            dotCount = dots,
+                            confidence = 0.92f,
+                            isRest = true,
+                            restType = NoteType.WHOLE,
+                            clef = clef
+                        )
+                    )
+                    continue
+                }
+                // 2) Half rest: filled solid rectangle sitting ON TOP OF line 2 (B4 treble / D3 bass)
+                if (abs(by1 - line2) <= d * 0.30f && by0 < line2 - d * 0.25f) {
+                    val dots = countRightAugmentationDots(stemless, width, height, gcx.roundToInt(), midY.roundToInt(), d)
+                    results.add(
+                        RawOmrNote(
+                            xCenter = gcx,
+                            yCenter = midY,
+                            diatonicIndex = if (clef == Clef.BASS) 20 else 32,
+                            hand = hand,
+                            isHollow = true,
+                            hasStem = true,
+                            dotCount = dots,
+                            confidence = 0.92f,
+                            isRest = true,
+                            restType = NoteType.HALF,
+                            clef = clef
+                        )
+                    )
+                    continue
+                }
+            }
+
+            // 3) Quarter rest: tall vertical zigzag spanning ~2.2..3.4*d centered in the staff
+            val staffCenterY = staff.lineYs[2].toFloat()
+            if (bh.toFloat() in d * 2.15f..d * 3.55f &&
+                gw.toFloat() in d * 0.58f..d * 1.48f &&
+                abs(midY - staffCenterY) <= d * 0.75f &&
+                fill in 0.18f..0.72f
+            ) {
+                // Measure left-side horizontal center-of-mass alternation across 4 vertical bands
+                val qH = max(1, bh / 4)
+                val bandComX = FloatArray(4) { b ->
+                    val sy0 = by0 + b * qH
+                    val sy1 = if (b == 3) by1 else min(by1, sy0 + qH - 1)
+                    var sx = 0L; var sc = 0L
+                    for (y in sy0..sy1) {
+                        for (cx in gx0..gx1) if (cleanedWithStems[y * width + cx]) { sx += cx; sc++ }
+                    }
+                    if (sc > 0) sx.toFloat() / sc else gcx
+                }
+                val zigSpan = abs(bandComX[1] - bandComX[0]) + abs(bandComX[2] - bandComX[1]) + abs(bandComX[3] - bandComX[2])
+                val d0 = bandComX[1] - bandComX[0]
+                val d1 = bandComX[2] - bandComX[1]
+                val d2 = bandComX[3] - bandComX[2]
+                val alternatesTwice = (d0 * d1 < 0f && d1 * d2 < 0f && abs(d0) >= d * 0.14f && abs(d1) >= d * 0.14f)
+                val hasNoSolidStem = (gx0..gx1).all { cx ->
+                    var maxRun = 0; var r = 0
+                    for (y in by0..by1) {
+                        if (cleanedWithStems[y * width + cx]) { r++; if (r > maxRun) maxRun = r } else r = 0
+                    }
+                    maxRun < (bh * 0.80f).toInt()
+                }
+                if ((zigSpan >= d * 0.45f && hasNoSolidStem) || (alternatesTwice && zigSpan >= d * 0.65f)) {
+                    val dots = countRightAugmentationDots(stemless, width, height, gcx.roundToInt(), midY.roundToInt(), d)
+                    results.add(
+                        RawOmrNote(
+                            xCenter = gcx,
+                            yCenter = midY,
+                            diatonicIndex = if (clef == Clef.BASS) 20 else 32,
+                            hand = hand,
+                            isHollow = false,
+                            hasStem = false,
+                            dotCount = dots,
+                            confidence = 0.88f,
+                            isRest = true,
+                            restType = NoteType.QUARTER,
+                            clef = clef
+                        )
+                    )
+                    continue
+                }
+            }
+
+            // 4) Flagged rests (8th, 16th, 32nd): slanted spine with 1/2/3 stacked left-side bulbous flags
+            if (gw.toFloat() in d * 0.55f..d * 1.55f && bh.toFloat() in d * 1.45f..d * 3.9f && fill in 0.14f..0.52f) {
+                val leftProbeX = (gx0 + max(1, (gw * 0.25f).roundToInt())).coerceIn(gx0, gx1)
+                var blobs = 0
+                var y = by0
+                while (y <= by1) {
+                    if (cleanedWithStems[y * width + leftProbeX]) {
+                        val s = y
+                        while (y + 1 <= by1 && cleanedWithStems[(y + 1) * width + leftProbeX]) y++
+                        val hRun = y - s + 1
+                        if (hRun in max(2, (d * 0.18f).roundToInt())..(d * 0.85f).roundToInt()) blobs++
+                    }
+                    y++
+                }
+                // Check diagonal top-right -> bottom-left orientation
+                var trInk = 0; var blInk = 0; var tlInk = 0; var brInk = 0
+                for (ry in by0..by1) {
+                    for (rx in gx0..gx1) {
+                        if (!cleanedWithStems[ry * width + rx]) continue
+                        if (ry < midY) { if (rx >= gcx) trInk++ else tlInk++ }
+                        else { if (rx <= gcx) blInk++ else brInk++ }
+                    }
+                }
+                val isSlantedRest = (trInk + blInk > tlInk + brInk * 0.9f) && blobs in 1..3 &&
+                    ((blobs == 1 && bh <= d * 2.35f) || (blobs == 2 && bh.toFloat() in d * 1.9f..d * 3.25f) || (blobs >= 3 && bh >= d * 2.5f))
+                if (isSlantedRest) {
+                    val rType = when (blobs) {
+                        1 -> NoteType.EIGHTH
+                        2 -> NoteType.SIXTEENTH
+                        else -> NoteType.THIRTY_SECOND
+                    }
+                    val dots = countRightAugmentationDots(stemless, width, height, gcx.roundToInt(), midY.roundToInt(), d)
+                    results.add(
+                        RawOmrNote(
+                            xCenter = gcx,
+                            yCenter = midY,
+                            diatonicIndex = if (clef == Clef.BASS) 20 else 32,
+                            hand = hand,
+                            isHollow = false,
+                            hasStem = true,
+                            beamCount = blobs,
+                            dotCount = dots,
+                            confidence = 0.84f,
+                            isRest = true,
+                            restType = rType,
+                            clef = clef
+                        )
+                    )
+                }
+            }
+        }
+        return results
     }
 
     private fun findAttachedStem(
@@ -1962,17 +2511,17 @@ object SheetOmrAnalyzer {
         stem: StemAttachment,
         d: Float
     ): StemBeamInfo {
-        val tipWindow = (d * 1.85f).roundToInt().coerceAtLeast(8)
+        val tipWindow = (d * 2.55f).roundToInt().coerceAtLeast(10)
         val scanY0 = if (stem.isUp) max(0, stem.yTop - (d * 0.25f).roundToInt()) else max(0, stem.yBot - tipWindow)
         val scanY1 = if (stem.isUp) min(height - 1, stem.yTop + tipWindow) else min(height - 1, stem.yBot + (d * 0.25f).roundToInt())
         if (scanY0 >= scanY1) return StemBeamInfo(0, false)
 
-        val beamMinThick = max(2, (d * 0.22f).roundToInt())
+        val beamMinThick = max(2, (d * 0.20f).roundToInt())
         val beamMaxThick = max(5, (d * 0.80f).roundToInt())
         val probeDist = max(3, (d * 0.55f).roundToInt())
-        val hSpanNeed = max(5, (d * 1.15f).roundToInt())
+        val hSpanNeed = max(5, (d * 1.10f).roundToInt())
 
-        // 1) Check beamed connections extending left or right from the stem tip
+        // 1) Check beamed connections extending left or right from the stem tip (supports 8th, 16th, 32nd!)
         var maxBeams = 0
         for (dir in intArrayOf(1, -1)) {
             val probeX = (stem.stemX + dir * probeDist).coerceIn(0, width - 1)
@@ -2002,9 +2551,9 @@ object SheetOmrAnalyzer {
             }
             if (beams > maxBeams) maxBeams = beams
         }
-        if (maxBeams > 0) return StemBeamInfo(maxBeams.coerceAtMost(2), isSingleFlagOnly = false)
+        if (maxBeams > 0) return StemBeamInfo(maxBeams.coerceAtMost(3), isSingleFlagOnly = false)
 
-        // 2) Check single-note flag curling strictly to the RIGHT of the stem tip
+        // 2) Check single-note flag curling strictly to the RIGHT of the stem tip (supports 1, 2, or 3 flags)
         val flagX = (stem.stemX + max(2, (d * 0.42f).roundToInt())).coerceIn(0, width - 1)
         var flagCrossings = 0
         var fy = scanY0
@@ -2019,7 +2568,7 @@ object SheetOmrAnalyzer {
             }
             fy++
         }
-        val count = flagCrossings.coerceAtMost(2)
+        val count = flagCrossings.coerceAtMost(3)
         return StemBeamInfo(count, isSingleFlagOnly = count > 0)
     }
 
@@ -2307,20 +2856,30 @@ object SheetOmrAnalyzer {
         sourceLabel: String
     ): Pair<ScoreDocument, AiTranscriptionReport> {
         val scoreId = "omr_${UUID.randomUUID().toString().take(8)}"
-        val timeSig = inferTimeSignature(rawMeasures)
-        val tempoBpm = rawMeasures.firstNotNullOfOrNull { it.tempoBpmHint } ?: 100
-        val keySig = estimateKeySignature(rawMeasures)
+        val globalTimeSig = inferTimeSignature(rawMeasures)
+        val globalTempoBpm = rawMeasures.firstNotNullOfOrNull { it.tempoBpmHint } ?: 100
+        val globalKeySig = estimateKeySignature(rawMeasures)
 
         val finalMeasures = mutableListOf<ScoreMeasure>()
+        var activeTimeSig = globalTimeSig
+        var activeKeySig = globalKeySig
 
         rawMeasures.forEachIndexed { idx, raw ->
             val mNumber = idx + 1
+            val measureTimeChange = raw.timeSigHint?.takeIf { idx > 0 && it != activeTimeSig }
+            val measureKeyChange = raw.keyFifthsHint?.takeIf { idx > 0 && it != activeKeySig.fifths }?.let { KeySignature(it, activeKeySig.mode) }
+            if (measureTimeChange != null) activeTimeSig = measureTimeChange
+            if (measureKeyChange != null) activeKeySig = measureKeyChange
+            val barBeats = activeTimeSig.measureQuarterBeats
             val measureSpan = (raw.xEnd - raw.xStart).toFloat().coerceAtLeast(raw.staffSpace * 4f)
             val notesInBar = mutableListOf<ScoreNote>()
+            var measureMaxEnd = 0.0
+            var measureShapesFillShort = true
 
             for (hand in listOf(Hand.RIGHT, Hand.LEFT)) {
                 val handRaw = raw.notes.filter { it.hand == hand }.sortedBy { it.xCenter }
                 if (handRaw.isEmpty()) {
+                    val (wrType, wrDots) = NoteType.fromDurationWithDots(barBeats)
                     notesInBar.add(
                         ScoreNote(
                             id = "${scoreId}_m${mNumber}_${hand.name.first()}_rest",
@@ -2330,188 +2889,247 @@ object SheetOmrAnalyzer {
                             staff = if (hand == Hand.RIGHT) 1 else 2,
                             voice = if (hand == Hand.RIGHT) 1 else 2,
                             startBeatInMeasure = 0.0,
-                            durationBeats = timeSig.measureQuarterBeats,
-                            noteType = NoteType.WHOLE
+                            durationBeats = barBeats,
+                            noteType = wrType,
+                            dotted = wrDots > 0,
+                            dotCount = wrDots
                         )
                     )
                     continue
                 }
 
-                // Stem-aware chord clustering: keeps 2nds sharing a vertical stem together without merging sequential notes
-                val clusters = clusterByChordAndX(handRaw, raw.staffSpace * 0.55f, raw.staffSpace * 0.45f)
-                val clusterReps = clusters.map { cl ->
-                    val maxBeam = cl.maxOf { it.beamCount }
-                    val maxDot = cl.maxOf { it.dotCount }
-                    cl.first().copy(beamCount = maxBeam, dotCount = maxDot)
-                }
+                // Multi-voice separation: split opposite-stem simultaneous symbols on the same staff into independent voices
+                val voicedGroups = splitIntoVoices(handRaw, hand)
+                // True bar-level accidental persistence shared across voices on the same staff (resets at barline!)
+                val activeMeasureAlters = HashMap<Pair<Char, Int>, Int>()
 
-                // Detect 3:2 eighth-note triplet groups when 3 evenly-spaced beamed eighths fill 1 quarter beat
-                val tripletClusterFlags = BooleanArray(clusters.size)
-                val rawShapeDurations = clusterReps.map { shapeBeats(it) }
-                val rawTotalShape = rawShapeDurations.sum()
-                if (timeSig.beatType == 4 && clusters.size >= 3 && rawTotalShape > timeSig.measureQuarterBeats + 0.35) {
-                    var idxTri = 0
-                    while (idxTri + 2 < clusterReps.size) {
-                        val a = clusterReps[idxTri]
-                        val b = clusterReps[idxTri + 1]
-                        val c = clusterReps[idxTri + 2]
-                        val allEighthBeamed = listOf(a, b, c).all { !it.isHollow && it.beamCount == 1 && it.dotCount == 0 }
-                        if (allEighthBeamed) {
-                            val d1 = b.xCenter - a.xCenter
-                            val d2 = c.xCenter - b.xCenter
-                            val minGap = min(d1, d2).coerceAtLeast(1f)
-                            val maxGap = max(d1, d2)
-                            if (maxGap / minGap <= 1.45f) {
-                                val nextTriSum = rawTotalShape - 0.5 // 3 * 0.5 -> 3 * (1/3) saves 0.5 beats
-                                if (abs(nextTriSum - timeSig.measureQuarterBeats) < abs(rawTotalShape - timeSig.measureQuarterBeats) - 0.25) {
-                                    tripletClusterFlags[idxTri] = true
-                                    tripletClusterFlags[idxTri + 1] = true
-                                    tripletClusterFlags[idxTri + 2] = true
-                                    idxTri += 3
-                                    continue
+                for ((voiceId, voiceRaw) in voicedGroups) {
+                    val clusters = clusterByChordAndX(voiceRaw.sortedBy { it.xCenter }, raw.staffSpace * 0.55f, raw.staffSpace * 0.45f)
+                    val clusterReps = clusters.map { cl ->
+                        val maxBeam = cl.maxOf { it.beamCount }
+                        val maxDot = cl.maxOf { it.dotCount }
+                        cl.first().copy(beamCount = maxBeam, dotCount = maxDot)
+                    }
+
+                    // Detect 3:2 eighth-note triplet groups when 3 evenly-spaced beamed eighths fill 1 quarter beat
+                    val tripletClusterFlags = BooleanArray(clusters.size)
+                    val rawShapeDurations = clusterReps.map { shapeBeats(it, barBeats) }
+                    val rawTotalShape = rawShapeDurations.sum()
+                    if (activeTimeSig.beatType == 4 && clusters.size >= 3 && rawTotalShape > barBeats + 0.35) {
+                        var idxTri = 0
+                        while (idxTri + 2 < clusterReps.size) {
+                            val a = clusterReps[idxTri]
+                            val b = clusterReps[idxTri + 1]
+                            val c = clusterReps[idxTri + 2]
+                            val allEighthBeamed = listOf(a, b, c).all { !it.isRest && !it.isHollow && it.beamCount == 1 && it.dotCount == 0 }
+                            if (allEighthBeamed) {
+                                val d1 = b.xCenter - a.xCenter
+                                val d2 = c.xCenter - b.xCenter
+                                val minGap = min(d1, d2).coerceAtLeast(1f)
+                                val maxGap = max(d1, d2)
+                                if (maxGap / minGap <= 1.45f) {
+                                    val nextTriSum = rawTotalShape - 0.5
+                                    if (abs(nextTriSum - barBeats) < abs(rawTotalShape - barBeats) - 0.25) {
+                                        tripletClusterFlags[idxTri] = true
+                                        tripletClusterFlags[idxTri + 1] = true
+                                        tripletClusterFlags[idxTri + 2] = true
+                                        idxTri += 3
+                                        continue
+                                    }
                                 }
                             }
+                            idxTri++
                         }
-                        idxTri++
                     }
-                }
 
-                val shapeDurations = clusterReps.mapIndexed { cIdx, rep ->
-                    if (tripletClusterFlags[cIdx]) 1.0 / 3.0 else shapeBeats(rep)
-                }
-                val totalShape = shapeDurations.sum()
-                val shapesFillBar = abs(totalShape - timeSig.measureQuarterBeats) < 0.08
-                val beatGrid = 0.25
-                val firstX = clusters.first().map { it.xCenter }.average().toFloat()
-                val contentStart = if (firstX - raw.xStart <= raw.staffSpace * 3.6f) {
-                    (firstX - raw.staffSpace * 0.5f).coerceAtLeast(raw.xStart.toFloat())
-                } else {
-                    raw.xStart.toFloat()
-                }
-                val contentSpan = (raw.xEnd - contentStart).coerceAtLeast(raw.staffSpace * 4f)
-
-                val mappedBeats = if (shapesFillBar) {
-                    var acc = 0.0
-                    shapeDurations.map { dur -> val b = acc; acc += dur; b }.toMutableList()
-                } else if (clusters.size >= 2 && totalShape in (timeSig.measureQuarterBeats * 0.72)..(timeSig.measureQuarterBeats * 1.28)) {
-                    // Preserve proportional engraved rhythmic timing when overall bar duration is close
-                    val scale = timeSig.measureQuarterBeats / totalShape.coerceAtLeast(0.25)
-                    var acc = if (firstX - raw.xStart <= raw.staffSpace * 3.6f) 0.0 else {
-                        val leadRatio = ((firstX - raw.xStart) / measureSpan).coerceIn(0f, 0.5f)
-                        ((leadRatio * timeSig.measureQuarterBeats / beatGrid).roundToInt() * beatGrid)
+                    val shapeDurations = clusterReps.mapIndexed { cIdx, rep ->
+                        if (tripletClusterFlags[cIdx]) 1.0 / 3.0 else shapeBeats(rep, barBeats)
                     }
-                    shapeDurations.mapIndexed { cIdx, dur ->
-                        val b = acc.coerceIn(0.0, timeSig.measureQuarterBeats - 0.25)
-                        val step = if (tripletClusterFlags[cIdx]) 1.0 / 3.0 else (((dur * scale) / beatGrid).roundToInt() * beatGrid).coerceAtLeast(beatGrid)
-                        acc += step
-                        b
+                    val totalShape = shapeDurations.sum()
+                    val shapesFillBar = abs(totalShape - barBeats) < 0.08
+                    // Authentic pickup (anacrusis) or valid incomplete measure: do NOT stretch into a full bar!
+                    val isAuthenticShortBar = !shapesFillBar && idx == 0 && totalShape >= 0.25 && totalShape < barBeats - 0.20 &&
+                        (totalShape * 8.0).let { abs(it - it.roundToInt()) < 0.12 }
+                    if (!isAuthenticShortBar && totalShape < barBeats - 0.20) {
+                        measureShapesFillShort = false
+                    }
+                    val beatGrid = if (clusterReps.any { it.beamCount >= 3 || it.restType == NoteType.THIRTY_SECOND }) 0.125 else 0.25
+                    val firstX = clusters.first().map { it.xCenter }.average().toFloat()
+                    val contentStart = if (firstX - raw.xStart <= raw.staffSpace * 3.6f) {
+                        (firstX - raw.staffSpace * 0.5f).coerceAtLeast(raw.xStart.toFloat())
+                    } else {
+                        raw.xStart.toFloat()
+                    }
+                    val contentSpan = (raw.xEnd - contentStart).coerceAtLeast(raw.staffSpace * 4f)
+
+                    val mappedBeats = if (shapesFillBar || isAuthenticShortBar) {
+                        var acc = 0.0
+                        shapeDurations.map { dur -> val b = acc; acc += dur; b }.toMutableList()
+                    } else if (clusters.size >= 2 && totalShape in (barBeats * 0.72)..(barBeats * 1.28)) {
+                        val scale = barBeats / totalShape.coerceAtLeast(0.125)
+                        var acc = if (firstX - raw.xStart <= raw.staffSpace * 3.6f) 0.0 else {
+                            val leadRatio = ((firstX - raw.xStart) / measureSpan).coerceIn(0f, 0.5f)
+                            ((leadRatio * barBeats / beatGrid).roundToInt() * beatGrid)
+                        }
+                        shapeDurations.mapIndexed { cIdx, dur ->
+                            val b = acc.coerceIn(0.0, (barBeats - beatGrid).coerceAtLeast(0.0))
+                            val step = if (tripletClusterFlags[cIdx]) 1.0 / 3.0 else (((dur * scale) / beatGrid).roundToInt() * beatGrid).coerceAtLeast(beatGrid)
+                            acc += step
+                            b
+                        }.toMutableList()
+                    } else clusters.map { cluster ->
+                        val avgX = cluster.map { it.xCenter }.average().toFloat()
+                        val ratio = ((avgX - contentStart) / contentSpan).coerceIn(0f, 0.96f)
+                        val rawBeat = ratio * barBeats
+                        ((rawBeat / beatGrid).roundToInt() * beatGrid)
+                            .coerceIn(0.0, (barBeats - beatGrid).coerceAtLeast(0.0))
                     }.toMutableList()
-                } else clusters.map { cluster ->
-                    val avgX = cluster.map { it.xCenter }.average().toFloat()
-                    val ratio = ((avgX - contentStart) / contentSpan).coerceIn(0f, 0.94f)
-                    val rawBeat = ratio * timeSig.measureQuarterBeats
-                    ((rawBeat / beatGrid).roundToInt() * beatGrid)
-                        .coerceIn(0.0, timeSig.measureQuarterBeats - 0.25)
-                }.toMutableList()
 
-                // First note near left barline / header clearance begins on beat 0.0
-                if (!shapesFillBar && mappedBeats.isNotEmpty() && mappedBeats[0] == 0.25) {
-                    if (firstX - raw.xStart <= raw.staffSpace * 3.6f) {
-                        mappedBeats[0] = 0.0
-                    }
-                }
-
-                for (cIdx in (if (shapesFillBar) mappedBeats.size else 1) until mappedBeats.size) {
-                    if (!tripletClusterFlags[cIdx] && mappedBeats[cIdx] <= mappedBeats[cIdx - 1]) {
-                        mappedBeats[cIdx] = (mappedBeats[cIdx - 1] + 0.25).coerceAtMost(timeSig.measureQuarterBeats - 0.25)
-                    }
-                }
-
-                // True bar-level accidental persistence (carries over within same bar on step+octave until overridden)
-                val activeMeasureAlters = HashMap<Pair<Char, Int>, Int>()
-                clusters.forEachIndexed { cIdx, cluster ->
-                    val isTriplet = tripletClusterFlags[cIdx]
-                    val beat = if (isTriplet) mappedBeats[cIdx] else snapBeat(mappedBeats[cIdx])
-                    val nextBeat = if (cIdx + 1 < mappedBeats.size) mappedBeats[cIdx + 1] else timeSig.measureQuarterBeats
-                    val gapBeats = (nextBeat - beat).coerceIn(0.25, timeSig.measureQuarterBeats)
-
-                    val rep = clusterReps[cIdx]
-                    val shapeTarget = if (isTriplet) (1.0 / 3.0) else shapeBeats(rep)
-                    val baseTarget = if (shapesFillBar || isTriplet) shapeTarget else when {
-                        rep.isHollow && !rep.hasStem -> timeSig.measureQuarterBeats
-                        rep.isHollow -> min(if (rep.dotCount >= 1) 3.0 else 2.0, gapBeats.coerceAtLeast(1.5))
-                        rep.beamCount >= 2 -> min(0.25, gapBeats)
-                        rep.beamCount == 1 -> min(if (rep.dotCount >= 1) 0.75 else 0.5, gapBeats)
-                        rep.dotCount >= 2 -> min(1.75, gapBeats.coerceAtLeast(1.5))
-                        rep.dotCount == 1 -> min(1.5, gapBeats.coerceAtLeast(1.0))
-                        else -> gapBeats.coerceIn(0.5, 2.0)
-                    }.coerceAtMost((timeSig.measureQuarterBeats - beat).coerceAtLeast(0.25))
-
-                    val (noteType, dotCnt) = if (isTriplet) NoteType.EIGHTH to 0 else NoteType.fromDurationWithDots(baseTarget)
-                    val dotted = !isTriplet && dotCnt > 0
-                    val quantizedDur = when {
-                        isTriplet -> 1.0 / 3.0
-                        dotCnt >= 2 || (rep.dotCount >= 2 && abs(baseTarget - noteType.baseBeats * 1.75) < 0.2) ->
-                            noteType.baseBeats * 1.75
-                        dotted -> noteType.baseBeats * 1.5
-                        else -> noteType.baseBeats
+                    if (!shapesFillBar && !isAuthenticShortBar && mappedBeats.isNotEmpty() && mappedBeats[0] in 0.12..0.26) {
+                        if (firstX - raw.xStart <= raw.staffSpace * 3.6f) {
+                            mappedBeats[0] = 0.0
+                        }
                     }
 
-                    val seenDiatonic = HashSet<Int>()
-                    cluster.forEachIndexed { nIdx, rn ->
-                        if (!seenDiatonic.add(rn.diatonicIndex)) return@forEachIndexed
-                        val basePitch = Pitch.fromDiatonicIndex(rn.diatonicIndex, alter = 0)
-                        val keyAlter = keySig.keyAlterForStep(basePitch.step)
-                        val stepOct = basePitch.step to basePitch.octave
-                        val prevailing = activeMeasureAlters[stepOct] ?: keyAlter
-                        val alter = rn.detectedAlter ?: prevailing
-                        val pitch = Pitch(step = basePitch.step, alter = alter, octave = basePitch.octave)
-                        val acc = if (rn.detectedAlter != null && alter != prevailing) {
-                            activeMeasureAlters[stepOct] = alter
-                            when (alter) {
-                                2 -> Accidental.DOUBLE_SHARP
-                                1 -> Accidental.SHARP
-                                0 -> Accidental.NATURAL
-                                -1 -> Accidental.FLAT
-                                -2 -> Accidental.DOUBLE_FLAT
-                                else -> Accidental.NONE
-                            }
-                        } else {
-                            if (rn.detectedAlter != null) {
-                                activeMeasureAlters[stepOct] = alter
-                            }
-                            Accidental.NONE
+                    for (cIdx in (if (shapesFillBar || isAuthenticShortBar) mappedBeats.size else 1) until mappedBeats.size) {
+                        if (!tripletClusterFlags[cIdx] && mappedBeats[cIdx] <= mappedBeats[cIdx - 1]) {
+                            mappedBeats[cIdx] = (mappedBeats[cIdx - 1] + beatGrid).coerceAtMost((barBeats - beatGrid).coerceAtLeast(0.0))
+                        }
+                    }
+
+                    clusters.forEachIndexed { cIdx, cluster ->
+                        val isTriplet = tripletClusterFlags[cIdx]
+                        val beat = if (isTriplet) mappedBeats[cIdx] else snapBeat(mappedBeats[cIdx])
+                        val nextBeat = if (cIdx + 1 < mappedBeats.size) mappedBeats[cIdx + 1] else (if (isAuthenticShortBar) totalShape else barBeats)
+                        val gapBeats = (nextBeat - beat).coerceIn(0.125, barBeats)
+
+                        val rep = clusterReps[cIdx]
+                        val shapeTarget = if (isTriplet) (1.0 / 3.0) else shapeBeats(rep, barBeats)
+                        val baseTarget = if (shapesFillBar || isAuthenticShortBar || isTriplet) {
+                            shapeTarget
+                        } else when {
+                            rep.isRest -> shapeTarget.coerceAtMost(gapBeats.coerceAtLeast(0.125))
+                            rep.isHollow && !rep.hasStem -> barBeats
+                            rep.isHollow -> shapeTarget.coerceAtMost(gapBeats.coerceAtLeast(1.5))
+                            rep.beamCount >= 3 -> min(0.125, gapBeats)
+                            rep.beamCount == 2 -> min(if (rep.dotCount >= 2) 0.4375 else if (rep.dotCount == 1) 0.375 else 0.25, gapBeats)
+                            rep.beamCount == 1 -> min(if (rep.dotCount >= 2) 0.875 else if (rep.dotCount == 1) 0.75 else 0.5, gapBeats)
+                            rep.dotCount >= 2 -> min(1.75, gapBeats.coerceAtLeast(1.5))
+                            rep.dotCount == 1 -> min(1.5, gapBeats.coerceAtLeast(1.0))
+                            else -> gapBeats.coerceIn(0.5, 2.0)
+                        }.coerceAtMost((barBeats - beat).coerceAtLeast(0.125))
+
+                        val (noteType, dotCnt) = when {
+                            isTriplet -> NoteType.EIGHTH to 0
+                            rep.isRest && rep.restType != null -> rep.restType to rep.dotCount.coerceIn(0, 2)
+                            else -> NoteType.fromDurationWithDots(baseTarget)
+                        }
+                        val finalDots = if (isTriplet) 0 else max(dotCnt, if (rep.dotCount >= 2 && abs(baseTarget - noteType.baseBeats * 1.75) < 0.08) 2 else 0)
+                        val quantizedDur = when {
+                            isTriplet -> 1.0 / 3.0
+                            else -> NoteType.exactDurationFor(noteType, finalDots).coerceAtMost((barBeats - beat).coerceAtLeast(0.125))
                         }
 
-                        notesInBar.add(
-                            ScoreNote(
-                                id = "${scoreId}_m${mNumber}_${hand.name.first()}_${cIdx}_$nIdx",
-                                pitch = pitch,
-                                isRest = false,
-                                hand = hand,
-                                staff = if (hand == Hand.RIGHT) 1 else 2,
-                                voice = if (hand == Hand.RIGHT) 1 else 2,
-                                startBeatInMeasure = beat,
-                                durationBeats = quantizedDur,
-                                noteType = noteType,
-                                dotted = dotted || (!isTriplet && rep.dotCount >= 2),
-                                accidental = acc,
-                                chordWithPrevious = nIdx > 0,
-                                velocity = if (hand == Hand.RIGHT) 88 else 72,
-                                confidence = rn.confidence,
-                                isUncertain = rn.isUncertain,
-                                tupletActual = if (isTriplet) 3 else null,
-                                tupletNormal = if (isTriplet) 2 else null
+                        if (beat + quantizedDur > measureMaxEnd) measureMaxEnd = beat + quantizedDur
+
+                        if (rep.isRest) {
+                            notesInBar.add(
+                                ScoreNote(
+                                    id = "${scoreId}_m${mNumber}_${hand.name.first()}_v${voiceId}_r$cIdx",
+                                    pitch = null,
+                                    isRest = true,
+                                    hand = hand,
+                                    staff = if (hand == Hand.RIGHT) 1 else 2,
+                                    voice = voiceId,
+                                    startBeatInMeasure = beat,
+                                    durationBeats = quantizedDur,
+                                    noteType = noteType,
+                                    dotted = finalDots > 0,
+                                    dotCount = finalDots,
+                                    confidence = rep.confidence,
+                                    isUncertain = rep.isUncertain,
+                                    clef = rep.clef
+                                )
                             )
-                        )
+                            return@forEachIndexed
+                        }
+
+                        val seenDiatonic = HashSet<Int>()
+                        cluster.forEachIndexed { nIdx, rn ->
+                            if (!seenDiatonic.add(rn.diatonicIndex)) return@forEachIndexed
+                            val basePitch = Pitch.fromDiatonicIndex(rn.diatonicIndex, alter = 0)
+                            val keyAlter = activeKeySig.keyAlterForStep(basePitch.step)
+                            val stepOct = basePitch.step to basePitch.octave
+                            val prevailing = activeMeasureAlters[stepOct] ?: keyAlter
+                            val alter = rn.detectedAlter ?: prevailing
+                            val pitch = Pitch(step = basePitch.step, alter = alter, octave = basePitch.octave)
+                            val acc = if (rn.detectedAlter != null && alter != prevailing) {
+                                activeMeasureAlters[stepOct] = alter
+                                when (alter) {
+                                    2 -> Accidental.DOUBLE_SHARP
+                                    1 -> Accidental.SHARP
+                                    0 -> Accidental.NATURAL
+                                    -1 -> Accidental.FLAT
+                                    -2 -> Accidental.DOUBLE_FLAT
+                                    else -> Accidental.NONE
+                                }
+                            } else {
+                                if (rn.detectedAlter != null) {
+                                    activeMeasureAlters[stepOct] = alter
+                                }
+                                Accidental.NONE
+                            }
+
+                            notesInBar.add(
+                                ScoreNote(
+                                    id = "${scoreId}_m${mNumber}_${hand.name.first()}_v${voiceId}_${cIdx}_$nIdx",
+                                    pitch = pitch,
+                                    isRest = false,
+                                    hand = hand,
+                                    staff = if (hand == Hand.RIGHT) 1 else 2,
+                                    voice = voiceId,
+                                    startBeatInMeasure = beat,
+                                    durationBeats = quantizedDur,
+                                    noteType = noteType,
+                                    dotted = finalDots > 0,
+                                    accidental = acc,
+                                    chordWithPrevious = nIdx > 0,
+                                    velocity = if (hand == Hand.RIGHT) 88 else 72,
+                                    confidence = rn.confidence,
+                                    isUncertain = rn.isUncertain,
+                                    tupletActual = if (isTriplet) 3 else null,
+                                    tupletNormal = if (isTriplet) 2 else null,
+                                    dotCount = finalDots,
+                                    clef = rn.clef
+                                )
+                            )
+                        }
                     }
                 }
             }
 
+            val isPickupBar = idx == 0 && measureShapesFillShort && measureMaxEnd > 0.2 && measureMaxEnd < barBeats - 0.2
+            val actualDur = if (isPickupBar) snapBeat(measureMaxEnd) else null
             val sorted = notesInBar.sortedWith(
-                compareBy({ it.startBeatInMeasure }, { it.staff }, { -(it.pitch?.midiNumber ?: 0) })
+                compareBy({ it.startBeatInMeasure }, { it.staff }, { it.voice }, { -(it.pitch?.midiNumber ?: 0) })
             )
-            finalMeasures.add(ScoreMeasure(number = mNumber, notes = sorted))
+            val clefMap = if (idx == 0) {
+                mapOf(1 to raw.trebleClef, 2 to raw.bassClef)
+            } else {
+                emptyMap()
+            }
+            finalMeasures.add(
+                ScoreMeasure(
+                    number = mNumber,
+                    notes = sorted,
+                    keySignature = measureKeyChange,
+                    timeSignature = measureTimeChange,
+                    tempoBpm = raw.tempoBpmHint?.takeIf { idx > 0 },
+                    isPickup = isPickupBar,
+                    actualDurationBeats = actualDur,
+                    clefChanges = clefMap
+                )
+            )
         }
 
         val cleanTitle = title.substringBeforeLast('.').replace('_', ' ').replace('-', ' ').trim()
@@ -2523,9 +3141,9 @@ object SheetOmrAnalyzer {
             composer = "Studio Vision OMR AI",
             genre = "Vision OMR",
             difficulty = "Custom",
-            keySignature = keySig,
-            timeSignature = timeSig,
-            tempoBpm = tempoBpm,
+            keySignature = globalKeySig,
+            timeSignature = globalTimeSig,
+            tempoBpm = globalTempoBpm,
             measures = finalMeasures,
             pedalEvents = emptyList(),
             sourceFormat = ScoreFormat.MUSIC_XML,
@@ -2538,29 +3156,68 @@ object SheetOmrAnalyzer {
         val withPedals = prelimDoc.copy(pedalEvents = PianoHarmonyAnalyzer.generateSmartPedalEvents(prelimDoc))
         val withFingers = FingeringAnalyzer.applyAiFingeringToScore(withPedals, overwriteExisting = false)
         val enriched = ScoreSanitizer.clean(withFingers)
+        val verification = OmrSelfVerifier.verify(enriched, validateXmlRoundtrip = true)
 
         val report = PianoHarmonyAnalyzer.buildReport(
             score = enriched,
             sourceLabel = sourceLabel,
             mediaDurationMs = 0L,
             usedVisualKeyframes = true,
-            confidencePercent = 93
+            confidencePercent = verification.confidencePercent
         )
         return enriched to report
     }
 
-    private fun shapeBeats(n: RawOmrNote): Double {
-        val base = when {
+    private fun shapeBeats(n: RawOmrNote, barBeats: Double = 4.0): Double {
+        val base = if (n.isRest && n.restType != null) {
+            if (n.restType == NoteType.WHOLE) barBeats else n.restType.baseBeats
+        } else when {
             n.isHollow && !n.hasStem -> 4.0
             n.isHollow -> 2.0
-            n.beamCount >= 2 -> 0.25
+            n.beamCount >= 3 -> 0.125
+            n.beamCount == 2 -> 0.25
             n.beamCount == 1 -> 0.5
             else -> 1.0
         }
         return when {
-            n.dotCount >= 2 && base in 0.5..2.0 -> base * 1.75
-            n.dotCount == 1 && base in 0.5..2.0 -> base * 1.5
+            n.dotCount >= 2 && base in 0.125..2.0 -> base * 1.75
+            n.dotCount == 1 && base in 0.125..2.0 -> base * 1.5
             else -> base
+        }
+    }
+
+    /**
+     * Separates true multi-voice writing on a single staff (e.g., stem-up melody + stem-down accompaniment
+     * overlapping horizontally) while keeping same-stem chords together.
+     */
+    private fun splitIntoVoices(handRaw: List<RawOmrNote>, hand: Hand): List<Pair<Int, List<RawOmrNote>>> {
+        val baseVoice = if (hand == Hand.RIGHT) 1 else 2
+        val altVoice = if (hand == Hand.RIGHT) 3 else 4
+        val notesOnly = handRaw.filter { !it.isRest && it.stemIsUp != null }
+        val hasUp = notesOnly.any { it.stemIsUp == true }
+        val hasDown = notesOnly.any { it.stemIsUp == false }
+        // Only split into 2 voices if opposite-stem notes actually overlap horizontally (same beat column)
+        val hasOppositeOverlap = hasUp && hasDown && notesOnly.any { a ->
+            a.stemIsUp == true && notesOnly.any { b ->
+                b.stemIsUp == false && abs(a.xCenter - b.xCenter) <= 18f
+            }
+        }
+        if (!hasOppositeOverlap) return listOf(baseVoice to handRaw)
+
+        val v1 = mutableListOf<RawOmrNote>()
+        val v2 = mutableListOf<RawOmrNote>()
+        for (n in handRaw) {
+            if (n.isRest) {
+                v1.add(n)
+            } else if (n.stemIsUp == false) {
+                v2.add(n)
+            } else {
+                v1.add(n)
+            }
+        }
+        return buildList {
+            if (v1.isNotEmpty()) add(baseVoice to v1)
+            if (v2.isNotEmpty()) add(altVoice to v2)
         }
     }
 
@@ -2571,13 +3228,20 @@ object SheetOmrAnalyzer {
     ): List<List<RawOmrNote>> {
         val clusters = mutableListOf<MutableList<RawOmrNote>>()
         for (n in handRaw) {
+            if (n.isRest) {
+                clusters.add(mutableListOf(n))
+                continue
+            }
             val match = clusters.lastOrNull { cl ->
+                if (cl.first().isRest) return@lastOrNull false
                 val sameStem = n.stemX != null && cl.any { prev ->
                     prev.stemX != null &&
                         prev.stemIsUp == n.stemIsUp &&
                         abs(prev.stemX - n.stemX) <= stemTol
                 }
-                sameStem || abs(cl.first().xCenter - n.xCenter) <= xTol
+                val stemlessAligned = n.stemX == null && cl.all { it.stemX == null } && abs(cl.first().xCenter - n.xCenter) <= xTol
+                val sameDirClose = n.stemIsUp == cl.first().stemIsUp && abs(cl.first().xCenter - n.xCenter) <= xTol
+                sameStem || stemlessAligned || sameDirClose
             }
             if (match != null) match.add(n) else clusters.add(mutableListOf(n))
         }
@@ -2591,12 +3255,17 @@ object SheetOmrAnalyzer {
             return explicitHints.groupingBy { it }.eachCount().maxByOrNull { it.value }!!.key
         }
 
-        // 2) Otherwise vote by total engraved rhythmic shape durations per measure
+        // 2) Otherwise vote by total engraved rhythmic shape durations per measure (supports compound & simple meters)
         val candidates = listOf(
             TimeSignature(4, 4) to 4.0,
             TimeSignature(3, 4) to 3.0,
+            TimeSignature(2, 4) to 2.0,
+            TimeSignature(2, 2) to 4.0,
             TimeSignature(6, 8) to 3.0,
-            TimeSignature(2, 4) to 2.0
+            TimeSignature(9, 8) to 4.5,
+            TimeSignature(12, 8) to 6.0,
+            TimeSignature(3, 8) to 1.5,
+            TimeSignature(5, 4) to 5.0
         )
         val votes = IntArray(candidates.size)
         for (m in measures) {
@@ -2605,10 +3274,11 @@ object SheetOmrAnalyzer {
                 if (handRaw.size < 2) continue
                 val clusters = clusterByChordAndX(handRaw, m.staffSpace * 0.55f, m.staffSpace * 0.45f)
                 val sum = clusters.sumOf { shapeBeats(it.first()) }
-                val hasBeamedTriplets = clusters.count { it.first().beamCount == 1 } >= 6
+                val eighthCount = clusters.count { it.first().beamCount == 1 }
                 candidates.forEachIndexed { i, (ts, len) ->
                     if (abs(sum - len) < 0.05) {
-                        if (ts.beatType == 8 && !hasBeamedTriplets) return@forEachIndexed
+                        if (ts.beatType == 8 && eighthCount < ts.beats / 2) return@forEachIndexed
+                        if (ts == TimeSignature(2, 2)) return@forEachIndexed // require explicit cut sign for 2/2 vs 4/4
                         votes[i]++
                     }
                 }

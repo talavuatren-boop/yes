@@ -48,6 +48,8 @@ enum class NoteType(
 
         fun fromDurationWithDots(beats: Double): Pair<NoteType, Int> {
             val candidates = listOf(
+                Triple(WHOLE, 2, 7.0),
+                Triple(WHOLE, 1, 6.0),
                 Triple(WHOLE, 0, 4.0),
                 Triple(HALF, 2, 3.5),
                 Triple(HALF, 1, 3.0),
@@ -58,13 +60,34 @@ enum class NoteType(
                 Triple(EIGHTH, 2, 0.875),
                 Triple(EIGHTH, 1, 0.75),
                 Triple(EIGHTH, 0, 0.5),
+                Triple(SIXTEENTH, 2, 0.4375),
                 Triple(SIXTEENTH, 1, 0.375),
                 Triple(SIXTEENTH, 0, 0.25),
+                Triple(THIRTY_SECOND, 2, 0.21875),
+                Triple(THIRTY_SECOND, 1, 0.1875),
                 Triple(THIRTY_SECOND, 0, 0.125)
             )
             val best = candidates.minByOrNull { (_, _, target) -> abs(target - beats) }
                 ?: return QUARTER to 0
             return best.first to best.second
+        }
+
+        fun exactDurationFor(
+            type: NoteType,
+            dotCount: Int = 0,
+            tupletActual: Int? = null,
+            tupletNormal: Int? = null
+        ): Double {
+            val dotted = when (dotCount.coerceIn(0, 2)) {
+                2 -> type.baseBeats * 1.75
+                1 -> type.baseBeats * 1.5
+                else -> type.baseBeats
+            }
+            return if (tupletActual != null && tupletNormal != null && tupletActual > 0 && tupletNormal > 0) {
+                dotted * (tupletNormal.toDouble() / tupletActual.toDouble())
+            } else {
+                dotted
+            }
         }
     }
 }
@@ -244,8 +267,22 @@ data class ScoreNote(
     val confidence: Float = 1.0f,
     val isUncertain: Boolean = false,
     val tupletActual: Int? = null,
-    val tupletNormal: Int? = null
-)
+    val tupletNormal: Int? = null,
+    val dotCount: Int = if (dotted) 1 else 0,
+    val clef: Clef? = null
+) {
+    /**
+     * Exact augmentation dot count (0, 1, or 2) honoring both explicit dotCount and legacy dotted/durationBeats.
+     */
+    val effectiveDotCount: Int
+        get() = when {
+            dotCount >= 2 -> 2
+            !isGrace && tupletActual == null && abs(durationBeats - noteType.baseBeats * 1.75) < 0.02 -> 2
+            dotCount == 1 || dotted -> 1
+            !isGrace && tupletActual == null && abs(durationBeats - noteType.baseBeats * 1.5) < 0.02 -> 1
+            else -> 0
+        }
+}
 
 data class ScoreMeasure(
     val number: Int,
@@ -258,7 +295,10 @@ data class ScoreMeasure(
     val repeatTimes: Int = 2,
     val endingNumbers: List<Int> = emptyList(),
     val endingStop: Boolean = false,
-    val navigationMarker: String? = null
+    val navigationMarker: String? = null,
+    val isPickup: Boolean = false,
+    val actualDurationBeats: Double? = null,
+    val clefChanges: Map<Int, Clef> = emptyMap()
 )
 
 data class PlaybackNoteEvent(
@@ -336,7 +376,7 @@ data class ScoreDocument(
             m.timeSignature?.let { activeTime = it }
             m.keySignature?.let { activeKey = it }
             m.tempoBpm?.let { activeTempo = it }
-            val dur = activeTime.measureQuarterBeats
+            val dur = (m.actualDurationBeats?.takeIf { it > 0.05 } ?: activeTime.measureQuarterBeats)
             val tl = MeasureTimeline(
                 measureIndex = idx,
                 measureNumber = m.number,
@@ -609,4 +649,4 @@ fun midiNoteName(midi: Int): String {
     return "${names[midi.coerceIn(0, 127) % 12]}$octave"
 }
 
-fun snapBeat(beat: Double): Double = (beat * 48.0).roundToInt() / 48.0
+fun snapBeat(beat: Double): Double = (beat * 240.0).roundToInt() / 240.0
