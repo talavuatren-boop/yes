@@ -25,7 +25,9 @@ jobs:
           java-version: '21'
           cache: 'gradle'
 
-      - name: Ensure secrets defaults and debug keystore
+      - name: Ensure secrets defaults, debug keystore, and google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           chmod +x gradlew
           if [ ! -f .env.example ]; then
@@ -44,6 +46,46 @@ jobs:
               -keysize 2048 \
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          if [ ! -s app/google-services.json ]; then
+            mkdir -p app
+            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+              echo "Wrote app/google-services.json from GOOGLE_SERVICES_JSON secret."
+            else
+              echo "app/google-services.json missing; generating CI placeholder for APK build."
+              cat <<'EOF' > app/google-services.json
+          {
+            "project_info": {
+              "project_number": "000000000000",
+              "project_id": "ci-placeholder-project",
+              "storage_bucket": "ci-placeholder-project.appspot.com"
+            },
+            "client": [
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:000000000000:android:0000000000000000",
+                  "android_client_info": {
+                    "package_name": "com.aistudio.pianostudio.mqzvkp"
+                  }
+                },
+                "oauth_client": [],
+                "api_key": [
+                  {
+                    "current_key": "AIzaSyPlaceholderKeyForCIBuildOnly00000"
+                  }
+                ],
+                "services": {
+                  "appinvite_service": {
+                    "other_platform_oauth_client": []
+                  }
+                }
+              }
+            ],
+            "configuration_version": "1"
+          }
+          EOF
+            fi
           fi
 
       - name: Install Android SDK components

@@ -1,0 +1,34 @@
+﻿2026-12-19T01:07:47.4136632Z ##[group]Run actions/setup-java@v4
+2026-12-19T01:07:47.4137717Z with:
+2026-12-19T01:07:47.4138503Z   distribution: temurin
+2026-12-19T01:07:47.4139397Z   java-version: 21
+2026-12-19T01:07:47.4140603Z   cache: gradle
+2026-12-19T01:07:47.4141434Z   java-package: jdk
+2026-12-19T01:07:47.4142293Z   check-latest: false
+2026-12-19T01:07:47.4143168Z   server-id: github
+2026-12-19T01:07:47.4144039Z   server-username: GITHUB_ACTOR
+2026-12-19T01:07:47.4145056Z   server-password: GITHUB_TOKEN
+2026-12-19T01:07:47.4146060Z   overwrite-settings: true
+2026-12-19T01:07:47.4146996Z   job-status: success
+2026-12-19T01:07:47.4156124Z   token: ***
+2026-12-19T01:07:47.4156919Z env:
+2026-12-19T01:07:47.4157792Z   GRADLE_OPTS: -Xmx1024m -Dfile.encoding=UTF-8
+2026-12-19T01:07:47.4158919Z ##[endgroup]
+2026-12-19T01:07:47.5887980Z ##[warning]setup-java v4 is deprecated and will no longer receive updates. Please migrate to actions/setup-java@v5.
+2026-12-19T01:07:47.5904473Z ##[group]Installed distributions
+2026-12-19T01:07:47.5938563Z Resolved Java 21.0.13+2 from tool-cache
+2026-12-19T01:07:47.5939832Z Setting Java 21.0.13+2 as the default
+2026-12-19T01:07:47.5949898Z (node:2416) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-12-19T01:07:47.5953116Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-12-19T01:07:47.5954889Z Creating toolchains.xml for JDK version 21 from temurin
+2026-12-19T01:07:47.6033488Z Writing to /home/runner/.m2/toolchains.xml
+2026-12-19T01:07:47.6035166Z 
+2026-12-19T01:07:47.6035926Z Java configuration:
+2026-12-19T01:07:47.6037211Z   Distribution: temurin
+2026-12-19T01:07:47.6038698Z   Version: 21.0.13+2
+2026-12-19T01:07:47.6040665Z   Path: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/21.0.13-2/x64
+2026-12-19T01:07:47.6042591Z 
+2026-12-19T01:07:47.6044338Z ##[endgroup]
+2026-12-19T01:07:47.6060907Z Creating settings.xml with server-id: github
+2026-12-19T01:07:47.6099656Z Writing to /home/runner/.m2/settings.xml
+2026-12-19T01:07:47.8617286Z gradle cache is not found

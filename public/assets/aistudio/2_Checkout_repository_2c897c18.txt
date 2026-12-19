@@ -1,0 +1,75 @@
+﻿2026-12-19T01:07:45.9343252Z ##[group]Run actions/checkout@v4
+2026-12-19T01:07:45.9344690Z with:
+2026-12-19T01:07:45.9345565Z   repository: talavuatren-boop/yes
+2026-12-19T01:07:45.9354950Z   token: ***
+2026-12-19T01:07:45.9355816Z   ssh-strict: true
+2026-12-19T01:07:45.9356692Z   ssh-user: git
+2026-12-19T01:07:45.9357581Z   persist-credentials: true
+2026-12-19T01:07:45.9358565Z   clean: true
+2026-12-19T01:07:45.9359465Z   sparse-checkout-cone-mode: true
+2026-12-19T01:07:45.9360644Z   fetch-depth: 1
+2026-12-19T01:07:45.9361556Z   fetch-tags: false
+2026-12-19T01:07:45.9362469Z   show-progress: true
+2026-12-19T01:07:45.9363381Z   lfs: false
+2026-12-19T01:07:45.9364208Z   submodules: false
+2026-12-19T01:07:45.9365122Z   set-safe-directory: true
+2026-12-19T01:07:45.9366160Z   allow-unsafe-pr-checkout: false
+2026-12-19T01:07:45.9367481Z env:
+2026-12-19T01:07:45.9368408Z   GRADLE_OPTS: -Xmx1024m -Dfile.encoding=UTF-8
+2026-12-19T01:07:45.9369623Z ##[endgroup]
+2026-12-19T01:07:46.0474010Z Syncing repository: talavuatren-boop/yes
+2026-12-19T01:07:46.0478658Z ##[group]Getting Git version info
+2026-12-19T01:07:46.0481154Z Working directory is '/home/runner/work/yes/yes'
+2026-12-19T01:07:46.0484695Z [command]/usr/bin/git version
+2026-12-19T01:07:46.0523154Z git version 2.56.1
+2026-12-19T01:07:46.0551258Z ##[endgroup]
+2026-12-19T01:07:46.0569864Z Temporarily overriding HOME='/home/runner/work/_temp/2e8fa364-0b8c-47f2-930b-735ccb4d870f' before making global git config changes
+2026-12-19T01:07:46.0576540Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-19T01:07:46.0581309Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/yes/yes
+2026-12-19T01:07:46.0685941Z Deleting the contents of '/home/runner/work/yes/yes'
+2026-12-19T01:07:46.0689430Z ##[group]Initializing the repository
+2026-12-19T01:07:46.0699749Z [command]/usr/bin/git init /home/runner/work/yes/yes
+2026-12-19T01:07:46.0874223Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-12-19T01:07:46.0877089Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-12-19T01:07:46.0879069Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-12-19T01:07:46.0881216Z hint: call:
+2026-12-19T01:07:46.0882293Z hint:
+2026-12-19T01:07:46.0883502Z hint: 	git config --global init.defaultBranch <name>
+2026-12-19T01:07:46.0884773Z hint:
+2026-12-19T01:07:46.0885950Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-12-19T01:07:46.0888232Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-12-19T01:07:46.0889785Z hint:
+2026-12-19T01:07:46.0890882Z hint: 	git branch -m <name>
+2026-12-19T01:07:46.0892518Z hint:
+2026-12-19T01:07:46.0894692Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-12-19T01:07:46.0897332Z Initialized empty Git repository in /home/runner/work/yes/yes/.git/
+2026-12-19T01:07:46.0919927Z [command]/usr/bin/git remote add origin https://github.com/talavuatren-boop/yes
+2026-12-19T01:07:46.0983930Z ##[endgroup]
+2026-12-19T01:07:46.0989255Z ##[group]Disabling automatic garbage collection
+2026-12-19T01:07:46.0991556Z [command]/usr/bin/git config --local gc.auto 0
+2026-12-19T01:07:46.1028646Z ##[endgroup]
+2026-12-19T01:07:46.1039935Z ##[group]Setting up auth
+2026-12-19T01:07:46.1043141Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-19T01:07:46.1096324Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-19T01:07:46.1572975Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-19T01:07:46.1609214Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-19T01:07:46.1883204Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-19T01:07:46.1921576Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-19T01:07:46.2192753Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-12-19T01:07:46.2263844Z ##[endgroup]
+2026-12-19T01:07:46.2274559Z ##[group]Fetching the repository
+2026-12-19T01:07:46.2279488Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +38427f77cfc3ff8f8de81ea42a733746a289966b:refs/remotes/origin/main
+2026-12-19T01:07:47.2857925Z From https://github.com/talavuatren-boop/yes
+2026-12-19T01:07:47.2861827Z  * [new ref]         38427f77cfc3ff8f8de81ea42a733746a289966b -> origin/main
+2026-12-19T01:07:47.2868256Z ##[endgroup]
+2026-12-19T01:07:47.2871635Z ##[group]Determining the checkout info
+2026-12-19T01:07:47.2874871Z ##[endgroup]
+2026-12-19T01:07:47.2876732Z [command]/usr/bin/git sparse-checkout disable
+2026-12-19T01:07:47.2937625Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-12-19T01:07:47.2970883Z ##[group]Checking out the ref
+2026-12-19T01:07:47.2975263Z [command]/usr/bin/git checkout --progress --force -B main refs/remotes/origin/main
+2026-12-19T01:07:47.3563906Z Switched to a new branch 'main'
+2026-12-19T01:07:47.3569996Z branch 'main' set up to track 'origin/main'.
+2026-12-19T01:07:47.3582268Z ##[endgroup]
+2026-12-19T01:07:47.3634034Z [command]/usr/bin/git log -1 --format=%H
+2026-12-19T01:07:47.3660012Z 38427f77cfc3ff8f8de81ea42a733746a289966b

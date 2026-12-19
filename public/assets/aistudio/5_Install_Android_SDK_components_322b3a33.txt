@@ -1,0 +1,65 @@
+﻿2026-12-19T01:07:51.7928822Z ##[group]Run SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+2026-12-19T01:07:51.7929590Z [36;1mSDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"[0m
+2026-12-19T01:07:51.7930340Z [36;1mif [ -z "$SDK_ROOT" ]; then[0m
+2026-12-19T01:07:51.7931141Z [36;1m  echo "ANDROID_HOME / ANDROID_SDK_ROOT is not set"[0m
+2026-12-19T01:07:51.7931688Z [36;1m  exit 1[0m
+2026-12-19T01:07:51.7932025Z [36;1mfi[0m
+2026-12-19T01:07:51.7932343Z [36;1m[0m
+2026-12-19T01:07:51.7932696Z [36;1mmkdir -p "$SDK_ROOT/licenses"[0m
+2026-12-19T01:07:51.7933827Z [36;1mfor hash in 8933bad161af4178b1185d1a37fbf41ea5269c55 d56f5187479451eabf01fb78af6dfcb131a6481e 24333f8a63b6825ea9c5514f83c2829b004d1fee; do[0m
+2026-12-19T01:07:51.7935535Z [36;1m  grep -qxF "$hash" "$SDK_ROOT/licenses/android-sdk-license" 2>/dev/null || printf '\n%s' "$hash" >> "$SDK_ROOT/licenses/android-sdk-license"[0m
+2026-12-19T01:07:51.7936545Z [36;1mdone[0m
+2026-12-19T01:07:51.7938021Z [36;1mgrep -qxF "84831b9409646a918e30573bab4c9c91346d8abd" "$SDK_ROOT/licenses/android-sdk-preview-license" 2>/dev/null || printf '\n84831b9409646a918e30573bab4c9c91346d8abd' >> "$SDK_ROOT/licenses/android-sdk-preview-license"[0m
+2026-12-19T01:07:51.7940918Z [36;1mgrep -qxF "33b6a2b64607f11b759f320ef9dff4ae5c47d97a" "$SDK_ROOT/licenses/google-gdk-license" 2>/dev/null || printf '\n33b6a2b64607f11b759f320ef9dff4ae5c47d97a' >> "$SDK_ROOT/licenses/google-gdk-license"[0m
+2026-12-19T01:07:51.7942411Z [36;1m[0m
+2026-12-19T01:07:51.7942735Z [36;1mSDKMANAGER=""[0m
+2026-12-19T01:07:51.7943134Z [36;1mfor candidate in \[0m
+2026-12-19T01:07:51.7943675Z [36;1m  "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \[0m
+2026-12-19T01:07:51.7944085Z [36;1m  "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager \[0m
+2026-12-19T01:07:51.7944435Z [36;1m  "$SDK_ROOT/tools/bin/sdkmanager"; do[0m
+2026-12-19T01:07:51.7944741Z [36;1m  if [ -x "$candidate" ]; then[0m
+2026-12-19T01:07:51.7945079Z [36;1m    SDKMANAGER="$candidate"[0m
+2026-12-19T01:07:51.7945539Z [36;1m    break[0m
+2026-12-19T01:07:51.7945880Z [36;1m  fi[0m
+2026-12-19T01:07:51.7946229Z [36;1mdone[0m
+2026-12-19T01:07:51.7946569Z [36;1mif [ -z "$SDKMANAGER" ]; then[0m
+2026-12-19T01:07:51.7947078Z [36;1m  echo "sdkmanager not found under $SDK_ROOT"[0m
+2026-12-19T01:07:51.7947626Z [36;1m  exit 1[0m
+2026-12-19T01:07:51.7948008Z [36;1mfi[0m
+2026-12-19T01:07:51.7948319Z [36;1m[0m
+2026-12-19T01:07:51.7948648Z [36;1mset +o pipefail[0m
+2026-12-19T01:07:51.7949194Z [36;1mif [ ! -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then[0m
+2026-12-19T01:07:51.7950228Z [36;1m  yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "cmdline-tools;latest" || true[0m
+2026-12-19T01:07:51.7951131Z [36;1m  if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then[0m
+2026-12-19T01:07:51.7951898Z [36;1m    SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"[0m
+2026-12-19T01:07:51.7952504Z [36;1m  fi[0m
+2026-12-19T01:07:51.7952841Z [36;1mfi[0m
+2026-12-19T01:07:51.7953365Z [36;1myes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true[0m
+2026-12-19T01:07:51.7954641Z [36;1myes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platform-tools" "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0" || \[0m
+2026-12-19T01:07:51.7956149Z [36;1m  yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platform-tools" "platforms;android-36" "build-tools;36.0.0"[0m
+2026-12-19T01:07:51.7957246Z [36;1myes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true[0m
+2026-12-19T01:07:51.7957919Z [36;1mset -o pipefail[0m
+2026-12-19T01:07:51.8004357Z shell: /usr/bin/bash -e {0}
+2026-12-19T01:07:51.8004642Z env:
+2026-12-19T01:07:51.8004890Z   GRADLE_OPTS: -Xmx1024m -Dfile.encoding=UTF-8
+2026-12-19T01:07:51.8005314Z   JAVA_HOME: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/21.0.13-2/x64
+2026-12-19T01:07:51.8005828Z   JAVA_HOME_21_X64: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/21.0.13-2/x64
+2026-12-19T01:07:51.8006224Z ##[endgroup]
+2026-12-19T01:07:57.5954558Z yes: standard output: Broken pipe
+2026-12-19T01:07:58.4461829Z Loading package information...                                                  
+2026-12-19T01:07:58.5582217Z Loading local repository...                                                     
+2026-12-19T01:07:58.5601413Z [                                       ] 3% Loading local repository...        
+2026-12-19T01:07:58.5616440Z [                                       ] 3% Fetch remote repository...         
+2026-12-19T01:07:58.9722775Z [=                                      ] 3% Fetch remote repository...         
+2026-12-19T01:07:59.0792810Z [=                                      ] 4% Fetch remote repository...         
+2026-12-19T01:07:59.1255117Z [=                                      ] 5% Fetch remote repository...         
+2026-12-19T01:07:59.1861775Z [==                                     ] 5% Fetch remote repository...         
+2026-12-19T01:07:59.3165924Z [==                                     ] 6% Fetch remote repository...         
+2026-12-19T01:07:59.3980347Z [==                                     ] 7% Fetch remote repository...         
+2026-12-19T01:07:59.4007968Z [==                                     ] 7% Computing updates...               
+2026-12-19T01:07:59.4130815Z [===                                    ] 8% Computing updates...               
+2026-12-19T01:07:59.4195815Z [===                                    ] 10% Computing updates...              
+2026-12-19T01:07:59.4197067Z [=======================================] 100% Computing updates...             
+2026-12-19T01:07:59.4209843Z 
+2026-12-19T01:07:59.4471791Z yes: standard output: Broken pipe
+2026-12-19T01:08:01.3290923Z yes: standard output: Broken pipe
