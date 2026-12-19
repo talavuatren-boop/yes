@@ -62,6 +62,25 @@ android {
     buildConfig = true
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
+  sourceSets {
+    getByName("main") {
+      kotlin.srcDirs(
+        "src/main/java",
+        "../AI/config",
+        "../AI/core",
+        "../AI/engines",
+        "../AI/models",
+        "../AI/preprocessing",
+        "../AI/notation",
+        "../AI/postprocessing",
+        "../AI/correction",
+        "../AI/exporters"
+      )
+    }
+    getByName("test") {
+      kotlin.srcDirs("src/test/java", "../AI/tests", "../AI/benchmarks")
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true

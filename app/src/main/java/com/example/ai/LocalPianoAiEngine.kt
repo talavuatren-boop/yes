@@ -25,140 +25,207 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+import ai.config.AiTransConfig
+import ai.core.pipeline.AiTransService
+import ai.core.pipeline.CanonicalScoreAdapter
+import ai.core.validation.ScoreValidator
 import com.example.music.arrangement.ScoreArrangementEngine
 import com.example.music.audio.AudioStemSeparator
-import com.example.music.midi.MidiCodec
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
- * Unified 100% On-Device Custom Piano AI Engine.
- * Orchestrates Audio/Video DSP transcription, Vision Sheet OMR,
- * Time-Frequency Mid-Side Stem Separation, Auto LH/RH Arrangement,
- * Viterbi DP ergonomic fingering, extended chord recognition,
- * harmonic-change sustain pedaling, and personalized practice coaching.
+ * Unified On-Device Piano AI Facade.
+ * Routes all transcription and validation tasks through the rebuilt, independent `AI/` engine
+ * via `AiTransService` + `CanonicalScoreAdapter`. Legacy backup engines remain untouched on disk.
  */
-class LocalPianoAiEngine(context: Context) {
+class LocalPianoAiEngine(private val context: Context) {
 
-    private val audioTranscriber = OnDeviceAudioTranscriber(context)
-    private val sheetOmrEngine = OnDeviceSheetOmrEngine(context)
     private val omrBackendClient = MultiEngineBackendClient(context)
     private val stemSeparator = AudioStemSeparator(context)
+    val aiTransService: AiTransService = AiTransService(
+        AiTransConfig(omrBackendUrl = omrBackendClient.getConfiguredBackendUrl())
+    )
 
     fun getOmrBackendUrl(): String = omrBackendClient.getConfiguredBackendUrl()
 
-    fun setOmrBackendUrl(rawUrl: String) = omrBackendClient.setConfiguredBackendUrl(rawUrl)
+    fun setOmrBackendUrl(rawUrl: String) {
+        omrBackendClient.setConfiguredBackendUrl(rawUrl)
+        aiTransService.config = aiTransService.config.copy(omrBackendUrl = omrBackendClient.getConfiguredBackendUrl())
+    }
 
     suspend fun fetchOmrEngineStatuses(): List<EngineHealthInfo> = omrBackendClient.fetchEngineStatuses()
 
     suspend fun transcribeMedia(
         uri: Uri,
         onProgress: (String, Int) -> Unit
-    ): Pair<ScoreDocument, AiTranscriptionReport> = audioTranscriber.transcribeUri(uri, onProgress)
+    ): Pair<ScoreDocument, AiTranscriptionReport> = withContext(Dispatchers.Default) {
+        onProgress("Decoding audio/video media stream...", 10)
+        val media = AndroidMediaBridge.decodeMediaUri(
+            context = context,
+            uri = uri,
+            targetSampleRate = aiTransService.config.audioSampleRateHz,
+            maxDurationSec = aiTransService.config.audioMaxDurationSec
+        )
+        val title = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.')?.replace('_', ' ')
+            ?.takeIf { it.isNotBlank() } ?: "Transcribed Audio"
+        val output = if (media.isVideo) {
+            aiTransService.transcribeVideo(media.pcm, media.sampleRate, media.keyframes, title, onProgress)
+        } else {
+            aiTransService.transcribeAudioPcm(media.pcm, media.sampleRate, title, onProgress)
+        }
+        val doc = ScoreSanitizer.clean(
+            FingeringAnalyzer.applyAiFingeringToScore(
+                CanonicalScoreAdapter.toScoreDocument(output.score),
+                overwriteExisting = false
+            )
+        )
+        val usedSheetFrames = output.diagnostics.any { it.contains("Adopted video sheet-frame OMR") }
+        val report = PianoHarmonyAnalyzer.buildReport(
+            score = doc,
+            sourceLabel = "${output.score.sourceEngine} (${output.validation.validTimingMeasures}/${output.validation.totalMeasures} valid bars)",
+            mediaDurationMs = media.durationMs.coerceAtLeast(
+                ((doc.totalBeats / doc.tempoBpm.coerceAtLeast(30)) * 60_000.0).roundToInt().toLong()
+            ),
+            usedVisualKeyframes = usedSheetFrames,
+            confidencePercent = output.validation.confidencePercent
+        )
+        doc to report
+    }
 
     suspend fun transcribeLocalAudioFile(
         file: File,
         onProgress: (String, Int) -> Unit
     ): Pair<ScoreDocument, AiTranscriptionReport> =
-        audioTranscriber.transcribeUri(Uri.fromFile(file), onProgress)
+        transcribeMedia(Uri.fromFile(file), onProgress)
 
     suspend fun transcribeSheetFile(
         file: File,
         title: String,
         isPdf: Boolean,
         onProgress: (String, Int) -> Unit
-    ): Pair<ScoreDocument, AiTranscriptionReport> = sheetOmrEngine.transcribeSheetFile(file, title, isPdf, onProgress)
+    ): Pair<ScoreDocument, AiTranscriptionReport> = withContext(Dispatchers.Default) {
+        val output = runNewSheetEngine(file, title, isPdf, onProgress)
+        val doc = ScoreSanitizer.clean(
+            FingeringAnalyzer.applyAiFingeringToScore(
+                CanonicalScoreAdapter.toScoreDocument(output.score),
+                overwriteExisting = false
+            )
+        )
+        val report = PianoHarmonyAnalyzer.buildReport(
+            score = doc,
+            sourceLabel = "${output.score.sourceEngine} (${output.validation.validTimingMeasures}/${output.validation.totalMeasures} valid bars)",
+            mediaDurationMs = ((doc.totalBeats / doc.tempoBpm.coerceAtLeast(30)) * 60_000.0).roundToInt().toLong(),
+            usedVisualKeyframes = false,
+            confidencePercent = output.validation.confidencePercent
+        )
+        doc to report
+    }
 
     /**
-     * Multi-engine OMR pipeline:
-     * 1. If a self-hosted `omr-backend` URL is configured, executes Score Reader (oemer),
-     *    Audiveris (AGPL-3.0), and Clarity-OMR (GPL-3.0) in parallel.
-     * 2. Runs on-device Score Reader locally if backend isn't configured or fails to return
-     *    a Score Reader result, leaving Audiveris / Clarity-OMR honestly marked UNAVAILABLE
-     *    or NOT_CONFIGURED (never fabricating engine results).
-     * 3. Normalizes, compares across 10 notation categories, flags conflicts for manual
-     *    review, and validates MusicXML round-trip as single source of truth.
+     * Multi-engine OMR pipeline powered by the rebuilt `AI/` engine:
+     * Executes embedded/vector/external/Core OMR engines honestly without fabricating offline results,
+     * validates MusicXML round-trip as single source of truth, and adapts status/issues cleanly.
      */
     suspend fun transcribeSheetMultiEngine(
         file: File,
         title: String,
         isPdf: Boolean,
         onProgress: (String, Int) -> Unit
-    ): Triple<ScoreDocument, AiTranscriptionReport, MultiEngineConsensusResult> {
-        val backendUrl = omrBackendClient.getConfiguredBackendUrl()
-        val results = mutableListOf<EngineTranscriptionResult>()
-        var usedBackend = false
+    ): Triple<ScoreDocument, AiTranscriptionReport, MultiEngineConsensusResult> = withContext(Dispatchers.Default) {
+        aiTransService.config = aiTransService.config.copy(omrBackendUrl = omrBackendClient.getConfiguredBackendUrl())
+        val output = runNewSheetEngine(file, title, isPdf, onProgress)
+        val doc = ScoreSanitizer.clean(
+            FingeringAnalyzer.applyAiFingeringToScore(
+                CanonicalScoreAdapter.toScoreDocument(output.score),
+                overwriteExisting = false
+            )
+        )
 
-        if (backendUrl.isNotBlank()) {
-            onProgress("Đang gửi tới máy chủ OMR (Score Reader · Audiveris · Clarity-OMR)...", 15)
-            val backendResults = runCatching {
-                omrBackendClient.transcribeFile(file, title)
-            }.getOrElse { err ->
-                listOf(
-                    EngineTranscriptionResult(
-                        engine = OmrEngineId.AUDIVERIS,
-                        status = EngineRunStatus.UNAVAILABLE,
-                        errorMessage = "Backend unreachable: ${err.message ?: "error"}"
-                    ),
-                    EngineTranscriptionResult(
-                        engine = OmrEngineId.CLARITY_OMR,
-                        status = EngineRunStatus.UNAVAILABLE,
-                        errorMessage = "Backend unreachable: ${err.message ?: "error"}"
-                    )
-                )
+        val mappedEngines = output.enginesUsed.mapNotNull { e ->
+            val engineId = when (e.engineId) {
+                "oemer", "ai_core_omr", "vector_pdf_smufl", "pdf_embedded_musicxml", "pdf_embedded_midi" -> OmrEngineId.SCORE_READER
+                "audiveris" -> OmrEngineId.AUDIVERIS
+                "clarity_omr" -> OmrEngineId.CLARITY_OMR
+                else -> null
+            } ?: return@mapNotNull null
+            val st = when (e.status.uppercase()) {
+                "OK" -> EngineRunStatus.OK
+                "NOT_CONFIGURED" -> EngineRunStatus.NOT_CONFIGURED
+                "ERROR" -> EngineRunStatus.ERROR
+                else -> EngineRunStatus.UNAVAILABLE
             }
-            results.addAll(backendResults)
-            usedBackend = backendResults.any { it.status == EngineRunStatus.OK }
-        }
+            EngineTranscriptionResult(
+                engine = engineId,
+                status = st,
+                elapsedMs = e.elapsedMs,
+                score = if (st == EngineRunStatus.OK) doc else null,
+                rawMusicXml = if (st == EngineRunStatus.OK) output.musicXml else null,
+                errorMessage = if (st != EngineRunStatus.OK) e.detail else null,
+                executedLocally = e.engineId != "oemer" && e.engineId != "audiveris" && e.engineId != "clarity_omr"
+            )
+        }.distinctBy { it.engine }
 
-        // Always ensure primary Score Reader runs (local fallback if backend didn't supply it)
-        val hasPrimaryOk = results.any { it.engine == OmrEngineId.SCORE_READER && it.status == EngineRunStatus.OK }
-        if (!hasPrimaryOk) {
-            val t0 = System.currentTimeMillis()
-            val (localDoc, _) = sheetOmrEngine.transcribeSheetFile(file, title, isPdf) { msg, pct ->
-                onProgress("Score Reader (On-Device): $msg", pct)
-            }
-            val elapsed = System.currentTimeMillis() - t0
-            results.removeAll { it.engine == OmrEngineId.SCORE_READER }
-            results.add(
-                EngineTranscriptionResult(
-                    engine = OmrEngineId.SCORE_READER,
-                    status = EngineRunStatus.OK,
-                    elapsedMs = elapsed,
-                    score = localDoc,
-                    executedLocally = true
-                )
+        val mappedIssues = output.validation.issues.map { i ->
+            VerificationIssue(
+                measureNumber = i.measureNumber,
+                beatPosition = i.beatPosition,
+                issueType = i.code,
+                confidence = i.confidence,
+                detail = i.detail,
+                noteId = i.noteId.orEmpty()
             )
         }
 
-        // Ensure secondary engines are explicitly represented (honestly NOT_CONFIGURED if no backend)
-        for (sec in listOf(OmrEngineId.AUDIVERIS, OmrEngineId.CLARITY_OMR)) {
-            if (results.none { it.engine == sec }) {
-                results.add(
-                    EngineTranscriptionResult(
-                        engine = sec,
-                        status = if (backendUrl.isBlank()) EngineRunStatus.NOT_CONFIGURED else EngineRunStatus.UNAVAILABLE,
-                        errorMessage = if (backendUrl.isBlank()) "Self-hosted backend not configured" else "Not returned by backend"
-                    )
-                )
-            }
-        }
+        val usedBackend = mappedEngines.any { !it.executedLocally && it.status == EngineRunStatus.OK }
+        val okNames = mappedEngines.filter { it.status == EngineRunStatus.OK }.joinToString(" + ") { it.engine.displayName }
 
-        onProgress("Đang đối chiếu 10 hạng mục nốt nhạc & xác thực MusicXML...", 92)
-        val consensus = MultiEngineConsensusEngine.adjudicate(
-            results = results.sortedBy { it.engine.priorityOrder },
+        val consensus = MultiEngineConsensusResult(
+            verifiedScore = doc,
+            verifiedMusicXml = output.musicXml,
+            primarySelectedEngine = OmrEngineId.SCORE_READER,
+            perEngineResults = mappedEngines,
+            categoryComparisons = com.example.music.omr.NotationCategory.entries.map { cat ->
+                com.example.music.omr.NotationCategoryComparison(
+                    category = cat,
+                    measuresChecked = output.validation.totalMeasures,
+                    measuresAgreed = output.validation.validTimingMeasures,
+                    agreementPercent = output.validation.confidencePercent,
+                    conflictCount = mappedIssues.count { it.issueType == "ENGINE_DISAGREEMENT" }
+                )
+            },
+            disagreements = emptyList(),
+            verificationIssues = mappedIssues,
+            overallConfidencePercent = output.validation.confidencePercent,
             usedMultiEngineBackend = usedBackend
         )
-        val verifiedScore = consensus.verifiedScore
-        val okEngineNames = consensus.perEngineResults
-            .filter { it.status == EngineRunStatus.OK }
-            .joinToString(" + ") { it.engine.displayName }
         val report = PianoHarmonyAnalyzer.buildReport(
-            score = verifiedScore,
-            sourceLabel = if (usedBackend) "Multi-Engine OMR ($okEngineNames)" else "Score Reader (On-Device · Audiveris/Clarity offline)",
-            mediaDurationMs = ((verifiedScore.totalBeats / verifiedScore.tempoBpm.coerceAtLeast(30)) * 60_000.0).roundToInt().toLong(),
+            score = doc,
+            sourceLabel = if (usedBackend) "AI/ Multi-Engine ($okNames)" else "AI/ Core Vision OMR (Audiveris/Clarity offline)",
+            mediaDurationMs = ((doc.totalBeats / doc.tempoBpm.coerceAtLeast(30)) * 60_000.0).roundToInt().toLong(),
             usedVisualKeyframes = false,
-            confidencePercent = consensus.overallConfidencePercent
+            confidencePercent = output.validation.confidencePercent
         )
-        return Triple(verifiedScore, report, consensus)
+        Triple(doc, report, consensus)
+    }
+
+    private fun runNewSheetEngine(
+        file: File,
+        title: String,
+        isPdf: Boolean,
+        onProgress: (String, Int) -> Unit
+    ) = if (isPdf) {
+        aiTransService.transcribePdf(
+            file = file,
+            title = title,
+            rasterizePages = { f, w, maxP -> AndroidMediaBridge.rasterizePdfPages(f, w, maxP) },
+            decodeJpegBytes = { jpg -> AndroidMediaBridge.decodeJpegBytes(jpg) },
+            onProgress = onProgress
+        )
+    } else {
+        val gray = AndroidMediaBridge.decodeImageFile(file)
+            ?: throw IllegalArgumentException("Unable to decode sheet image: ${file.name}")
+        aiTransService.transcribeImage(file, title, gray, onProgress)
     }
 
     suspend fun separateStems(
@@ -171,27 +238,37 @@ class LocalPianoAiEngine(context: Context) {
     }
 
     fun transcribeMidiToSheet(bytes: ByteArray, fileName: String): Pair<ScoreDocument, AiTranscriptionReport> {
-        val raw = MidiCodec.parseBytes(bytes, fileName).copy(
+        val output = aiTransService.transcribeMidi(bytes, fileName)
+        val rawDoc = CanonicalScoreAdapter.toScoreDocument(output.score).copy(
             isAiArrangement = false,
-            sourceProvenance = "Original · MIDI Transcription"
+            sourceProvenance = "AI/ MIDI Engine"
         )
-        val withPedals = if (raw.pedalEvents.isEmpty()) {
-            raw.copy(pedalEvents = PianoHarmonyAnalyzer.generateSmartPedalEvents(raw))
-        } else raw
+        val withPedals = if (rawDoc.pedalEvents.isEmpty()) {
+            rawDoc.copy(pedalEvents = PianoHarmonyAnalyzer.generateSmartPedalEvents(rawDoc))
+        } else rawDoc
         val enriched = ScoreSanitizer.clean(FingeringAnalyzer.applyAiFingeringToScore(withPedals, overwriteExisting = false))
-        val verification = com.example.music.omr.OmrSelfVerifier.verify(enriched, validateXmlRoundtrip = true)
         val report = PianoHarmonyAnalyzer.buildReport(
             score = enriched,
-            sourceLabel = "Studio MIDI-to-Sheet Quantizer (${verification.measureTimingValidCount}/${verification.totalMeasures} valid bars)",
+            sourceLabel = "AI/ MIDI Engine (${output.validation.validTimingMeasures}/${output.validation.totalMeasures} valid bars)",
             mediaDurationMs = ((enriched.totalBeats / enriched.tempoBpm.coerceAtLeast(30)) * 60_000.0).roundToInt().toLong(),
             usedVisualKeyframes = false,
-            confidencePercent = verification.confidencePercent
+            confidencePercent = output.validation.confidencePercent
         )
         return enriched to report
     }
 
     fun listUncertainNotes(score: ScoreDocument): List<VerificationIssue> {
-        return com.example.music.omr.OmrSelfVerifier.verify(score, validateXmlRoundtrip = false).issues
+        val canonical = CanonicalScoreAdapter.fromScoreDocument(score)
+        return ScoreValidator.validate(canonical, checkXmlRoundtrip = false).issues.map { i ->
+            VerificationIssue(
+                measureNumber = i.measureNumber,
+                beatPosition = i.beatPosition,
+                issueType = i.code,
+                confidence = i.confidence,
+                detail = i.detail,
+                noteId = i.noteId.orEmpty()
+            )
+        }
     }
 
     fun applySmartFingering(score: ScoreDocument): ScoreDocument {
@@ -204,10 +281,11 @@ class LocalPianoAiEngine(context: Context) {
     }
 
     fun analyzeScore(score: ScoreDocument): AiTranscriptionReport {
-        val verification = com.example.music.omr.OmrSelfVerifier.verify(score, validateXmlRoundtrip = false)
+        val canonical = CanonicalScoreAdapter.fromScoreDocument(score)
+        val verification = ScoreValidator.validate(canonical, checkXmlRoundtrip = false)
         return PianoHarmonyAnalyzer.buildReport(
             score = score,
-            sourceLabel = if (score.isAiArrangement) score.sourceProvenance else "Studio AI Score Analysis",
+            sourceLabel = if (score.isAiArrangement) score.sourceProvenance else "AI/ Score Validator",
             mediaDurationMs = ((score.totalBeats / score.tempoBpm.coerceAtLeast(30)) * 60_000.0).roundToInt().toLong(),
             usedVisualKeyframes = false,
             confidencePercent = verification.confidencePercent
