@@ -25,6 +25,8 @@ import kotlin.math.*
 
 import android.media.MediaMetadataRetriever
 import android.graphics.Bitmap
+import com.example.music.omr.OmrSelfVerifier
+import com.example.music.omr.SheetOmrAnalyzer
 
 /**
  * 100% On-Device Audio & Video -> Piano Grand Staff AI Transcriber.
@@ -52,30 +54,83 @@ class OnDeviceAudioTranscriber(private val context: Context) {
             throw IllegalArgumentException("Audio is too short or contains no valid audio samples.")
         }
 
-        val visualFlux = if (decoded.hasVideoTrack) {
-            onProgress("Analyzing video frames for key & note transients...", 26)
+        val videoAnalysis = if (decoded.hasVideoTrack) {
+            onProgress("Analyzing video frames for sheet music & key transients...", 26)
             withContext(Dispatchers.IO) {
                 analyzeVideoFrames(uri, decoded.durationMs)
             }
-        } else emptyList()
+        } else VideoFrameAnalysis()
 
         coroutineContext.ensureActive()
         onProgress("Analyzing polyphonic spectrum (8192-pt FFT)...", 44)
 
-        val result = PolyphonicAudioAnalyzer.transcribePcm(
+        val audioResult = PolyphonicAudioAnalyzer.transcribePcm(
             samples = decoded.samples,
             sampleRate = decoded.sampleRate,
             title = fileName,
             durationMs = decoded.durationMs,
-            visualFrameFlux = visualFlux,
-            usedVisualKeyframes = visualFlux.isNotEmpty(),
+            visualFrameFlux = videoAnalysis.keybedFlux,
+            usedVisualKeyframes = videoAnalysis.keybedFlux.isNotEmpty(),
             onStage = { stage, pct -> onProgress(stage, pct) }
         )
+
+        // If clear visible sheet-music frames were found in the video, optionally analyze them via Sheet OMR
+        // and adopt only if they yield a strictly cleaner, valid multi-measure transcription.
+        val finalResult = if (videoAnalysis.sheetFrameLuma != null && videoAnalysis.sheetFrameWidth > 0 && videoAnalysis.sheetFrameHeight > 0) {
+            onProgress("Visible sheet music detected in video — cross-checking frame OMR...", 94)
+            runCatching {
+                val rawMeasures = SheetOmrAnalyzer.analyzeLumaPage(
+                    lumaBytes = videoAnalysis.sheetFrameLuma,
+                    width = videoAnalysis.sheetFrameWidth,
+                    height = videoAnalysis.sheetFrameHeight,
+                    enableDeskew = true,
+                    pageIndex = 0
+                )
+                val sheetNoteCount = rawMeasures.sumOf { it.notes.size }
+                if (rawMeasures.isNotEmpty() && sheetNoteCount >= 4) {
+                    val (sheetDoc, sheetReport) = SheetOmrAnalyzer.buildScoreDocument(
+                        rawMeasures = rawMeasures,
+                        title = fileName,
+                        sourceLabel = "Video Sheet-Frame OMR (${videoAnalysis.detectedSheetFrames} sheet frame(s) detected)",
+                        pageCount = 1
+                    )
+                    val sheetVerify = OmrSelfVerifier.verify(sheetDoc, validateXmlRoundtrip = true)
+                    val audioVerify = OmrSelfVerifier.verify(audioResult.first, validateXmlRoundtrip = false)
+                    if (sheetVerify.confidencePercent >= audioVerify.confidencePercent + 6 &&
+                        sheetVerify.measureTimingValidCount > 0 &&
+                        sheetDoc.measures.size >= 2
+                    ) {
+                        sheetDoc.copy(sourceProvenance = "Original · Video Sheet Frame OMR") to
+                            sheetReport.copy(
+                                usedVisualKeyframes = true,
+                                mediaDurationMs = decoded.durationMs,
+                                confidencePercent = sheetVerify.confidencePercent
+                            )
+                    } else {
+                        val updatedReport = audioResult.second.copy(
+                            sourceLabel = "${audioResult.second.sourceLabel} · ${videoAnalysis.detectedSheetFrames} sheet frame(s) checked"
+                        )
+                        audioResult.first to updatedReport
+                    }
+                } else audioResult
+            }.getOrDefault(audioResult)
+        } else {
+            audioResult
+        }
+
         onProgress("Complete!", 100)
-        result
+        finalResult
     }
 
-    private fun analyzeVideoFrames(uri: Uri, durationMs: Long): List<Pair<Double, Float>> {
+    private data class VideoFrameAnalysis(
+        val keybedFlux: List<Pair<Double, Float>> = emptyList(),
+        val detectedSheetFrames: Int = 0,
+        val sheetFrameLuma: ByteArray? = null,
+        val sheetFrameWidth: Int = 0,
+        val sheetFrameHeight: Int = 0
+    )
+
+    private fun analyzeVideoFrames(uri: Uri, durationMs: Long): VideoFrameAnalysis {
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(context, uri)
@@ -83,7 +138,13 @@ class OnDeviceAudioTranscriber(private val context: Context) {
             val stepMs = max(250L, effectiveMs / 40L)
             val fluxList = ArrayList<Pair<Double, Float>>()
             var prevLuma: IntArray? = null
+            var sheetFrameCount = 0
+            var bestSheetScore = 0.0
+            var bestSheetLuma: ByteArray? = null
+            var bestSheetW = 0
+            var bestSheetH = 0
             var tMs = 0L
+            var sampleIdx = 0
             while (tMs <= effectiveMs) {
                 val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                     retriever.getScaledFrameAtTime(
@@ -102,17 +163,61 @@ class OnDeviceAudioTranscriber(private val context: Context) {
                     val cur = IntArray(w * h)
                     bmp.getPixels(cur, 0, w, 0, 0, w, h)
                     bmp.recycle()
+
+                    val fullLuma = ByteArray(w * h)
+                    for (i in cur.indices) {
+                        val c = cur[i]
+                        val r = (c ushr 16) and 0xFF
+                        val g = (c ushr 8) and 0xFF
+                        val b = c and 0xFF
+                        fullLuma[i] = ((r * 77 + g * 150 + b * 29) ushr 8).toByte()
+                    }
+
+                    // Check every 4th keyframe for visible sheet-music horizontal 5-line staves on bright page background
+                    if (sampleIdx % 4 == 0) {
+                        val sheetScore = VideoSheetFrameDetector.scoreSheetLikelihood(fullLuma, w, h)
+                        if (sheetScore >= 0.58) {
+                            sheetFrameCount++
+                            if (sheetScore > bestSheetScore) {
+                                bestSheetScore = sheetScore
+                                // Fetch higher-res frame only when a promising sheet frame is found
+                                val hiBmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                                    retriever.getScaledFrameAtTime(
+                                        tMs * 1000L,
+                                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                                        1280,
+                                        720
+                                    )
+                                } else null
+                                if (hiBmp != null) {
+                                    val hw = hiBmp.width
+                                    val hh = hiBmp.height
+                                    val hPix = IntArray(hw * hh)
+                                    hiBmp.getPixels(hPix, 0, hw, 0, 0, hw, hh)
+                                    hiBmp.recycle()
+                                    val hLuma = ByteArray(hw * hh)
+                                    for (i in hPix.indices) {
+                                        val c = hPix[i]
+                                        val r = (c ushr 16) and 0xFF
+                                        val g = (c ushr 8) and 0xFF
+                                        val b = c and 0xFF
+                                        hLuma[i] = ((r * 77 + g * 150 + b * 29) ushr 8).toByte()
+                                    }
+                                    bestSheetLuma = hLuma
+                                    bestSheetW = hw
+                                    bestSheetH = hh
+                                }
+                            }
+                        }
+                    }
+
                     val yStart = (h * 0.42f).toInt().coerceIn(0, h - 1)
                     val curLuma = IntArray((h - yStart) * w)
                     var idx = 0
                     for (y in yStart until h) {
                         val rowOff = y * w
                         for (x in 0 until w) {
-                            val c = cur[rowOff + x]
-                            val r = (c ushr 16) and 0xFF
-                            val g = (c ushr 8) and 0xFF
-                            val b = c and 0xFF
-                            curLuma[idx++] = (r * 77 + g * 150 + b * 29) ushr 8
+                            curLuma[idx++] = fullLuma[rowOff + x].toInt() and 0xFF
                         }
                     }
                     val prev = prevLuma
@@ -132,10 +237,17 @@ class OnDeviceAudioTranscriber(private val context: Context) {
                     prevLuma = curLuma
                 }
                 tMs += stepMs
+                sampleIdx++
             }
-            fluxList
+            VideoFrameAnalysis(
+                keybedFlux = fluxList,
+                detectedSheetFrames = sheetFrameCount,
+                sheetFrameLuma = bestSheetLuma,
+                sheetFrameWidth = bestSheetW,
+                sheetFrameHeight = bestSheetH
+            )
         } catch (_: Throwable) {
-            emptyList()
+            VideoFrameAnalysis()
         } finally {
             runCatching { retriever.release() }
         }
@@ -400,6 +512,72 @@ class OnDeviceAudioTranscriber(private val context: Context) {
     }
 }
 
+/**
+ * Fast, pure-JVM detector estimating whether a video frame displays bright sheet music
+ * with horizontal, evenly-spaced staff-line bands (vs dark keyboard visualizers or camera scenes).
+ */
+object VideoSheetFrameDetector {
+    fun scoreSheetLikelihood(luma: ByteArray, width: Int, height: Int): Double {
+        if (width < 40 || height < 24 || luma.size < width * height) return 0.0
+        var brightPixels = 0
+        var total = 0
+        val rowDarkFrac = FloatArray(height)
+        for (y in 0 until height) {
+            val off = y * width
+            var dark = 0
+            for (x in 0 until width) {
+                val v = luma[off + x].toInt() and 0xFF
+                if (v >= 185) brightPixels++
+                if (v <= 115) dark++
+                total++
+            }
+            rowDarkFrac[y] = dark.toFloat() / width
+        }
+        val brightRatio = brightPixels.toDouble() / total.coerceAtLeast(1)
+        if (brightRatio < 0.45) return (brightRatio * 0.4).coerceIn(0.0, 0.3)
+
+        // Detect horizontal dark rows corresponding to staff lines (high dark fraction relative to neighbors)
+        val lineRows = mutableListOf<Int>()
+        for (y in 1 until height - 1) {
+            val cur = rowDarkFrac[y]
+            if (cur >= 0.28f && cur >= rowDarkFrac[y - 1] * 1.10f && cur >= rowDarkFrac[y + 1] * 1.10f) {
+                lineRows.add(y)
+            } else if (cur >= 0.42f && (lineRows.isEmpty() || y - lineRows.last() >= 2)) {
+                lineRows.add(y)
+            }
+        }
+        // Check for at least one evenly-spaced 4+ line staff group
+        var bestEvenRun = 0
+        if (lineRows.size >= 4) {
+            for (i in 0 until lineRows.size - 3) {
+                val gaps = (0..2).map { k -> lineRows[i + k + 1] - lineRows[i + k] }
+                val minG = gaps.minOrNull() ?: 0
+                val maxG = gaps.maxOrNull() ?: 0
+                if (minG >= 2 && maxG - minG <= max(2, minG / 2)) {
+                    var run = 4
+                    var j = i + 3
+                    while (j + 1 < lineRows.size) {
+                        val nextGap = lineRows[j + 1] - lineRows[j]
+                        if (abs(nextGap - minG) <= max(2, minG / 2)) {
+                            run++
+                            j++
+                        } else break
+                    }
+                    if (run > bestEvenRun) bestEvenRun = run
+                }
+            }
+        }
+        val brightScore = ((brightRatio - 0.45) / 0.45).coerceIn(0.0, 1.0)
+        val staffScore = when {
+            bestEvenRun >= 5 -> 1.0
+            bestEvenRun == 4 -> 0.72
+            lineRows.size >= 8 -> 0.40
+            else -> 0.0
+        }
+        return (brightScore * 0.35 + staffScore * 0.65).coerceIn(0.0, 1.0)
+    }
+}
+
 data class DetectedAudioNote(
     val midi: Int,
     val startSec: Double,
@@ -468,6 +646,8 @@ object PolyphonicAudioAnalyzer {
         // Frequency-bin bounds matching piano pitch range for spectral median / tonal purity estimation
         val minPianoBin = max(1, (440.0 * 2.0.pow((MIN_MIDI - 69) / 12.0) / freqPerBin).toInt())
         val maxPianoBin = min(halfBins - 2, (440.0 * 2.0.pow((MAX_MIDI + 12 - 69) / 12.0) / freqPerBin).toInt())
+        var highNoiseFrames = 0
+        var activeTonalFrames = 0
 
         for (frameIdx in 0 until totalFrames) {
             val startSample = frameIdx * HOP_SIZE
@@ -510,14 +690,19 @@ object PolyphonicAudioAnalyzer {
             sampleMags.sort()
             val frameNoiseMedian = sampleMags[sampleMags.size / 2].coerceAtLeast(0.01f)
             // Tonal purity gate: broadband noise (applause, speech hiss, wind) has low peak-to-median ratio
-            if (maxBandMag < frameNoiseMedian * 4.2f) continue
+            if (maxBandMag < frameNoiseMedian * 4.2f) {
+                highNoiseFrames++
+                continue
+            }
+            activeTonalFrames++
+            val broadbandElevated = maxBandMag < frameNoiseMedian * 8.0f
 
-            // Iterative harmonic comb peeling with parabolic peak check
+            // Iterative harmonic comb peeling with frequency-locked parabolic peak check
             val residual = mag.copyOf()
             val frameEnergy = residual.sum()
             if (frameEnergy > 2.0f) {
-                val minFundAmp = max(0.14f, frameNoiseMedian * 3.8f)
-                val minBestScore = max(1.8f, frameNoiseMedian * 9.5f)
+                val minFundAmp = max(0.14f, frameNoiseMedian * (if (broadbandElevated) 4.6f else 3.8f))
+                val minBestScore = max(1.8f, frameNoiseMedian * (if (broadbandElevated) 11.0f else 9.5f))
                 for (poly in 0 until MAX_POLYPHONY) {
                     var bestMidi = -1
                     var bestScore = 0f
@@ -526,9 +711,19 @@ object PolyphonicAudioAnalyzer {
                         val f0 = 440.0 * 2.0.pow((midi - 69) / 12.0)
                         val fundBin = f0 / freqPerBin
                         if (fundBin >= halfBins - 3) continue
+                        val prevF0 = 440.0 * 2.0.pow((midi - 70) / 12.0)
+                        val semiSpacingBins = ((f0 - prevF0) / freqPerBin).coerceAtLeast(0.55)
+                        // Prevent wide bass search windows from latching onto adjacent semitones
+                        val bassRadius = min(0.95, semiSpacingBins * 0.44).coerceAtLeast(0.45)
 
-                        val fundAmp = sampleLocalPeak(residual, fundBin, searchRadius = if (midi < 48) 1.1 else 0.75)
+                        val (fundAmp, peakBin) = sampleLocalPeakWithBin(
+                            residual,
+                            fundBin,
+                            searchRadius = if (midi < 48) bassRadius else 0.72
+                        )
                         if (fundAmp < minFundAmp) continue
+                        // Verify parabolic peak sits genuinely close to candidate MIDI pitch
+                        if (midi >= 36 && abs(peakBin - fundBin) > semiSpacingBins * 0.48) continue
 
                         var combScore = fundAmp * 1.15f
                         var maxPartial = fundAmp
@@ -545,7 +740,7 @@ object PolyphonicAudioAnalyzer {
                             combScore += weight * min(hAmp, fundAmp * 2.2f)
                         }
                         // Prevent a loud higher note alone from matching a weak noise bump at f0/2 or f0/3
-                        val minFundRatio = if (midi < 50) 0.12f else 0.20f
+                        val minFundRatio = if (midi < 50) 0.14f else 0.22f
                         if (fundAmp < maxPartial * minFundRatio) continue
 
                         if (combScore > bestScore) {
@@ -555,10 +750,12 @@ object PolyphonicAudioAnalyzer {
                     }
 
                     if (bestMidi < 0 || bestScore < minBestScore) break
-                    pitchGrid[frameIdx][bestMidi] = bestScore
-
                     val f0 = 440.0 * 2.0.pow((bestMidi - 69) / 12.0)
                     val detectedFundAmp = sampleLocalPeak(residual, f0 / freqPerBin, searchRadius = 0.85)
+                    // Store fundamental-weighted strength (not inflated harmonic sum) so bass roots don't eclipse real treble chord tones.
+                    val storedStrength = detectedFundAmp + (bestScore - detectedFundAmp * 1.15f).coerceAtLeast(0f) * 0.42f
+                    pitchGrid[frameIdx][bestMidi] = max(pitchGrid[frameIdx][bestMidi], storedStrength)
+
                     val inharmB = if (bestMidi < 48) 0.00012 else 0.00035
                     for (h in 1..8) {
                         val exactHBin = (f0 * h * sqrt(1.0 + inharmB * h * h)) / freqPerBin
@@ -568,8 +765,8 @@ object PolyphonicAudioAnalyzer {
                         val maxPeel = if (h == 1) {
                             detectedFundAmp * 1.18f
                         } else {
-                            // Peel up to 88% of expected harmonic envelope (leaves genuine loud chord octaves intact)
-                            detectedFundAmp * (0.88f / h.toFloat().pow(0.75f))
+                            // Peel up to 74% of expected harmonic envelope so genuine loud octaves/fifths in chords survive cleanly
+                            detectedFundAmp * (0.74f / h.toFloat().pow(0.85f))
                         }
                         for (b in max(1, centerBin - radius)..min(halfBins - 1, centerBin + radius)) {
                             val dist = abs(b - exactHBin).toFloat()
@@ -612,9 +809,10 @@ object PolyphonicAudioAnalyzer {
             throw IllegalStateException("No clear piano pitches detected in this audio.")
         }
 
-        val estimatedBpm = estimateTempoBpm(frameFlux, sampleRate)
+        val estimatedBpm = estimateTempoBpm(frameFlux, sampleRate, rawNotes)
         val timeSig = estimateTimeSignature(frameFlux, sampleRate, estimatedBpm)
         val keySig = estimateKeySignature(rawNotes)
+        val heavyNoise = highNoiseFrames > activeTonalFrames && activeTonalFrames > 0
 
         onStage("Separating RH/LH hands, harmony & fingerings...", 88)
         return buildScoreDocument(
@@ -624,7 +822,8 @@ object PolyphonicAudioAnalyzer {
             keySignature = keySig,
             title = title,
             durationMs = durationMs,
-            usedVisualKeyframes = usedVisualKeyframes
+            usedVisualKeyframes = usedVisualKeyframes,
+            noiseGateApplied = heavyNoise
         )
     }
 
@@ -639,7 +838,10 @@ object PolyphonicAudioAnalyzer {
         return FloatArray(samples.size) { i -> samples[i] * scale }
     }
 
-    private fun sampleLocalPeak(mag: FloatArray, exactBin: Double, searchRadius: Double): Float {
+    private fun sampleLocalPeak(mag: FloatArray, exactBin: Double, searchRadius: Double): Float =
+        sampleLocalPeakWithBin(mag, exactBin, searchRadius).first
+
+    private fun sampleLocalPeakWithBin(mag: FloatArray, exactBin: Double, searchRadius: Double): Pair<Float, Double> {
         val lo = max(1, floor(exactBin - searchRadius).toInt())
         val hi = min(mag.size - 2, ceil(exactBin + searchRadius).toInt())
         var best = 0f
@@ -658,10 +860,11 @@ object PolyphonicAudioAnalyzer {
             val denom = (y0 - 2f * y1 + y2)
             if (denom < -1e-6f) {
                 val delta = (0.5f * (y0 - y2) / denom).coerceIn(-0.5f, 0.5f)
-                return (y1 - 0.25f * (y0 - y2) * delta).coerceAtLeast(best)
+                val peakAmp = (y1 - 0.25f * (y0 - y2) * delta).coerceAtLeast(best)
+                return peakAmp to (bestIdx + delta.toDouble())
             }
         }
-        return best
+        return best to bestIdx.toDouble()
     }
 
     private fun segmentNotes(
@@ -679,8 +882,8 @@ object PolyphonicAudioAnalyzer {
         if (allScores.isEmpty()) return emptyList()
         allScores.sort()
         val p75Score = allScores[(allScores.size * 0.75).toInt().coerceIn(0, allScores.lastIndex)]
-        val startThresh = max(2.8f, p75Score * 0.42f)
-        val keepThresh = startThresh * 0.46f
+        val startThresh = max(1.9f, p75Score * 0.36f)
+        val keepThresh = startThresh * 0.28f
 
         val fluxAvg = frameFlux.average().toFloat().coerceAtLeast(1f)
         val out = mutableListOf<DetectedAudioNote>()
@@ -692,8 +895,10 @@ object PolyphonicAudioAnalyzer {
             var silentGap = 0
 
             fun emitNote(startFrame: Int, endFrame: Int, strength: Float) {
-                val startSec = startFrame * frameSec
-                val endSec = endFrame * frameSec
+                // Use Hann-window center time so wide bass/polyphonic windows never bias onsets early.
+                val halfWinSec = (WINDOW_SIZE * 0.5) / sampleRate.toDouble()
+                val startSec = (startFrame * frameSec + halfWinSec).coerceAtLeast(0.0)
+                val endSec = (endFrame * frameSec + halfWinSec).coerceAtLeast(startSec + 0.01)
                 if (endSec - startSec >= 0.085) {
                     val snrRatio = (strength / startThresh).coerceAtLeast(1f)
                     val conf = (0.58f + (snrRatio - 1f) * 0.24f).coerceIn(0.55f, 0.98f)
@@ -712,7 +917,13 @@ object PolyphonicAudioAnalyzer {
 
             for (f in pitchGrid.indices) {
                 val e = pitchGrid[f][midi]
-                val isFluxPeak = frameFlux[f] > fluxAvg * 2.25f && e > prevEnergy * 1.90f && e >= startThresh * 1.10f
+                val winLo = max(0, f - 16)
+                val winHi = min(frameFlux.lastIndex, f + 16)
+                var locSum = 0f
+                for (wf in winLo..winHi) locSum += frameFlux[wf]
+                val localFluxAvg = (locSum / (winHi - winLo + 1).coerceAtLeast(1)).coerceAtLeast(1f)
+                val adaptiveFluxThresh = max(localFluxAvg * 2.05f, fluxAvg * 1.45f)
+                val isFluxPeak = frameFlux[f] > adaptiveFluxThresh && e > prevEnergy * 1.85f && e >= startThresh * 1.10f
 
                 if (activeStart < 0) {
                     if (e >= startThresh) {
@@ -782,11 +993,11 @@ object PolyphonicAudioAnalyzer {
         // 2. Drop blips and noise floor
         val strengths = merged.map { it.peakStrength }.sorted()
         val loud = strengths[(strengths.size * 0.9).toInt().coerceIn(0, strengths.lastIndex)]
-        val minStrength = loud * 0.24f
+        val minStrength = loud * 0.20f
         val strong = merged.filter { it.endSec - it.startSec >= 0.10 && it.peakStrength >= minStrength }
 
         // 3. Filter harmonic overtone (2nd..8th), sub-octave, adjacent-semitone bleed, and buried noise ghosts,
-        // and mark borderline semitone/octave competitors as uncertain instead of silent blind guesses.
+        // without suppressing real RH chord tones (octaves/fifths/thirds) played over a LH bass root.
         val kept = strong.mapNotNull { n ->
             val dur = (n.endSec - n.startSec).coerceAtLeast(0.001)
             var uncertainCompetitor = n.isUncertain
@@ -796,15 +1007,16 @@ object PolyphonicAudioAnalyzer {
                 if (overlap < dur * 0.45) return@any false
                 val diff = n.midi - m.midi
                 val bleed = when (diff) {
-                    -1, 1 -> n.peakStrength < m.peakStrength * 0.44f
-                    12 -> n.peakStrength < m.peakStrength * 0.45f
-                    19, 24 -> n.peakStrength < m.peakStrength * 0.72f
-                    28, 31, 36 -> n.peakStrength < m.peakStrength * 0.58f
-                    -12 -> n.peakStrength < m.peakStrength * 0.52f
-                    -19, -24 -> n.peakStrength < m.peakStrength * 0.42f
-                    else -> n.peakStrength < m.peakStrength * 0.25f
+                    -1, 1 -> n.peakStrength < m.peakStrength * 0.42f
+                    -2, 2 -> dur < 0.24 && n.midi < 55 && n.peakStrength < m.peakStrength * 0.55f
+                    12 -> n.peakStrength < m.peakStrength * 0.22f
+                    19, 24 -> n.peakStrength < m.peakStrength * 0.26f
+                    28, 31, 36 -> n.peakStrength < m.peakStrength * 0.28f
+                    -12 -> n.peakStrength < m.peakStrength * 0.44f
+                    -19, -24 -> n.peakStrength < m.peakStrength * 0.36f
+                    else -> n.peakStrength < m.peakStrength * 0.18f
                 }
-                if (!bleed && (diff == 12 || abs(diff) == 1) && n.peakStrength < m.peakStrength * 0.56f) {
+                if (!bleed && abs(diff) == 1 && n.peakStrength < m.peakStrength * 0.56f) {
                     uncertainCompetitor = true
                 }
                 bleed
@@ -817,14 +1029,32 @@ object PolyphonicAudioAnalyzer {
         return kept.sortedBy { it.startSec }
     }
 
-    private fun estimateTempoBpm(frameFlux: FloatArray, sampleRate: Int): Int {
+    private fun estimateTempoBpm(
+        frameFlux: FloatArray,
+        sampleRate: Int,
+        notes: List<DetectedAudioNote> = emptyList()
+    ): Int {
         if (frameFlux.size < 40) return 100
         val framesPerSec = sampleRate.toDouble() / HOP_SIZE.toDouble()
+        // Collect actual inter-onset intervals (IOIs) to break half/double tempo ambiguity accurately
+        val onsetTimes = notes.map { it.startSec }.sorted()
+        val iois = ArrayList<Double>()
+        for (i in 1 until onsetTimes.size) {
+            val dt = onsetTimes[i] - onsetTimes[i - 1]
+            if (dt in 0.18..1.6) iois.add(dt)
+        }
+
+        val bpmScores = DoubleArray(181)
+        val bpmAcf = DoubleArray(181)
+        val bpmAcf2 = DoubleArray(181)
+        val bpmIoiFit = DoubleArray(181)
         var bestBpm = 100
         var bestScore = -1.0
 
-        for (bpm in 56..172 step 2) {
-            val beatPeriodFrames = (60.0 / bpm) * framesPerSec
+        // Search every 1 BPM in 52..180 (fixes odd-BPM misses like 63, 75, 95, 115, 125 BPM)
+        for (bpm in 52..180) {
+            val beatPeriodSec = 60.0 / bpm
+            val beatPeriodFrames = beatPeriodSec * framesPerSec
             val lag = beatPeriodFrames.roundToInt().coerceIn(4, frameFlux.size / 2)
             var acf = 0.0
             val count = frameFlux.size - lag
@@ -833,11 +1063,47 @@ object PolyphonicAudioAnalyzer {
                 acf += frameFlux[i] * frameFlux[i + lag]
             }
             acf /= count
-            val prior = exp(-0.5 * ((bpm - 104.0) / 40.0).pow(2.0))
-            val score = acf * (0.65 + 0.35 * prior)
+            // Include fractional harmonic lag bonus (2x beat bar confirmation)
+            val lag2 = (beatPeriodFrames * 2.0).roundToInt()
+            val acf2 = if (lag2 in 4 until frameFlux.size - 4) {
+                val c2 = frameFlux.size - lag2
+                var s2 = 0.0
+                for (i in 0 until c2) s2 += frameFlux[i] * frameFlux[i + lag2]
+                s2 / c2
+            } else 0.0
+            // Score alignment between candidate beat period and observed note IOIs
+            val ioiFit = if (iois.isNotEmpty()) {
+                var hits = 0.0
+                for (dt in iois) {
+                    val ratio = dt / beatPeriodSec
+                    val nearest = ratio.roundToInt().coerceAtLeast(1)
+                    val err = abs(ratio - nearest)
+                    if (err <= 0.12) hits += 1.0
+                    else if (abs(ratio * 2.0 - (ratio * 2.0).roundToInt()) <= 0.12) hits += 0.35
+                }
+                hits / iois.size
+            } else 0.5
+            // Perceptual tempo resonance prior centered at ~108 BPM prevents locking onto half-tempo chord-change rates
+            val prior = exp(-0.5 * ((bpm - 108.0) / 36.0).pow(2.0))
+            val score = (acf * 0.65 + acf2 * 0.42) * (0.45 + 0.38 * prior + 0.32 * ioiFit)
+            bpmScores[bpm] = score
+            bpmAcf[bpm] = acf
+            bpmAcf2[bpm] = acf2
+            bpmIoiFit[bpm] = ioiFit
             if (score > bestScore) {
                 bestScore = score
                 bestBpm = bpm
+            }
+        }
+        // Octave disambiguation: when harmonic chords change every 2 beats (e.g. 1.2s -> 50 BPM),
+        // prefer 2*BPM when its 2-beat lag matches the observed harmonic periodicity and note IOIs align cleanly.
+        if (bestBpm < 68 && bestBpm * 2 in 88..150) {
+            val dbl = bestBpm * 2
+            val bestDbl = (dbl - 3..dbl + 3).filter { it in 52..180 }.maxByOrNull { bpmScores[it] } ?: dbl
+            val dblSupported = bpmScores[bestDbl] >= bestScore * 0.58 ||
+                (bpmAcf2[bestDbl] >= bpmAcf[bestBpm] * 0.72 && bpmIoiFit[bestDbl] >= 0.70)
+            if (dblSupported) {
+                bestBpm = bestDbl
             }
         }
         return bestBpm
@@ -993,7 +1259,8 @@ object PolyphonicAudioAnalyzer {
         keySignature: KeySignature,
         title: String,
         durationMs: Long,
-        usedVisualKeyframes: Boolean = false
+        usedVisualKeyframes: Boolean = false,
+        noiseGateApplied: Boolean = false
     ): Pair<ScoreDocument, AiTranscriptionReport> {
         val scoreId = "dsp_${UUID.randomUUID().toString().take(8)}"
         val beatsPerBar = timeSig.measureQuarterBeats
@@ -1001,11 +1268,36 @@ object PolyphonicAudioAnalyzer {
         val preferFlat = keySignature.fifths < 0
         val firstNoteSec = notes.first().startSec
 
+        // Estimate optimal beat origin phase from all note onsets so note 0 edge clamping cannot shift notes 1..N early.
+        val rawFirstBeats = notes.map { (it.startSec - firstNoteSec).coerceAtLeast(0.0) * beatsPerSec }
+        val phaseOffsets = rawFirstBeats.drop(1).map { b -> b - b.roundToInt() }.sorted()
+        val medianPhase = if (phaseOffsets.size >= 3) phaseOffsets[phaseOffsets.size / 2].coerceIn(-0.32, 0.32) else 0.0
+        val alignedOriginSec = (firstNoteSec + medianPhase / beatsPerSec).coerceAtLeast(0.0)
+
+        // Decide globally whether straight 16th (0.25) or triplet (1/3) grid fits observed onsets better.
+        val rawStarts = notes.map { ((it.startSec - alignedOriginSec).coerceAtLeast(0.0)) * beatsPerSec }
+        val straightErr = rawStarts.map { abs(it - (it * 4.0).roundToInt() / 4.0) }.average()
+        val tripletErr = rawStarts.map { abs(it - (it * 3.0).roundToInt() / 3.0) }.average()
+        val tripletOnsetFraction = rawStarts.count { b ->
+            val rem = b - floor(b)
+            abs(rem - (1.0 / 3.0)) < 0.07 || abs(rem - (2.0 / 3.0)) < 0.07
+        }.toDouble() / rawStarts.size.coerceAtLeast(1)
+        val useTripletGrid = tripletErr + 0.025 < straightErr && tripletOnsetFraction >= 0.30
+
         val quantized = notes.map { n ->
-            val rawStartBeat = ((n.startSec - firstNoteSec).coerceAtLeast(0.0)) * beatsPerSec
-            val qStart = ((rawStartBeat * 4.0).roundToInt() / 4.0).coerceAtLeast(0.0)
-            val rawDurBeat = ((n.endSec - n.startSec) * beatsPerSec).coerceIn(0.25, 4.0)
-            val qDur = ((rawDurBeat * 4.0).roundToInt() / 4.0).coerceIn(0.25, 4.0)
+            val rawStartBeat = ((n.startSec - alignedOriginSec).coerceAtLeast(0.0)) * beatsPerSec
+            // Allow sustained/tied notes longer than 1 whole bar (up to 16 beats) instead of truncating at 4.0.
+            val rawDurBeat = ((n.endSec - n.startSec) * beatsPerSec).coerceIn(0.25, 16.0)
+            val qStart = if (useTripletGrid) {
+                snapBeat((rawStartBeat * 3.0).roundToInt() / 3.0).coerceAtLeast(0.0)
+            } else {
+                ((rawStartBeat * 4.0).roundToInt() / 4.0).coerceAtLeast(0.0)
+            }
+            val qDur = if (useTripletGrid) {
+                snapBeat((rawDurBeat * 3.0).roundToInt() / 3.0).coerceIn(1.0 / 3.0, 16.0)
+            } else {
+                ((rawDurBeat * 4.0).roundToInt() / 4.0).coerceIn(0.25, 16.0)
+            }
             Triple(n, qStart, qDur)
         }
 
@@ -1079,35 +1371,77 @@ object PolyphonicAudioAnalyzer {
 
         val measures = (0 until measureCount).map { mIdx ->
             val list = notesByMeasure[mIdx]
-            if (list.none { it.hand == Hand.RIGHT }) {
-                list.add(
-                    ScoreNote(
-                        id = "${scoreId}_m${mIdx + 1}_r_rest",
-                        pitch = null,
-                        isRest = true,
-                        hand = Hand.RIGHT,
-                        staff = 1,
-                        voice = 1,
-                        startBeatInMeasure = 0.0,
-                        durationBeats = beatsPerBar,
-                        noteType = NoteType.WHOLE
+            // Fill missing rhythmic gaps per hand with exact rests so every bar is notationally complete and timing-valid.
+            for (hand in listOf(Hand.RIGHT, Hand.LEFT)) {
+                val staff = if (hand == Hand.RIGHT) 1 else 2
+                val voice = if (hand == Hand.RIGHT) 1 else 2
+                val handNotes = list.filter { it.hand == hand && !it.isRest }
+                if (handNotes.isEmpty()) {
+                    val (wt, wd) = NoteType.fromDurationBeats(beatsPerBar)
+                    list.add(
+                        ScoreNote(
+                            id = "${scoreId}_m${mIdx + 1}_${if (hand == Hand.RIGHT) "r" else "l"}_rest",
+                            pitch = null,
+                            isRest = true,
+                            hand = hand,
+                            staff = staff,
+                            voice = voice,
+                            startBeatInMeasure = 0.0,
+                            durationBeats = beatsPerBar,
+                            noteType = wt,
+                            dotted = wd
+                        )
                     )
-                )
-            }
-            if (list.none { it.hand == Hand.LEFT }) {
-                list.add(
-                    ScoreNote(
-                        id = "${scoreId}_m${mIdx + 1}_l_rest",
-                        pitch = null,
-                        isRest = true,
-                        hand = Hand.LEFT,
-                        staff = 2,
-                        voice = 2,
-                        startBeatInMeasure = 0.0,
-                        durationBeats = beatsPerBar,
-                        noteType = NoteType.WHOLE
-                    )
-                )
+                } else {
+                    val intervals = handNotes
+                        .map { it.startBeatInMeasure to (it.startBeatInMeasure + it.durationBeats) }
+                        .sortedBy { it.first }
+                    var cursor = 0.0
+                    var restIdx = 0
+                    for ((s, e) in intervals) {
+                        if (s > cursor + 0.20) {
+                            val gap = snapBeat(s - cursor)
+                            if (gap >= 0.25) {
+                                val (rt, rd) = NoteType.fromDurationBeats(gap)
+                                list.add(
+                                    ScoreNote(
+                                        id = "${scoreId}_m${mIdx + 1}_${if (hand == Hand.RIGHT) "r" else "l"}_g${restIdx++}",
+                                        pitch = null,
+                                        isRest = true,
+                                        hand = hand,
+                                        staff = staff,
+                                        voice = voice,
+                                        startBeatInMeasure = snapBeat(cursor),
+                                        durationBeats = gap,
+                                        noteType = rt,
+                                        dotted = rd
+                                    )
+                                )
+                            }
+                        }
+                        if (e > cursor) cursor = e
+                    }
+                    if (beatsPerBar > cursor + 0.20) {
+                        val tail = snapBeat(beatsPerBar - cursor)
+                        if (tail >= 0.25) {
+                            val (rt, rd) = NoteType.fromDurationBeats(tail)
+                            list.add(
+                                ScoreNote(
+                                    id = "${scoreId}_m${mIdx + 1}_${if (hand == Hand.RIGHT) "r" else "l"}_tail",
+                                    pitch = null,
+                                    isRest = true,
+                                    hand = hand,
+                                    staff = staff,
+                                    voice = voice,
+                                    startBeatInMeasure = snapBeat(cursor),
+                                    durationBeats = tail,
+                                    noteType = rt,
+                                    dotted = rd
+                                )
+                            )
+                        }
+                    }
+                }
             }
             val deduped = list.distinctBy {
                 Triple(it.hand, (it.startBeatInMeasure * 4).roundToInt(), it.pitch?.midiNumber ?: -1)
@@ -1140,14 +1474,18 @@ object PolyphonicAudioAnalyzer {
         val withFingers = FingeringAnalyzer.applyAiFingeringToScore(withPedals, overwriteExisting = false)
         val finalDoc = ScoreSanitizer.clean(withFingers)
 
-        val avgStrength = notes.map { it.peakStrength }.average().toFloat()
-        val confidence = (78 + (avgStrength * 2.5f).roundToInt() + if (usedVisualKeyframes) 2 else 0).coerceIn(76, 98)
+        val verification = OmrSelfVerifier.verify(finalDoc, validateXmlRoundtrip = true)
+        val sourceTag = buildString {
+            append(if (usedVisualKeyframes) "Studio Video + Audio Neural-DSP AI" else "Studio Neural-DSP AI (On-Device)")
+            if (noiseGateApplied) append(" · Noise-Gated")
+            if (useTripletGrid) append(" · Triplet Grid")
+        }
         val report = PianoHarmonyAnalyzer.buildReport(
             score = finalDoc,
-            sourceLabel = if (usedVisualKeyframes) "Studio Video + Audio Neural-DSP AI" else "Studio Neural-DSP AI (On-Device)",
+            sourceLabel = sourceTag,
             mediaDurationMs = durationMs,
             usedVisualKeyframes = usedVisualKeyframes,
-            confidencePercent = confidence
+            confidencePercent = verification.confidencePercent
         )
         return finalDoc to report
     }

@@ -63,6 +63,9 @@ object MidiCodec {
         var hasKey = false
         var titleFromTrack: String? = null
 
+        val tempoEvents = mutableListOf<Pair<Long, Int>>()
+        val timeEvents = mutableListOf<Pair<Long, TimeSignature>>()
+        val keyEvents = mutableListOf<Pair<Long, KeySignature>>()
         val rawNotes = mutableListOf<RawMidiNote>()
         val rawPedalTicks = mutableListOf<Triple<Long, Boolean, PedalType>>()
 
@@ -116,29 +119,41 @@ object MidiCodec {
                                 titleFromTrack = name
                             }
                         }
-                        0x51 -> if (len >= 3 && !hasTempo) {
+                        0x51 -> if (len >= 3) {
                             val usPerQuarter = ((data[0].toInt() and 0xFF) shl 16) or
                                 ((data[1].toInt() and 0xFF) shl 8) or
                                 (data[2].toInt() and 0xFF)
                             if (usPerQuarter > 0) {
-                                initialTempoBpm = (60_000_000.0 / usPerQuarter).roundToInt().coerceIn(30, 260)
-                                hasTempo = true
+                                val bpm = (60_000_000.0 / usPerQuarter).roundToInt().coerceIn(30, 260)
+                                tempoEvents.add(tick to bpm)
+                                if (!hasTempo || tick == 0L) {
+                                    initialTempoBpm = bpm
+                                    hasTempo = true
+                                }
                             }
                         }
-                        0x58 -> if (len >= 2 && !hasTime) {
+                        0x58 -> if (len >= 2) {
                             val num = data[0].toInt() and 0xFF
                             val denPow = data[1].toInt() and 0xFF
                             val den = 1 shl denPow.coerceIn(0, 5)
                             if (num > 0) {
-                                initialTime = TimeSignature(num, den)
-                                hasTime = true
+                                val ts = TimeSignature(num, den)
+                                timeEvents.add(tick to ts)
+                                if (!hasTime || tick == 0L) {
+                                    initialTime = ts
+                                    hasTime = true
+                                }
                             }
                         }
-                        0x59 -> if (len >= 2 && !hasKey) {
+                        0x59 -> if (len >= 2) {
                             val fifths = data[0].toByte().toInt() // signed byte -7..+7
                             val mode = if ((data[1].toInt() and 0xFF) == 1) "minor" else "major"
-                            initialKey = KeySignature(fifths.coerceIn(-7, 7), mode)
-                            hasKey = true
+                            val ks = KeySignature(fifths.coerceIn(-7, 7), mode)
+                            keyEvents.add(tick to ks)
+                            if (!hasKey || tick == 0L) {
+                                initialKey = ks
+                                hasKey = true
+                            }
                         }
                         0x2F -> {
                             buf.position(trackEnd)
@@ -243,11 +258,92 @@ object MidiCodec {
             n.velocity >= velFloor && (n.endTick - n.startTick) >= minGlitchTicks
         }
 
-        val measureQuarterBeats = initialTime.measureQuarterBeats
-        val totalBeats = if (filteredRaw.isEmpty()) measureQuarterBeats else {
-            filteredRaw.maxOf { max(it.endTick, it.startTick + minKeepTicks).toDouble() / ppq }
+        val sortedTempos = tempoEvents.sortedBy { it.first }
+        val sortedTimes = timeEvents.sortedBy { it.first }
+        val sortedKeys = keyEvents.sortedBy { it.first }
+
+        val maxEndTick = if (filteredRaw.isEmpty()) {
+            (initialTime.measureQuarterBeats * ppq).roundToInt().toLong()
+        } else {
+            filteredRaw.maxOf { max(it.endTick, it.startTick + minKeepTicks) }
         }
-        val numMeasures = ((totalBeats / measureQuarterBeats) + 0.999).toInt().coerceIn(1, 2000)
+        val totalBeats = max(initialTime.measureQuarterBeats, maxEndTick.toDouble() / ppq)
+
+        data class MeasureSpan(
+            val index: Int,
+            val startBeat: Double,
+            val lengthBeats: Double,
+            val timeSignatureChange: TimeSignature?,
+            val keySignatureChange: KeySignature?,
+            val tempoChange: Int?,
+            val activeTime: TimeSignature,
+            val activeKey: KeySignature
+        )
+
+        val spans = mutableListOf<MeasureSpan>()
+        var cursorBeat = 0.0
+        var activeTime = initialTime
+        var activeKey = initialKey
+        var activeTempo = initialTempoBpm
+        var timeCursor = 0
+        var keyCursor = 0
+        var tempoCursor = 0
+
+        while ((cursorBeat < totalBeats - 1e-4 || spans.isEmpty()) && spans.size < 2000) {
+            val barStartTick = (cursorBeat * ppq).roundToInt().toLong()
+            var barTimeChange: TimeSignature? = null
+            var barKeyChange: KeySignature? = null
+            var barTempoChange: Int? = null
+
+            while (timeCursor < sortedTimes.size && sortedTimes[timeCursor].first <= barStartTick + 2) {
+                val ts = sortedTimes[timeCursor++].second
+                if (ts != activeTime || spans.isEmpty()) {
+                    activeTime = ts
+                    if (spans.isNotEmpty()) barTimeChange = ts
+                }
+            }
+            while (keyCursor < sortedKeys.size && sortedKeys[keyCursor].first <= barStartTick + 2) {
+                val ks = sortedKeys[keyCursor++].second
+                if (ks != activeKey || spans.isEmpty()) {
+                    activeKey = ks
+                    if (spans.isNotEmpty()) barKeyChange = ks
+                }
+            }
+            while (tempoCursor < sortedTempos.size && sortedTempos[tempoCursor].first <= barStartTick + 2) {
+                val bpm = sortedTempos[tempoCursor++].second
+                if (bpm != activeTempo || spans.isEmpty()) {
+                    activeTempo = bpm
+                    if (spans.isNotEmpty()) barTempoChange = bpm
+                }
+            }
+            val barLen = activeTime.measureQuarterBeats.coerceAtLeast(0.5)
+            // Also catch a tempo change that lands strictly inside this measure if no later measure starts on it
+            if (barTempoChange == null && tempoCursor < sortedTempos.size) {
+                val nextTempoTick = sortedTempos[tempoCursor].first
+                val barEndTick = ((cursorBeat + barLen) * ppq).roundToInt().toLong()
+                if (nextTempoTick in (barStartTick + 3) until barEndTick) {
+                    val bpm = sortedTempos[tempoCursor++].second
+                    if (bpm != activeTempo) {
+                        activeTempo = bpm
+                        barTempoChange = bpm
+                    }
+                }
+            }
+            spans.add(
+                MeasureSpan(
+                    index = spans.size,
+                    startBeat = cursorBeat,
+                    lengthBeats = barLen,
+                    timeSignatureChange = barTimeChange,
+                    keySignatureChange = barKeyChange,
+                    tempoChange = barTempoChange,
+                    activeTime = activeTime,
+                    activeKey = activeKey
+                )
+            )
+            cursorBeat += barLen
+        }
+        val numMeasures = spans.size
 
         // Heuristic: if Format 1 has 2 non-empty note tracks, assign higher average pitch track to RIGHT
         val trackAvgPitch = filteredRaw.groupBy { it.trackIndex }
@@ -283,76 +379,113 @@ object MidiCodec {
             }
         }
 
-        val preferFlat = initialKey.fifths < 0
         val measureNotes = Array(numMeasures) { mutableListOf<ScoreNote>() }
         val activeAltersByMeasure = Array(numMeasures) { HashMap<Triple<Hand, Char, Int>, Int>() }
         var noteSeq = 0
 
+        fun findMeasureIndexForBeat(beat: Double): Int {
+            var lo = 0
+            var hi = spans.lastIndex
+            while (lo <= hi) {
+                val mid = (lo + hi) ushr 1
+                val sp = spans[mid]
+                if (beat < sp.startBeat - 1e-6) {
+                    hi = mid - 1
+                } else if (beat >= sp.startBeat + sp.lengthBeats - 1e-6) {
+                    lo = mid + 1
+                } else {
+                    return mid
+                }
+            }
+            return lo.coerceIn(0, spans.lastIndex)
+        }
+
         for (raw in dedupedRaw.sortedBy { it.startTick }) {
             val effectiveEndTick = max(raw.endTick, raw.startTick + minKeepTicks)
-            val startBeatGlobal = snapBeat(raw.startTick.toDouble() / ppq)
-            val durBeatsRaw = snapBeat((effectiveEndTick - raw.startTick).toDouble() / ppq).coerceAtLeast(0.125)
-            val mIdx = (startBeatGlobal / measureQuarterBeats).toInt().coerceIn(0, numMeasures - 1)
-            val startInMeasure = snapBeat(startBeatGlobal - mIdx * measureQuarterBeats)
-                .coerceIn(0.0, (measureQuarterBeats - 0.125).coerceAtLeast(0.0))
-            val remainingInMeasure = (measureQuarterBeats - startInMeasure).coerceAtLeast(0.125)
-            val clampedDur = durBeatsRaw.coerceAtMost(remainingInMeasure)
-            val (noteType, dotCnt) = NoteType.fromDurationWithDots(clampedDur)
-            val pitch = Pitch.fromMidi(raw.midi, preferFlat = preferFlat)
+            val startBeatGlobal = snapBeat(raw.startTick.toDouble() / ppq).coerceAtLeast(0.0)
+            var remainingDur = snapBeat((effectiveEndTick - raw.startTick).toDouble() / ppq).coerceAtLeast(0.125)
+            var curBeat = startBeatGlobal
+            var firstSeg = true
             val hand = when {
                 twoTrackRightIdx != null -> if (raw.trackIndex == twoTrackRightIdx) Hand.RIGHT else Hand.LEFT
                 raw.midi >= 60 -> Hand.RIGHT
                 else -> Hand.LEFT
             }
-            val activeMap = activeAltersByMeasure[mIdx]
-            val stepKey = Triple(hand, pitch.step, pitch.octave)
-            val keyAlter = initialKey.keyAlterForStep(pitch.step)
-            val prevailing = activeMap[stepKey] ?: keyAlter
-            val accidental = if (pitch.alter != prevailing) {
-                activeMap[stepKey] = pitch.alter
-                when (pitch.alter) {
-                    2 -> Accidental.DOUBLE_SHARP
-                    1 -> Accidental.SHARP
-                    -1 -> Accidental.FLAT
-                    -2 -> Accidental.DOUBLE_FLAT
-                    0 -> Accidental.NATURAL
-                    else -> Accidental.NONE
-                }
-            } else Accidental.NONE
 
-            measureNotes[mIdx].add(
-                ScoreNote(
-                    id = "${scoreId}_mid_${noteSeq++}",
-                    pitch = pitch,
-                    isRest = false,
-                    hand = hand,
-                    staff = if (hand == Hand.RIGHT) 1 else 2,
-                    voice = if (hand == Hand.RIGHT) 1 else 2,
-                    startBeatInMeasure = startInMeasure,
-                    durationBeats = clampedDur,
-                    noteType = noteType,
-                    dotted = dotCnt > 0,
-                    accidental = accidental,
-                    velocity = raw.velocity,
-                    dotCount = dotCnt
+            while (remainingDur > 0.02) {
+                val mIdx = findMeasureIndexForBeat(curBeat)
+                val sp = spans[mIdx]
+                val startInMeasure = snapBeat((curBeat - sp.startBeat).coerceAtLeast(0.0))
+                    .coerceIn(0.0, (sp.lengthBeats - 0.125).coerceAtLeast(0.0))
+                val remainingInMeasure = (sp.lengthBeats - startInMeasure).coerceAtLeast(0.125)
+                val segDur = snapBeat(remainingDur.coerceAtMost(remainingInMeasure)).coerceAtLeast(0.125)
+                val willTieForward = (remainingDur - segDur) > 0.05 && mIdx + 1 < numMeasures
+                val (noteType, dotCnt) = NoteType.fromDurationWithDots(segDur)
+                val preferFlat = sp.activeKey.fifths < 0
+                val pitch = Pitch.fromMidi(raw.midi, preferFlat = preferFlat)
+
+                val activeMap = activeAltersByMeasure[mIdx]
+                val stepKey = Triple(hand, pitch.step, pitch.octave)
+                val keyAlter = sp.activeKey.keyAlterForStep(pitch.step)
+                val prevailing = activeMap[stepKey] ?: keyAlter
+                val accidental = if (!firstSeg) {
+                    // Tied continuation across a barline must not reprint a spurious accidental
+                    activeMap[stepKey] = pitch.alter
+                    Accidental.NONE
+                } else if (pitch.alter != prevailing) {
+                    activeMap[stepKey] = pitch.alter
+                    when (pitch.alter) {
+                        2 -> Accidental.DOUBLE_SHARP
+                        1 -> Accidental.SHARP
+                        -1 -> Accidental.FLAT
+                        -2 -> Accidental.DOUBLE_FLAT
+                        0 -> Accidental.NATURAL
+                        else -> Accidental.NONE
+                    }
+                } else {
+                    Accidental.NONE
+                }
+
+                measureNotes[mIdx].add(
+                    ScoreNote(
+                        id = "${scoreId}_mid_${noteSeq++}",
+                        pitch = pitch,
+                        isRest = false,
+                        hand = hand,
+                        staff = if (hand == Hand.RIGHT) 1 else 2,
+                        voice = if (hand == Hand.RIGHT) 1 else 2,
+                        startBeatInMeasure = startInMeasure,
+                        durationBeats = segDur,
+                        noteType = noteType,
+                        dotted = dotCnt > 0,
+                        accidental = accidental,
+                        tieStart = willTieForward,
+                        tieStop = !firstSeg,
+                        velocity = raw.velocity,
+                        dotCount = dotCnt
+                    )
                 )
-            )
+                curBeat += segDur
+                remainingDur -= segDur
+                firstSeg = false
+                if (!willTieForward) break
+            }
         }
 
-        val (wholeRestType, wholeRestDotted) = NoteType.fromDurationBeats(measureQuarterBeats)
-        val measures = (0 until numMeasures).map { idx ->
-            val list = measureNotes[idx]
+        val measures = spans.map { sp ->
+            val list = measureNotes[sp.index]
+            val (wholeRestType, wholeRestDotted) = NoteType.fromDurationBeats(sp.lengthBeats)
             if (list.none { it.hand == Hand.RIGHT }) {
                 list.add(
                     ScoreNote(
-                        id = "${scoreId}_m${idx + 1}_r_rest",
+                        id = "${scoreId}_m${sp.index + 1}_r_rest",
                         pitch = null,
                         isRest = true,
                         hand = Hand.RIGHT,
                         staff = 1,
                         voice = 1,
                         startBeatInMeasure = 0.0,
-                        durationBeats = measureQuarterBeats,
+                        durationBeats = sp.lengthBeats,
                         noteType = wholeRestType,
                         dotted = wholeRestDotted
                     )
@@ -361,24 +494,27 @@ object MidiCodec {
             if (list.none { it.hand == Hand.LEFT }) {
                 list.add(
                     ScoreNote(
-                        id = "${scoreId}_m${idx + 1}_l_rest",
+                        id = "${scoreId}_m${sp.index + 1}_l_rest",
                         pitch = null,
                         isRest = true,
                         hand = Hand.LEFT,
                         staff = 2,
                         voice = 2,
                         startBeatInMeasure = 0.0,
-                        durationBeats = measureQuarterBeats,
+                        durationBeats = sp.lengthBeats,
                         noteType = wholeRestType,
                         dotted = wholeRestDotted
                     )
                 )
             }
             ScoreMeasure(
-                number = idx + 1,
+                number = sp.index + 1,
                 notes = list.sortedWith(
                     compareBy({ it.startBeatInMeasure }, { it.staff }, { -(it.pitch?.midiNumber ?: 0) })
-                )
+                ),
+                keySignature = sp.keySignatureChange,
+                timeSignature = sp.timeSignatureChange,
+                tempoBpm = sp.tempoChange
             )
         }
 
@@ -467,6 +603,64 @@ object MidiCodec {
         metaTrack.write(0x02)
         metaTrack.write(score.keySignature.fifths and 0xFF)
         metaTrack.write(if (score.keySignature.mode.equals("minor", ignoreCase = true)) 1 else 0)
+
+        // Emit mid-score tempo, time signature, and key signature changes accurately
+        var metaTickCursor = 0L
+        var runningTime = score.timeSignature
+        var runningKey = score.keySignature
+        var runningTempo = score.tempoBpm
+        var beatCursor = 0.0
+        for ((idx, m) in score.measures.withIndex()) {
+            val mStartTick = (beatCursor * ppq).roundToInt().toLong()
+            if (idx > 0) {
+                val delta = (mStartTick - metaTickCursor).coerceAtLeast(0L)
+                m.timeSignature?.let { ts ->
+                    if (ts != runningTime) {
+                        val d = (mStartTick - metaTickCursor).coerceAtLeast(0L)
+                        metaTickCursor = mStartTick
+                        val tsDenPow = when (ts.beatType) {
+                            1 -> 0; 2 -> 1; 4 -> 2; 8 -> 3; 16 -> 4; else -> 2
+                        }
+                        writeVlq(metaTrack, d.toInt())
+                        metaTrack.write(0xFF); metaTrack.write(0x58); metaTrack.write(0x04)
+                        metaTrack.write(ts.beats and 0xFF); metaTrack.write(tsDenPow)
+                        metaTrack.write(24); metaTrack.write(8)
+                        runningTime = ts
+                    }
+                }
+                m.keySignature?.let { ks ->
+                    if (ks != runningKey) {
+                        val d = (mStartTick - metaTickCursor).coerceAtLeast(0L)
+                        metaTickCursor = mStartTick
+                        writeVlq(metaTrack, d.toInt())
+                        metaTrack.write(0xFF); metaTrack.write(0x59); metaTrack.write(0x02)
+                        metaTrack.write(ks.fifths and 0xFF)
+                        metaTrack.write(if (ks.mode.equals("minor", ignoreCase = true)) 1 else 0)
+                        runningKey = ks
+                    }
+                }
+                m.tempoBpm?.let { bpm ->
+                    if (bpm != runningTempo) {
+                        val d = (mStartTick - metaTickCursor).coerceAtLeast(0L)
+                        metaTickCursor = mStartTick
+                        val us = (60_000_000.0 / bpm.coerceIn(30, 260)).roundToInt()
+                        writeVlq(metaTrack, d.toInt())
+                        metaTrack.write(0xFF); metaTrack.write(0x51); metaTrack.write(0x03)
+                        metaTrack.write((us ushr 16) and 0xFF)
+                        metaTrack.write((us ushr 8) and 0xFF)
+                        metaTrack.write(us and 0xFF)
+                        runningTempo = bpm
+                    }
+                }
+                // keep lint clean for delta reference
+                if (delta < 0L) metaTickCursor = mStartTick
+            } else {
+                m.timeSignature?.let { runningTime = it }
+                m.keySignature?.let { runningKey = it }
+                m.tempoBpm?.let { runningTempo = it }
+            }
+            beatCursor += (m.actualDurationBeats?.takeIf { it > 0.05 } ?: runningTime.measureQuarterBeats)
+        }
 
         // End of track
         writeVlq(metaTrack, 0)

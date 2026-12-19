@@ -237,11 +237,22 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
     private val _lastConsensusResult = MutableStateFlow<com.example.music.omr.MultiEngineConsensusResult?>(null)
     val lastConsensusResult: StateFlow<com.example.music.omr.MultiEngineConsensusResult?> = _lastConsensusResult.asStateFlow()
 
-    val uncertainIssues: StateFlow<List<VerificationIssue>> = combine(_activeContent, _lastConsensusResult) { content, consensus ->
+    // Tracks noteIds explicitly resolved (confirmed, corrected, or deleted) by the user so stale flags do not repeat.
+    private val _resolvedIssueNoteIds = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+
+    val uncertainIssues: StateFlow<List<VerificationIssue>> = combine(
+        _activeContent,
+        _lastConsensusResult,
+        _resolvedIssueNoteIds
+    ) { content, consensus, resolvedMap ->
         if (content is LoadedScoreContent.Notation) {
+            val resolvedIds = resolvedMap[content.score.id].orEmpty()
             val base = localAiEngine.listUncertainNotes(content.score)
+                .filterNot { it.noteId != null && it.noteId in resolvedIds && it.issueType != "Duplicate Note" && it.issueType != "Accidental Mismatch" }
             val consensusExtra = if (consensus?.verifiedScore?.id == content.score.id) {
-                consensus.verificationIssues.filter { it.issueType.startsWith("Engine Disagreement:") }
+                consensus.verificationIssues.filter {
+                    it.issueType.startsWith("Engine Disagreement:") && (it.noteId == null || it.noteId !in resolvedIds)
+                }
             } else {
                 emptyList()
             }
@@ -961,6 +972,10 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun deleteNoteFromMeasure(measureIndex: Int, noteId: String) {
+        val currentDoc = (_activeContent.value as? LoadedScoreContent.Notation)?.score
+        if (currentDoc != null) {
+            markNoteIssueResolved(currentDoc.id, noteId)
+        }
         updateActiveNotation { doc ->
             val measures = doc.measures.toMutableList()
             val m = measures.getOrNull(measureIndex) ?: return@updateActiveNotation doc
@@ -991,11 +1006,20 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
                             else -> Accidental.NONE
                         }
                     } else Accidental.NONE
-                    n.copy(pitch = newPitch, accidental = acc, isUncertain = false, confidence = 1.0f)
+                    n.copy(
+                        pitch = newPitch,
+                        accidental = acc,
+                        isUncertain = false,
+                        confidence = 1.0f,
+                        userVerified = true
+                    )
                 } else n
             }
             measures[measureIndex] = m.copy(notes = updated)
             doc.copy(measures = measures)
+        }
+        (_activeContent.value as? LoadedScoreContent.Notation)?.score?.id?.let { scoreId ->
+            markNoteIssueResolved(scoreId, noteId)
         }
     }
 
@@ -1499,13 +1523,14 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
             deleteNoteFromMeasure(measureIndex, noteId)
             _statusMessage.value = "Removed uncertain note in M.$measureNumber."
         } else {
+            markNoteIssueResolved(currentDoc.id, noteId)
             updateActiveNotation { doc ->
                 val idx = doc.measures.indexOfFirst { it.number == measureNumber }
                 if (idx < 0) return@updateActiveNotation doc
                 val measures = doc.measures.toMutableList()
                 val m = measures[idx]
                 val updated = m.notes.map { n ->
-                    if (n.id == noteId) n.copy(isUncertain = false, confidence = 1.0f) else n
+                    if (n.id == noteId) n.copy(isUncertain = false, confidence = 1.0f, userVerified = true) else n
                 }
                 measures[idx] = m.copy(notes = updated)
                 doc.copy(measures = measures)
@@ -1518,9 +1543,22 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
         val currentDoc = (_activeContent.value as? LoadedScoreContent.Notation)?.score ?: return
         val measureIndex = currentDoc.measures.indexOfFirst { it.number == measureNumber }
         if (measureIndex < 0) return
+        markNoteIssueResolved(currentDoc.id, noteId)
         transposeNoteInMeasure(measureIndex, noteId, semitones)
         val direction = if (semitones > 0) "+$semitones" else "$semitones"
-        _statusMessage.value = "Adjusted note in M.$measureNumber by $direction semitone(s) without affecting other measures."
+        _statusMessage.value = "Adjusted note in M.$measureNumber by $direction semitone(s) and revalidated."
+    }
+
+    private fun markNoteIssueResolved(scoreId: String, noteId: String) {
+        _resolvedIssueNoteIds.update { map ->
+            val next = map[scoreId].orEmpty() + noteId
+            map + (scoreId to next)
+        }
+        _lastConsensusResult.update { current ->
+            if (current != null && current.verifiedScore.id == scoreId) {
+                current.copy(verificationIssues = current.verificationIssues.filterNot { it.noteId == noteId })
+            } else current
+        }
     }
 
     private fun resolveUriDisplayName(uri: Uri): String? {

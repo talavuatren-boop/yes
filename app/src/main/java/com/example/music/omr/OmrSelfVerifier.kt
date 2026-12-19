@@ -82,7 +82,7 @@ object OmrSelfVerifier {
             )
             for (note in ordered) {
                 if (note.isRest) {
-                    if (note.isUncertain || note.confidence < 0.72f) {
+                    if (!note.userVerified && (note.isUncertain || note.confidence < 0.72f)) {
                         uncertainCount++
                         issues.add(
                             VerificationIssue(
@@ -99,7 +99,7 @@ object OmrSelfVerifier {
                 }
                 val p = note.pitch ?: continue
                 totalSounding++
-                confSum += note.confidence.coerceIn(0f, 1f)
+                confSum += if (note.userVerified) 1.0 else note.confidence.coerceIn(0f, 1f).toDouble()
 
                 val beatSlot = (note.startBeatInMeasure * 240.0).roundToInt()
                 val dupKey = "${note.hand}_${note.voice}_${beatSlot}_${p.midiNumber}_${note.isGrace}"
@@ -151,8 +151,8 @@ object OmrSelfVerifier {
                     activeMeasureAlters[stepKey] = p.alter
                 }
 
-                // 4. Flag uncertain / low-confidence notes for user verification
-                if (note.isUncertain || note.confidence < 0.72f) {
+                // 4. Flag uncertain / low-confidence notes for user verification (skip already user-verified notes)
+                if (!note.userVerified && (note.isUncertain || note.confidence < 0.72f)) {
                     uncertainCount++
                     issues.add(
                         VerificationIssue(

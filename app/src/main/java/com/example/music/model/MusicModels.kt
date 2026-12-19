@@ -275,7 +275,8 @@ data class ScoreNote(
     val slurStart: Boolean = false,
     val slurStop: Boolean = false,
     val articulation: String? = null,
-    val dynamicMark: String? = null
+    val dynamicMark: String? = null,
+    val userVerified: Boolean = false
 ) {
     /**
      * Exact augmentation dot count (0, 1, or 2) honoring both explicit dotCount and legacy dotted/durationBeats.

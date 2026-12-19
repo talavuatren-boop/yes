@@ -12,6 +12,8 @@ import com.example.ai.PianoHarmonyAnalyzer
 import com.example.music.ScoreSanitizer
 import com.example.music.fingering.FingeringAnalyzer
 import com.example.music.model.*
+import com.example.music.pdf.PdfContentClassifier
+import com.example.music.pdf.PdfPageContentType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -49,8 +51,14 @@ class OnDeviceSheetOmrEngine(private val context: Context) {
         var pagesScanned = 0
         var totalPagesInDoc = 1
 
+        var pdfSummaryLabel = "PDF"
         if (isPdf) {
-            onProgress("Opening PDF pages for high-res Studio Vision OMR...", 10)
+            onProgress("Classifying PDF structure (vector / scanned / hybrid)...", 8)
+            val pdfInspection = withContext(Dispatchers.IO) {
+                PdfContentClassifier.inspectFile(file)
+            }
+            pdfSummaryLabel = pdfInspection.summaryLabel()
+            onProgress("Opening ${pdfInspection.summaryLabel()} pages for Studio Vision OMR...", 12)
             ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
                 PdfRenderer(pfd).use { pdf ->
                     totalPagesInDoc = pdf.pageCount.coerceAtLeast(0)
@@ -60,15 +68,22 @@ class OnDeviceSheetOmrEngine(private val context: Context) {
                     val maxPages = min(24, totalPagesInDoc)
                     for (pageIdx in 0 until maxPages) {
                         coroutineContext.ensureActive()
+                        val pageType = pdfInspection.pageTypeFor(pageIdx)
                         val pct = 15 + ((pageIdx + 1) * 70 / maxPages.coerceAtLeast(1))
-                        onProgress("Scanning staves & notes on page ${pageIdx + 1}/$maxPages...", pct)
+                        onProgress("Scanning ${pageType.name.lowercase()} page ${pageIdx + 1}/$maxPages...", pct)
 
                         val bmp = withContext(Dispatchers.IO) {
                             pdf.openPage(pageIdx).use { page ->
                                 val pw = page.width.coerceAtLeast(1)
                                 val ph = page.height.coerceAtLeast(1)
-                                val targetW = if (pw > ph) 2400 else 2000
-                                val targetH = ((targetW.toFloat() / pw) * ph).roundToInt().coerceIn(400, 3400)
+                                // Vector PDFs benefit from crisper thin-line resolution; scanned/hybrid balance DPI vs memory.
+                                val targetW = when {
+                                    pageType == PdfPageContentType.VECTOR && pw > ph -> 2600
+                                    pageType == PdfPageContentType.VECTOR -> 2400
+                                    pw > ph -> 2400
+                                    else -> 2000
+                                }
+                                val targetH = ((targetW.toFloat() / pw) * ph).roundToInt().coerceIn(400, 3600)
                                 Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888).apply {
                                     eraseColor(android.graphics.Color.WHITE)
                                     page.render(this, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -96,12 +111,13 @@ class OnDeviceSheetOmrEngine(private val context: Context) {
                             if (!bmp.isRecycled) bmp.recycle()
                         }
 
-                        // Enable auto-deskew on PDFs too so tilted scanned PDFs are straightened automatically
+                        // Skip bilinear deskew on pure digital vector PDFs so crisp engraved staff lines stay razor sharp.
+                        val useDeskew = pageType != PdfPageContentType.VECTOR
                         val pageMeasures = SheetOmrAnalyzer.analyzeLumaPage(
                             lumaBytes = luma,
                             width = pageW,
                             height = pageH,
-                            enableDeskew = true,
+                            enableDeskew = useDeskew,
                             pageIndex = pageIdx
                         )
                         allRawMeasures.addAll(pageMeasures)
@@ -156,7 +172,7 @@ class OnDeviceSheetOmrEngine(private val context: Context) {
         val docAndReport = SheetOmrAnalyzer.buildScoreDocument(
             rawMeasures = allRawMeasures,
             title = title,
-            sourceLabel = if (isPdf) "Studio Vision OMR ($pagesScanned/$totalPagesInDoc PDF pages)" else "Studio Vision OMR (Sheet Photo)",
+            sourceLabel = if (isPdf) "Studio Vision OMR · $pdfSummaryLabel ($pagesScanned/$totalPagesInDoc pages)" else "Studio Vision OMR (Sheet Photo)",
             pageCount = pagesScanned.coerceAtLeast(1)
         )
         onProgress("Complete!", 100)

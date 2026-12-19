@@ -179,12 +179,13 @@ class LocalPianoAiEngine(context: Context) {
             raw.copy(pedalEvents = PianoHarmonyAnalyzer.generateSmartPedalEvents(raw))
         } else raw
         val enriched = ScoreSanitizer.clean(FingeringAnalyzer.applyAiFingeringToScore(withPedals, overwriteExisting = false))
+        val verification = com.example.music.omr.OmrSelfVerifier.verify(enriched, validateXmlRoundtrip = true)
         val report = PianoHarmonyAnalyzer.buildReport(
             score = enriched,
-            sourceLabel = "Studio MIDI-to-Sheet Quantizer",
+            sourceLabel = "Studio MIDI-to-Sheet Quantizer (${verification.measureTimingValidCount}/${verification.totalMeasures} valid bars)",
             mediaDurationMs = ((enriched.totalBeats / enriched.tempoBpm.coerceAtLeast(30)) * 60_000.0).roundToInt().toLong(),
             usedVisualKeyframes = false,
-            confidencePercent = 98
+            confidencePercent = verification.confidencePercent
         )
         return enriched to report
     }
@@ -203,12 +204,13 @@ class LocalPianoAiEngine(context: Context) {
     }
 
     fun analyzeScore(score: ScoreDocument): AiTranscriptionReport {
+        val verification = com.example.music.omr.OmrSelfVerifier.verify(score, validateXmlRoundtrip = false)
         return PianoHarmonyAnalyzer.buildReport(
             score = score,
             sourceLabel = if (score.isAiArrangement) score.sourceProvenance else "Studio AI Score Analysis",
             mediaDurationMs = ((score.totalBeats / score.tempoBpm.coerceAtLeast(30)) * 60_000.0).roundToInt().toLong(),
             usedVisualKeyframes = false,
-            confidencePercent = 96
+            confidencePercent = verification.confidencePercent
         )
     }
 }
