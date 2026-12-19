@@ -169,6 +169,9 @@ fun PianoStudioAppShell(
     val isSeparatingStems by viewModel.isSeparatingStems.collectAsStateWithLifecycle()
     val playingStemType by viewModel.playingStemType.collectAsStateWithLifecycle()
     val uncertainIssues by viewModel.uncertainIssues.collectAsStateWithLifecycle()
+    val omrBackendUrl by viewModel.omrBackendUrl.collectAsStateWithLifecycle()
+    val engineStatuses by viewModel.engineStatuses.collectAsStateWithLifecycle()
+    val lastConsensusResult by viewModel.lastConsensusResult.collectAsStateWithLifecycle()
 
     var studioFullscreen by remember { mutableStateOf(false) }
     var showGlobalLoopDialog by remember { mutableStateOf(false) }
@@ -177,6 +180,7 @@ fun PianoStudioAppShell(
 
     LaunchedEffect(Unit) {
         viewModel.attemptSilentSignInIfNeeded(context)
+        viewModel.refreshOmrEngineStatuses()
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -751,6 +755,11 @@ fun PianoStudioAppShell(
                                 onApplyAiPedal = viewModel::applyAiSmartPedalToActiveScore,
                                 onGenerateAutoArrangement = viewModel::generateAutoArrangement,
                                 onConfirmUncertainNote = viewModel::confirmUncertainNote,
+                                omrBackendUrl = omrBackendUrl,
+                                engineStatuses = engineStatuses,
+                                lastConsensusResult = lastConsensusResult,
+                                onSaveOmrBackendUrl = viewModel::updateOmrBackendUrl,
+                                onRefreshOmrStatuses = viewModel::refreshOmrEngineStatuses,
                                 onExportActiveXml = {
                                     val safeName = activeScoreTitle.replace(Regex("[^A-Za-z0-9_\\- ]"), "").ifBlank { "score" }
                                     musicXmlExporter.launch("$safeName.musicxml")

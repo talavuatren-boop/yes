@@ -1,0 +1,77 @@
+# Self-hosted multi-engine OMR backend for Piano Studio.
+# Zero paid APIs. Each engine runs isolated in its own container respecting its license:
+#   - score-reader (BreezeWhite/oemer, MIT)
+#   - audiveris    (Audiveris/audiveris, AGPL-3.0)
+#   - clarity-omr  (clquwu/Clarity-OMR, GPL-3.0 code + CC-BY-SA-4.0 weights)
+#
+# Usage:
+#   docker compose up --build
+# Then enter http://<your-lan-ip>:8080 inside Piano Studio -> AI Tools -> Multi-Engine OMR Server
+# (or set OMR_BACKEND_URL in .env before building).
+
+services:
+  score-reader:
+    build:
+      context: .
+      dockerfile: Dockerfile.score_reader
+    environment:
+      - MAX_PAGES=12
+      - MAX_IMAGE_DIM=2200
+    volumes:
+      - oemer_cache:/root/.oemer
+      - omr_shared:/shared
+    mem_limit: 3g
+    restart: unless-stopped
+
+  audiveris:
+    build:
+      context: .
+      dockerfile: Dockerfile.audiveris
+    environment:
+      - JAVA_TOOL_OPTIONS=-Xmx3g
+      - TESSDATA_PREFIX=/usr/share/tessdata
+    volumes:
+      - omr_shared:/shared
+    mem_limit: 4g
+    restart: unless-stopped
+
+  clarity-omr:
+    build:
+      context: .
+      dockerfile: Dockerfile.clarity
+    environment:
+      - CLARITY_DEVICE=cpu
+      - CLARITY_FAST=1
+    volumes:
+      - hf_cache:/root/.cache/huggingface
+      - omr_shared:/shared
+    mem_limit: 5g
+    restart: unless-stopped
+
+  orchestrator:
+    build:
+      context: .
+      dockerfile: Dockerfile.orchestrator
+    ports:
+      - "8080:8080"
+    environment:
+      - SCORE_READER_URL=http://score-reader:8001
+      - AUDIVERIS_URL=http://audiveris:8002
+      - CLARITY_OMR_URL=http://clarity-omr:8003
+      - SHARED_DIR=/shared
+      - MAX_UPLOAD_MB=40
+      - ENGINE_TIMEOUT_SEC=180
+      - MAX_CONCURRENT_ENGINES=2
+    volumes:
+      - omr_shared:/shared
+    depends_on:
+      - score-reader
+      - audiveris
+      - clarity-omr
+    mem_limit: 1g
+    restart: unless-stopped
+
+volumes:
+  oemer_cache:
+  hf_cache:
+  omr_shared:

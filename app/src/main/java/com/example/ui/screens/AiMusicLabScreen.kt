@@ -39,6 +39,9 @@ import com.example.ai.SeparatedStemResult
 import com.example.ai.StemType
 import com.example.ai.TranscriptionEngineMode
 import com.example.ai.VerificationIssue
+import com.example.music.omr.EngineHealthInfo
+import com.example.music.omr.MultiEngineConsensusResult
+import com.example.ui.components.MultiEngineOmrCard
 import com.example.ui.theme.StudioTheme
 import com.example.ui.viewmodel.AudioImportInfo
 
@@ -82,7 +85,12 @@ fun AiMusicLabScreen(
     onOpenTranscribedInWaterfall: () -> Unit,
     onOpenTranscribedInHands: () -> Unit,
     onImportAudioClick: () -> Unit,
-    onToggleAudioPreview: () -> Unit
+    onToggleAudioPreview: () -> Unit,
+    omrBackendUrl: String = "",
+    engineStatuses: List<EngineHealthInfo> = emptyList(),
+    lastConsensusResult: MultiEngineConsensusResult? = null,
+    onSaveOmrBackendUrl: (String) -> Unit = {},
+    onRefreshOmrStatuses: () -> Unit = {}
 ) {
     val c = StudioTheme.colors
     val capabilities = LocalPianoAiCapabilities.modules
@@ -321,6 +329,18 @@ fun AiMusicLabScreen(
                         }
                     }
                 }
+            }
+
+            // Multi-Engine OMR Server, License & Consensus Status Card
+            item {
+                MultiEngineOmrCard(
+                    backendUrl = omrBackendUrl,
+                    engineStatuses = engineStatuses,
+                    lastConsensus = lastConsensusResult,
+                    panelBg = panelBg,
+                    onSaveBackendUrl = onSaveOmrBackendUrl,
+                    onRefreshStatuses = onRefreshOmrStatuses
+                )
             }
 
             // Active Transcription / Separation Progress, Error or Success Report

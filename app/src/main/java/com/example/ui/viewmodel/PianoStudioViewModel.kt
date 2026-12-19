@@ -228,15 +228,49 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
     private val _playingStemType = MutableStateFlow<StemType?>(null)
     val playingStemType: StateFlow<StemType?> = _playingStemType.asStateFlow()
 
-    val uncertainIssues: StateFlow<List<VerificationIssue>> = _activeContent
-        .map { content ->
-            if (content is LoadedScoreContent.Notation) {
-                localAiEngine.listUncertainNotes(content.score)
+    private val _omrBackendUrl = MutableStateFlow(localAiEngine.getOmrBackendUrl())
+    val omrBackendUrl: StateFlow<String> = _omrBackendUrl.asStateFlow()
+
+    private val _engineStatuses = MutableStateFlow<List<com.example.music.omr.EngineHealthInfo>>(emptyList())
+    val engineStatuses: StateFlow<List<com.example.music.omr.EngineHealthInfo>> = _engineStatuses.asStateFlow()
+
+    private val _lastConsensusResult = MutableStateFlow<com.example.music.omr.MultiEngineConsensusResult?>(null)
+    val lastConsensusResult: StateFlow<com.example.music.omr.MultiEngineConsensusResult?> = _lastConsensusResult.asStateFlow()
+
+    val uncertainIssues: StateFlow<List<VerificationIssue>> = combine(_activeContent, _lastConsensusResult) { content, consensus ->
+        if (content is LoadedScoreContent.Notation) {
+            val base = localAiEngine.listUncertainNotes(content.score)
+            val consensusExtra = if (consensus?.verifiedScore?.id == content.score.id) {
+                consensus.verificationIssues.filter { it.issueType.startsWith("Engine Disagreement:") }
             } else {
                 emptyList()
             }
+            (base + consensusExtra).distinctBy { "${it.measureNumber}_${it.issueType}_${it.noteId}" }
+        } else {
+            emptyList()
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun refreshOmrEngineStatuses() {
+        viewModelScope.launch {
+            _engineStatuses.value = localAiEngine.fetchOmrEngineStatuses()
+        }
+    }
+
+    fun updateOmrBackendUrl(rawUrl: String) {
+        runCatching {
+            localAiEngine.setOmrBackendUrl(rawUrl)
+            _omrBackendUrl.value = localAiEngine.getOmrBackendUrl()
+            _statusMessage.value = if (_omrBackendUrl.value.isBlank()) {
+                "Using on-device Score Reader only."
+            } else {
+                "Saved self-hosted OMR server: ${_omrBackendUrl.value}"
+            }
+            refreshOmrEngineStatuses()
+        }.onFailure { err ->
+            _statusMessage.value = err.message ?: "Invalid server URL."
+        }
+    }
 
     private var lastMediaUriForRetry: Uri? = null
     private var transcriptionJob: Job? = null
@@ -749,7 +783,7 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
                 streamedChars = 0
             )
             try {
-                val (scoreDoc, report) = localAiEngine.transcribeSheetFile(
+                val (scoreDoc, report, consensus) = localAiEngine.transcribeSheetMultiEngine(
                     file = file,
                     title = entity.title,
                     isPdf = isPdf
@@ -769,6 +803,7 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
                         it.isNotBlank() && it != "PDF Sheet Music" && it != "Image Sheet"
                     } ?: scoreDoc.composer
                 )
+                _lastConsensusResult.value = consensus.copy(verifiedScore = finalDoc)
                 val updatedEntity = repository.saveConvertedScoreForEntity(entity.id, finalDoc)
                 val currentActiveId = when (val c = _activeContent.value) {
                     is LoadedScoreContent.PdfReference -> c.entity.id
@@ -781,8 +816,9 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
                     playbackEngine.loadScore(finalDoc)
                 }
                 _sheetConversionState.value = SheetConversionUiState.Idle
+                val okEngines = consensus.perEngineResults.count { it.status == com.example.music.omr.EngineRunStatus.OK }
                 _statusMessage.value =
-                    "Đã chuyển \"${finalDoc.title}\" (${report.measureCount} ô nhịp) → Sheet, Waterfall & Bàn tay!"
+                    "Đã chuyển \"${finalDoc.title}\" ($okEngines/3 engine · ${report.confidencePercent}% verified · ${report.measureCount} ô nhịp)!"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: TimeoutCancellationException) {

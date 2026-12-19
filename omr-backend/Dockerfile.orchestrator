@@ -1,0 +1,10 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+RUN pip install --no-cache-dir fastapi uvicorn[standard] python-multipart httpx pillow
+
+COPY app/ /app/app/
+COPY benchmark.py /app/benchmark.py
+COPY THIRD_PARTY_LICENSES.md /app/THIRD_PARTY_LICENSES.md
+EXPOSE 8080
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080"]
