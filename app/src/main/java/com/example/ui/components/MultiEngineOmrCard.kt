@@ -58,13 +58,13 @@ fun MultiEngineOmrCard(
                     Icon(Icons.Outlined.Hub, contentDescription = null, tint = c.primary)
                     Column {
                         Text(
-                            text = "MULTI-ENGINE OMR PIPELINE",
+                            text = "AUDIVERIS OMR PIPELINE",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = c.primary
                         )
                         Text(
-                            text = "Score Reader · Audiveris · Clarity-OMR (Self-Hosted · Free)",
+                            text = "Audiveris 5.11.0 (Primary) · homr (Optional Photos) · Free",
                             style = MaterialTheme.typography.labelSmall,
                             color = c.textMuted,
                             maxLines = 1,
@@ -146,7 +146,7 @@ fun MultiEngineOmrCard(
                         }
                     }
                     Text(
-                        text = "Host omr-backend via Docker Compose (no paid APIs). Audiveris uses AGPL-3.0; Clarity-OMR uses GPL-3.0 code & CC-BY-SA-4.0 weights; oemer uses MIT.",
+                        text = "Run `docker compose up --build` inside omr-backend/. Use http://10.0.2.2:8080 for emulator or an https:// tunnel for devices. Audiveris 5.11.0 uses AGPL-3.0 (publish source link if exposed publicly).",
                         style = MaterialTheme.typography.labelSmall,
                         color = c.textMuted
                     )
@@ -156,10 +156,27 @@ fun MultiEngineOmrCard(
             // Per-engine honest status & license rows
             OmrEngineId.entries.forEach { engine ->
                 val status = engineStatuses.firstOrNull { it.engine == engine }
-                val ready = status?.available == true || engine == OmrEngineId.SCORE_READER
+                val serverReady = status?.available == true && backendUrl.isNotBlank()
+                val isDraftFallback = status?.isOfflineDraftOnly == true || (!serverReady && engine == OmrEngineId.SCORE_READER && backendUrl.isBlank())
+                val badgeBg = when {
+                    serverReady -> c.successContainer
+                    isDraftFallback -> c.warning.copy(alpha = 0.16f)
+                    else -> c.surface
+                }
+                val badgeFg = when {
+                    serverReady -> c.success
+                    isDraftFallback -> c.warning
+                    else -> c.textMuted
+                }
+                val badgeText = when {
+                    serverReady -> "Server Ready"
+                    isDraftFallback -> "Offline Draft"
+                    engine == OmrEngineId.CLARITY_OMR -> "Disabled"
+                    else -> "Offline"
+                }
                 Surface(
                     color = c.surfaceElevated,
-                    border = BorderStroke(0.7.dp, if (ready) c.success.copy(alpha = 0.45f) else c.border),
+                    border = BorderStroke(0.7.dp, if (serverReady) c.success.copy(alpha = 0.45f) else if (isDraftFallback) c.warning.copy(alpha = 0.45f) else c.border),
                     shape = RoundedCornerShape(6.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -188,24 +205,23 @@ fun MultiEngineOmrCard(
                                 )
                             }
                             Text(
-                                text = status?.detail ?: if (engine == OmrEngineId.SCORE_READER) "On-device engine ready" else "Backend not configured",
+                                text = status?.detail ?: when (engine) {
+                                    OmrEngineId.SCORE_READER -> "Offline Draft CV fallback only (NOT a trained model)"
+                                    OmrEngineId.CLARITY_OMR -> "Experimental — off default path (terms unverified)"
+                                    else -> "Self-hosted backend not configured"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = c.textSecondary,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Surface(
-                            color = if (ready) c.successContainer else c.surface,
-                            shape = RoundedCornerShape(50)
-                        ) {
+                        Surface(color = badgeBg, shape = RoundedCornerShape(50)) {
                             Text(
-                                text = if (status?.available == true && backendUrl.isNotBlank()) "Server Ready"
-                                else if (engine == OmrEngineId.SCORE_READER) "On-Device"
-                                else "Offline",
+                                text = badgeText,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (ready) c.success else c.textMuted,
+                                color = badgeFg,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
@@ -215,11 +231,21 @@ fun MultiEngineOmrCard(
 
             if (lastConsensus != null) {
                 HorizontalDivider(thickness = 0.7.dp, color = c.border)
+                val gateColor = when (lastConsensus.qualityGateStatus) {
+                    "VERIFIED" -> c.success
+                    "REVIEW_REQUIRED" -> c.warning
+                    else -> c.error
+                }
+                val gateLabel = when (lastConsensus.qualityGateStatus) {
+                    "VERIFIED" -> "VERIFIED"
+                    "REVIEW_REQUIRED" -> "REVIEW REQUIRED"
+                    else -> "DRAFT ONLY — DO NOT TRUST"
+                }
                 Text(
-                    text = "LAST RUN: ${lastConsensus.overallConfidencePercent}% verified · Selected: ${lastConsensus.primarySelectedEngine.displayName} · ${lastConsensus.disagreements.size} disagreement(s)",
+                    text = "LAST RUN [$gateLabel]: ${lastConsensus.overallConfidencePercent}% · ${lastConsensus.primarySelectedEngine.displayName} · ${lastConsensus.disagreements.size} disagreement(s)",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (lastConsensus.disagreements.isEmpty()) c.success else c.warning
+                    color = gateColor
                 )
                 val okEngines = lastConsensus.perEngineResults.filter { it.status == EngineRunStatus.OK }
                 if (okEngines.size >= 2) {

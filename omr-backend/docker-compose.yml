@@ -1,16 +1,51 @@
-# Self-hosted multi-engine OMR backend for Piano Studio.
-# Zero paid APIs. Each engine runs isolated in its own container respecting its license:
-#   - score-reader (BreezeWhite/oemer, MIT)
-#   - audiveris    (Audiveris/audiveris, AGPL-3.0)
-#   - clarity-omr  (clquwu/Clarity-OMR, GPL-3.0 code + CC-BY-SA-4.0 weights)
+# Self-hosted OMR backend for Piano Studio (zero paid APIs).
 #
-# Usage:
+# DEFAULT PROFILE (~4.5-5 GB RAM total):
 #   docker compose up --build
-# Then enter http://<your-lan-ip>:8080 inside Piano Studio -> AI Tools -> Multi-Engine OMR Server
-# (or set OMR_BACKEND_URL in .env before building).
+#   Runs ONLY Audiveris 5.11.0 (AGPL-3.0) + Orchestrator.
+#
+# OPTIONAL PROFILES:
+#   docker compose --profile photos up --build        # adds homr (AGPL-3.0 + separation notice)
+#   docker compose --profile oemer up --build         # adds oemer / score-reader (MIT)
+#   docker compose --profile experimental up --build  # adds clarity-omr (unverified terms)
+#
+# After starting, configure http://<server-lan-ip>:8080 (or https:// tunnel URL)
+# inside Piano Studio -> AI Tools -> Self-Hosted OMR Server.
+#
+# AGPL-3.0 NOTICE: Exposing Audiveris over a network requires publishing a link to the
+# corresponding source code (set AGPL_SOURCE_URL / BACKEND_SOURCE_URL below).
 
 services:
+  audiveris:
+    build:
+      context: .
+      dockerfile: Dockerfile.audiveris
+      args:
+        AUDIVERIS_REF: "5.11.0"
+    environment:
+      - JAVA_TOOL_OPTIONS=-Xmx3g
+      - TESSDATA_PREFIX=/usr/share/tessdata
+      - ENGINE_TIMEOUT_SEC=360
+    volumes:
+      - omr_shared:/shared
+    mem_limit: 4g
+    restart: unless-stopped
+
+  homr:
+    profiles: ["photos"]
+    build:
+      context: .
+      dockerfile: Dockerfile.homr
+    environment:
+      - ENGINE_TIMEOUT_SEC=360
+    volumes:
+      - homr_cache:/root/.cache
+      - omr_shared:/shared
+    mem_limit: 4g
+    restart: unless-stopped
+
   score-reader:
+    profiles: ["oemer"]
     build:
       context: .
       dockerfile: Dockerfile.score_reader
@@ -23,19 +58,8 @@ services:
     mem_limit: 3g
     restart: unless-stopped
 
-  audiveris:
-    build:
-      context: .
-      dockerfile: Dockerfile.audiveris
-    environment:
-      - JAVA_TOOL_OPTIONS=-Xmx3g
-      - TESSDATA_PREFIX=/usr/share/tessdata
-    volumes:
-      - omr_shared:/shared
-    mem_limit: 4g
-    restart: unless-stopped
-
   clarity-omr:
+    profiles: ["experimental"]
     build:
       context: .
       dockerfile: Dockerfile.clarity
@@ -55,23 +79,28 @@ services:
     ports:
       - "8080:8080"
     environment:
-      - SCORE_READER_URL=http://score-reader:8001
       - AUDIVERIS_URL=http://audiveris:8002
+      - HOMR_URL=http://homr:8004
+      - SCORE_READER_URL=http://score-reader:8001
       - CLARITY_OMR_URL=http://clarity-omr:8003
+      - ENABLE_HOMR=${ENABLE_HOMR:-0}
+      - ENABLE_OEMER=${ENABLE_OEMER:-0}
+      - ENABLE_CLARITY_OMR=${ENABLE_CLARITY_OMR:-0}
+      - AGPL_SOURCE_URL=https://github.com/Audiveris/audiveris/tree/5.11.0
+      - BACKEND_SOURCE_URL=${BACKEND_SOURCE_URL:-}
       - SHARED_DIR=/shared
       - MAX_UPLOAD_MB=40
-      - ENGINE_TIMEOUT_SEC=180
+      - ENGINE_TIMEOUT_SEC=360
       - MAX_CONCURRENT_ENGINES=2
     volumes:
       - omr_shared:/shared
     depends_on:
-      - score-reader
       - audiveris
-      - clarity-omr
     mem_limit: 1g
     restart: unless-stopped
 
 volumes:
   oemer_cache:
+  homr_cache:
   hf_cache:
   omr_shared:

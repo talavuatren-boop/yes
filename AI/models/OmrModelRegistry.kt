@@ -1,9 +1,9 @@
 package ai.models
 
 /**
- * Registry of evaluated real OMR & audio recognition engines/models with exact licenses,
- * weight availability, and runtime compatibility metadata.
- * Never claims an offline external model ran when it is not installed/configured.
+ * Registry of evaluated OMR & audio recognition engines with pinned versions,
+ * verified license metadata, and honest runtime capability labels.
+ * Never presents the local Kotlin CV draft as equivalent to a trained OMR engine.
  */
 data class OmrModelDescriptor(
     val id: String,
@@ -13,63 +13,81 @@ data class OmrModelDescriptor(
     val runtime: String,
     val weightsInfo: String,
     val runsOnAndroidOnDevice: Boolean,
-    val upstreamRepo: String
+    val upstreamRepo: String,
+    val version: String = "pinned"
 )
 
 object OmrModelRegistry {
-    val VECTOR_PDF_SMUFL = OmrModelDescriptor(
-        id = "vector_pdf_smufl",
-        displayName = "AI/ Vector PDF SMuFL Parser",
-        role = "Primary for MuseScore/SMuFL vector PDFs",
-        license = "First-party (Project License)",
-        runtime = "Pure JVM / Android",
-        weightsInfo = "Deterministic geometry + ToUnicode CMap (no external weights)",
-        runsOnAndroidOnDevice = true,
-        upstreamRepo = "internal://AI/engines/pdf/VectorPdfMusicExtractor.kt"
+    val AUDIVERIS = OmrModelDescriptor(
+        id = "audiveris",
+        displayName = "Audiveris 5.11.0",
+        role = "Primary backend recognition (printed PDFs & scans)",
+        license = "AGPL-3.0 (isolated unmodified HTTP container)",
+        runtime = "Java 25 + Tesseract OCR (Apache-2.0) + FreeType",
+        weightsInfo = "Tesseract eng.traineddata",
+        runsOnAndroidOnDevice = false,
+        upstreamRepo = "https://github.com/Audiveris/audiveris",
+        version = "5.11.0"
     )
 
-    val SCORE_READER_CORE = OmrModelDescriptor(
-        id = "ai_core_omr",
-        displayName = "AI/ Core Vision OMR",
-        role = "Primary on-device OMR for scanned PDFs & photos",
-        license = "First-party (Project License)",
-        runtime = "Pure JVM / Android",
-        weightsInfo = "Deterministic CV + geometry (no external weights required)",
-        runsOnAndroidOnDevice = true,
-        upstreamRepo = "internal://AI/engines/omr/CoreOmrEngine.kt"
+    val HOMR = OmrModelDescriptor(
+        id = "homr",
+        displayName = "homr",
+        role = "Optional second opinion (camera photos)",
+        license = "AGPL-3.0 (separation notice) / CC-BY-SA-4.0 weights",
+        runtime = "Python 3.11 + UNet segmentation + Transformer",
+        weightsInfo = "Fetched inside isolated container (no octave lines/glissandos)",
+        runsOnAndroidOnDevice = false,
+        upstreamRepo = "https://github.com/liebharc/homr",
+        version = "0.4.0"
     )
 
     val OEMER_SCORE_READER = OmrModelDescriptor(
-        id = "oemer",
-        displayName = "Score Reader (oemer)",
-        role = "Neural primary backend OMR (UNet + SegNet ONNX)",
+        id = "score_reader",
+        displayName = "oemer (Score Reader)",
+        role = "Optional neural worker (MIT)",
         license = "MIT",
         runtime = "Python 3.11 + onnxruntime + OpenCV",
         weightsInfo = "1st_*/2nd_* ONNX checkpoints fetched on first container run",
         runsOnAndroidOnDevice = false,
-        upstreamRepo = "https://github.com/BreezeWhite/oemer"
-    )
-
-    val AUDIVERIS = OmrModelDescriptor(
-        id = "audiveris",
-        displayName = "Audiveris",
-        role = "Secondary recognition & validation engine",
-        license = "AGPL-3.0 (isolated HTTP worker container)",
-        runtime = "Java 25 + Tesseract OCR (Apache-2.0) + FreeType",
-        weightsInfo = "Tesseract .traineddata",
-        runsOnAndroidOnDevice = false,
-        upstreamRepo = "https://github.com/Audiveris/audiveris"
+        upstreamRepo = "https://github.com/BreezeWhite/oemer",
+        version = "pinned"
     )
 
     val CLARITY_OMR = OmrModelDescriptor(
         id = "clarity_omr",
-        displayName = "Clarity-OMR",
-        role = "Third experimental cross-check engine",
-        license = "GPL-3.0 code / CC-BY-SA-4.0 weights",
-        runtime = "Python + PyTorch + ultralytics YOLOv8 + timm DaViT-Base",
-        weightsInfo = "huggingface.co/clquwu/Clarity-OMR (yolo.pt, model.safetensors ~200M params)",
+        displayName = "Clarity-OMR (Experimental)",
+        role = "Off default path (unverified repository/license terms)",
+        license = "Unverified — verify upstream before use",
+        runtime = "Python + PyTorch (isolated optional profile)",
+        weightsInfo = "Unverified",
         runsOnAndroidOnDevice = false,
-        upstreamRepo = "https://github.com/clquwu/Clarity-OMR"
+        upstreamRepo = "unverified://clarity-omr",
+        version = "experimental"
+    )
+
+    val VECTOR_PDF_SMUFL = OmrModelDescriptor(
+        id = "vector_pdf_smufl",
+        displayName = "AI/ Vector PDF Inspector",
+        role = "Classifies vector PDFs & extracts staff/barline/glyph metadata",
+        license = "First-party (Project License)",
+        runtime = "Pure JVM / Android",
+        weightsInfo = "Deterministic PDF geometry + ToUnicode CMap",
+        runsOnAndroidOnDevice = true,
+        upstreamRepo = "internal://AI/engines/pdf/VectorPdfMusicExtractor.kt",
+        version = "2.0"
+    )
+
+    val SCORE_READER_CORE = OmrModelDescriptor(
+        id = "ai_core_omr",
+        displayName = "Offline Draft (Fallback CV)",
+        role = "Emergency offline draft ONLY — NOT a trained OMR model",
+        license = "First-party (Project License)",
+        runtime = "Pure JVM / Android",
+        weightsInfo = "Classical CV heuristics only (review required)",
+        runsOnAndroidOnDevice = true,
+        upstreamRepo = "internal://AI/engines/omr/TwoPassOmrPipeline.kt",
+        version = "draft-2.0"
     )
 
     val POLYPHONIC_DSP_V2 = OmrModelDescriptor(
@@ -80,15 +98,17 @@ object OmrModelRegistry {
         runtime = "Pure JVM / Android (8192-pt Hann FFT + harmonic comb peeling)",
         weightsInfo = "Analytical DSP (zero network cost)",
         runsOnAndroidOnDevice = true,
-        upstreamRepo = "internal://AI/engines/audio/AudioTranscriptionEngine.kt"
+        upstreamRepo = "internal://AI/engines/audio/AudioTranscriptionEngine.kt",
+        version = "2.0"
     )
 
     val ALL_MODELS = listOf(
+        AUDIVERIS,
+        HOMR,
+        OEMER_SCORE_READER,
+        CLARITY_OMR,
         VECTOR_PDF_SMUFL,
         SCORE_READER_CORE,
-        OEMER_SCORE_READER,
-        AUDIVERIS,
-        CLARITY_OMR,
         POLYPHONIC_DSP_V2
     )
 }

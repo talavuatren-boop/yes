@@ -40,6 +40,7 @@ def health():
     binary = shutil.which("Audiveris")
     return {
         "engine": "audiveris",
+        "version": os.environ.get("AUDIVERIS_VERSION", "5.11.0"),
         "license": "AGPL-3.0",
         "available": binary is not None,
         "binary": binary,
@@ -68,7 +69,7 @@ def run_job(req: JobRequest):
                 ],
                 capture_output=True,
                 text=True,
-                timeout=int(os.environ.get("ENGINE_TIMEOUT_SEC", "180")),
+                timeout=int(os.environ.get("ENGINE_TIMEOUT_SEC", "360")),
             )
             if proc.returncode != 0:
                 raise RuntimeError(proc.stderr.strip()[-500:] or f"Audiveris exit {proc.returncode}")

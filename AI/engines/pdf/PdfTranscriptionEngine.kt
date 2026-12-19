@@ -115,9 +115,9 @@ class PdfTranscriptionEngine(
             }
         }
 
-        // Step 3: Self-hosted multi-engine external OMR (oemer MIT, Audiveris AGPL-3.0, Clarity-OMR GPL-3.0)
-        onProgress("Checking self-hosted OMR engines...", 32)
-        val externalOutcomes = externalClient.runAllConfigured(file, title)
+        // Step 3: Self-hosted OMR backend (Audiveris 5.11.0 primary, optional homr/oemer/clarity)
+        onProgress("Checking self-hosted OMR backend (Audiveris)...", 30)
+        val externalOutcomes = externalClient.runAllConfigured(file, title, sourceKind = sourceKind, onProgress = onProgress)
         for (o in externalOutcomes) {
             enginesUsed.add(o.summary)
             if (o.score != null && o.score.measures.isNotEmpty()) {
@@ -130,9 +130,10 @@ class PdfTranscriptionEngine(
             }
         }
 
-        // Step 4: On-device Core Vision OMR (using caller rasterizer or direct embedded JPEG extraction)
-        if (candidates.none { it.engineId == OmrModelRegistry.OEMER_SCORE_READER.id }) {
-            onProgress("Decoding PDF pages for AI/ Core Vision OMR...", 48)
+        // Step 4: Offline Draft Fallback CV ONLY when no trained/backend OMR engine returned a score
+        val hasBackendCandidate = candidates.any { it.engineId in setOf("audiveris", "homr", "score_reader", "clarity_omr") }
+        if (!hasBackendCandidate) {
+            onProgress("Backend unavailable — running Offline Draft (Fallback CV)...", 52)
             val enableDeskew = structure.dominantKind != PdfPageKind.VECTOR
             val pages: List<GrayImage> = when {
                 rasterizePages != null -> {
@@ -170,7 +171,7 @@ class PdfTranscriptionEngine(
                         OmrModelRegistry.SCORE_READER_CORE.id,
                         OmrModelRegistry.SCORE_READER_CORE.displayName,
                         OmrModelRegistry.SCORE_READER_CORE.license,
-                        "OK", elapsed, "${omrScore.measures.size} bars, ${omrScore.soundingNoteCount} notes"
+                        "OFFLINE_DRAFT", elapsed, "${omrScore.measures.size} bars, ${omrScore.soundingNoteCount} notes (draft fallback — review required)"
                     )
                 )
             } else {

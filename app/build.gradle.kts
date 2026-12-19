@@ -71,7 +71,10 @@ android {
         "../AI/engines",
         "../AI/models",
         "../AI/preprocessing",
+        "../AI/pitch",
+        "../AI/rhythm",
         "../AI/notation",
+        "../AI/comparison",
         "../AI/postprocessing",
         "../AI/correction",
         "../AI/exporters"

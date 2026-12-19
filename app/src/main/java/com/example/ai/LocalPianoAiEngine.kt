@@ -144,26 +144,37 @@ class LocalPianoAiEngine(private val context: Context) {
 
         val mappedEngines = output.enginesUsed.mapNotNull { e ->
             val engineId = when (e.engineId) {
-                "oemer", "ai_core_omr", "vector_pdf_smufl", "pdf_embedded_musicxml", "pdf_embedded_midi" -> OmrEngineId.SCORE_READER
                 "audiveris" -> OmrEngineId.AUDIVERIS
+                "homr" -> OmrEngineId.HOMR
+                "score_reader", "oemer", "ai_core_omr", "vector_pdf_smufl", "pdf_embedded_musicxml", "pdf_embedded_midi" -> OmrEngineId.SCORE_READER
                 "clarity_omr" -> OmrEngineId.CLARITY_OMR
                 else -> null
             } ?: return@mapNotNull null
             val st = when (e.status.uppercase()) {
                 "OK" -> EngineRunStatus.OK
+                "OFFLINE_DRAFT" -> EngineRunStatus.OFFLINE_DRAFT
                 "NOT_CONFIGURED" -> EngineRunStatus.NOT_CONFIGURED
                 "ERROR" -> EngineRunStatus.ERROR
                 else -> EngineRunStatus.UNAVAILABLE
             }
+            val isLocal = e.engineId !in setOf("audiveris", "homr", "score_reader", "oemer", "clarity_omr")
             EngineTranscriptionResult(
                 engine = engineId,
                 status = st,
                 elapsedMs = e.elapsedMs,
-                score = if (st == EngineRunStatus.OK) doc else null,
-                rawMusicXml = if (st == EngineRunStatus.OK) output.musicXml else null,
+                score = if (st == EngineRunStatus.OK || st == EngineRunStatus.OFFLINE_DRAFT) doc else null,
+                rawMusicXml = if (st == EngineRunStatus.OK || st == EngineRunStatus.OFFLINE_DRAFT) output.musicXml else null,
                 errorMessage = if (st != EngineRunStatus.OK) e.detail else null,
-                executedLocally = e.engineId != "oemer" && e.engineId != "audiveris" && e.engineId != "clarity_omr"
+                executedLocally = isLocal
             )
+        }.sortedBy {
+            when (it.status) {
+                EngineRunStatus.OK -> 0
+                EngineRunStatus.OFFLINE_DRAFT -> 1
+                EngineRunStatus.ERROR -> 2
+                EngineRunStatus.UNAVAILABLE -> 3
+                EngineRunStatus.NOT_CONFIGURED -> 4
+            }
         }.distinctBy { it.engine }
 
         val mappedIssues = output.validation.issues.map { i ->
@@ -177,13 +188,38 @@ class LocalPianoAiEngine(private val context: Context) {
             )
         }
 
+        val realDisagreements = mappedIssues.filter { it.issueType == "ENGINE_DISAGREEMENT" }.map { iss ->
+            com.example.music.omr.EngineDisagreement(
+                measureNumber = iss.measureNumber,
+                beatPosition = iss.beatPosition,
+                category = com.example.music.omr.NotationCategory.PITCH,
+                noteId = iss.noteId.orEmpty(),
+                engineValues = emptyMap(),
+                resolution = iss.detail
+            )
+        }
+
         val usedBackend = mappedEngines.any { !it.executedLocally && it.status == EngineRunStatus.OK }
+        val usedOfflineDraft = output.enginesUsed.any { it.engineId == "ai_core_omr" } && !usedBackend
+        val winningEngine = when {
+            mappedEngines.any { it.engine == OmrEngineId.AUDIVERIS && it.status == EngineRunStatus.OK } -> OmrEngineId.AUDIVERIS
+            mappedEngines.any { it.engine == OmrEngineId.HOMR && it.status == EngineRunStatus.OK } -> OmrEngineId.HOMR
+            else -> OmrEngineId.SCORE_READER
+        }
+        val timingRatio = if (output.validation.totalMeasures > 0) {
+            output.validation.validTimingMeasures.toDouble() / output.validation.totalMeasures
+        } else 0.0
+        val gateLabel = when {
+            usedOfflineDraft || output.validation.validTimingMeasures == 0 || timingRatio < 0.50 -> "DRAFT_ONLY_INVALID"
+            timingRatio < 0.85 || realDisagreements.isNotEmpty() -> "REVIEW_REQUIRED"
+            else -> "VERIFIED"
+        }
         val okNames = mappedEngines.filter { it.status == EngineRunStatus.OK }.joinToString(" + ") { it.engine.displayName }
 
         val consensus = MultiEngineConsensusResult(
             verifiedScore = doc,
             verifiedMusicXml = output.musicXml,
-            primarySelectedEngine = OmrEngineId.SCORE_READER,
+            primarySelectedEngine = winningEngine,
             perEngineResults = mappedEngines,
             categoryComparisons = com.example.music.omr.NotationCategory.entries.map { cat ->
                 com.example.music.omr.NotationCategoryComparison(
@@ -191,17 +227,22 @@ class LocalPianoAiEngine(private val context: Context) {
                     measuresChecked = output.validation.totalMeasures,
                     measuresAgreed = output.validation.validTimingMeasures,
                     agreementPercent = output.validation.confidencePercent,
-                    conflictCount = mappedIssues.count { it.issueType == "ENGINE_DISAGREEMENT" }
+                    conflictCount = realDisagreements.size
                 )
             },
-            disagreements = emptyList(),
+            disagreements = realDisagreements,
             verificationIssues = mappedIssues,
             overallConfidencePercent = output.validation.confidencePercent,
-            usedMultiEngineBackend = usedBackend
+            usedMultiEngineBackend = usedBackend,
+            qualityGateStatus = gateLabel
         )
         val report = PianoHarmonyAnalyzer.buildReport(
             score = doc,
-            sourceLabel = if (usedBackend) "AI/ Multi-Engine ($okNames)" else "AI/ Core Vision OMR (Audiveris/Clarity offline)",
+            sourceLabel = when {
+                usedBackend -> "Self-Hosted OMR ($okNames)"
+                usedOfflineDraft -> "Offline Draft CV — Review Required (Audiveris offline)"
+                else -> "${output.score.sourceEngine} ($gateLabel)"
+            },
             mediaDurationMs = ((doc.totalBeats / doc.tempoBpm.coerceAtLeast(30)) * 60_000.0).roundToInt().toLong(),
             usedVisualKeyframes = false,
             confidencePercent = output.validation.confidencePercent

@@ -11,39 +11,53 @@ enum class OmrEngineId(
     val repoUrl: String,
     val priorityOrder: Int
 ) {
-    SCORE_READER(
-        apiKey = "score_reader",
-        displayName = "Score Reader",
-        roleLabel = "Primary Recognition",
-        licenseLabel = "On-Device / MIT (oemer)",
-        repoUrl = "https://github.com/BreezeWhite/oemer",
-        priorityOrder = 0
-    ),
     AUDIVERIS(
         apiKey = "audiveris",
-        displayName = "Audiveris",
-        roleLabel = "Secondary & Validator",
+        displayName = "Audiveris 5.11.0",
+        roleLabel = "Primary (Printed PDFs & Scans)",
         licenseLabel = "AGPL-3.0",
         repoUrl = "https://github.com/Audiveris/audiveris",
+        priorityOrder = 0
+    ),
+    HOMR(
+        apiKey = "homr",
+        displayName = "homr",
+        roleLabel = "Optional Second Opinion (Photos)",
+        licenseLabel = "AGPL-3.0 / CC-BY-SA-4.0",
+        repoUrl = "https://github.com/liebharc/homr",
         priorityOrder = 1
+    ),
+    SCORE_READER(
+        apiKey = "score_reader",
+        displayName = "oemer / Offline Draft",
+        roleLabel = "Optional Worker · Offline Fallback",
+        licenseLabel = "MIT (oemer) / First-party Draft",
+        repoUrl = "https://github.com/BreezeWhite/oemer",
+        priorityOrder = 2
     ),
     CLARITY_OMR(
         apiKey = "clarity_omr",
         displayName = "Clarity-OMR",
-        roleLabel = "Experimental Cross-Check",
-        licenseLabel = "GPL-3.0 / CC-BY-SA-4.0",
-        repoUrl = "https://github.com/clquwu/Clarity-OMR",
-        priorityOrder = 2
+        roleLabel = "Experimental (Off Default)",
+        licenseLabel = "Unverified — Disabled",
+        repoUrl = "",
+        priorityOrder = 3
     );
 
     companion object {
-        fun fromApiKey(key: String?): OmrEngineId? =
-            entries.firstOrNull { it.apiKey.equals(key, ignoreCase = true) }
+        fun fromApiKey(key: String?): OmrEngineId? = when (key?.lowercase()?.trim()) {
+            "audiveris" -> AUDIVERIS
+            "homr" -> HOMR
+            "score_reader", "oemer", "ai_core_omr" -> SCORE_READER
+            "clarity_omr" -> CLARITY_OMR
+            else -> null
+        }
     }
 }
 
 enum class EngineRunStatus {
     OK,
+    OFFLINE_DRAFT,
     UNAVAILABLE,
     NOT_CONFIGURED,
     ERROR
@@ -65,7 +79,8 @@ enum class NotationCategory(val label: String) {
 data class EngineHealthInfo(
     val engine: OmrEngineId,
     val available: Boolean,
-    val detail: String
+    val detail: String,
+    val isOfflineDraftOnly: Boolean = false
 )
 
 data class EngineTranscriptionResult(
@@ -104,7 +119,8 @@ data class MultiEngineConsensusResult(
     val disagreements: List<EngineDisagreement>,
     val verificationIssues: List<VerificationIssue>,
     val overallConfidencePercent: Int,
-    val usedMultiEngineBackend: Boolean
+    val usedMultiEngineBackend: Boolean,
+    val qualityGateStatus: String = "REVIEW_REQUIRED"
 )
 
 data class EngineCategoryAccuracy(

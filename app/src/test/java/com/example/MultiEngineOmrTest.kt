@@ -189,7 +189,7 @@ class MultiEngineOmrTest {
         assertEquals(3, report.pieceCount)
         assertEquals(10, report.bestEngineByCategory.size)
         // Audiveris matches 100% on key signature while Clarity-OMR fails measure 0 key signature
-        assertEquals(OmrEngineId.SCORE_READER, report.bestEngineByCategory[NotationCategory.KEY_SIGNATURE]?.first)
+        assertEquals(OmrEngineId.AUDIVERIS, report.bestEngineByCategory[NotationCategory.KEY_SIGNATURE]?.first)
         val audKey = report.accuracies.first { it.engine == OmrEngineId.AUDIVERIS && it.category == NotationCategory.KEY_SIGNATURE }
         val clKey = report.accuracies.first { it.engine == OmrEngineId.CLARITY_OMR && it.category == NotationCategory.KEY_SIGNATURE }
         assertTrue("Expected Audiveris key accuracy (${audKey.accuracyPercent}) > Clarity (${clKey.accuracyPercent})", audKey.accuracyPercent > clKey.accuracyPercent)

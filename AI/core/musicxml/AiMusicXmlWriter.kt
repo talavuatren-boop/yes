@@ -49,9 +49,15 @@ object AiMusicXmlWriter {
                     activeTime = t
                 }
                 if (mIdx == 0) {
-                    sb.appendLine("""        <staves>2</staves>""")
-                    sb.appendLine("""        <clef number="1"><sign>G</sign><line>2</line></clef>""")
-                    sb.appendLine("""        <clef number="2"><sign>F</sign><line>4</line></clef>""")
+                    val staffSet = (measure.clefChanges.keys + measure.notes.map { it.staff }).toSortedSet()
+                    val numStaves = if (staffSet.size == 1 && staffSet.first() == 1 && measure.clefChanges.containsKey(1)) 1 else 2
+                    sb.appendLine("""        <staves>$numStaves</staves>""")
+                    val c1 = measure.clefChanges[1] ?: CanonicalClef.TREBLE
+                    sb.appendLine("""        <clef number="1"><sign>${c1.xmlSign}</sign><line>${c1.xmlLine}</line></clef>""")
+                    if (numStaves >= 2) {
+                        val c2 = measure.clefChanges[2] ?: CanonicalClef.BASS
+                        sb.appendLine("""        <clef number="2"><sign>${c2.xmlSign}</sign><line>${c2.xmlLine}</line></clef>""")
+                    }
                 } else {
                     measure.clefChanges.toSortedMap().forEach { (staff, clef) ->
                         sb.appendLine("""        <clef number="$staff"><sign>${clef.xmlSign}</sign><line>${clef.xmlLine}</line></clef>""")
@@ -72,15 +78,18 @@ object AiMusicXmlWriter {
             val barDurDiv = ((measure.actualDurationBeats?.takeIf { it > 0.05 } ?: activeTime.quarterBeats) * DIVISIONS).roundToInt()
             val byStaff = measure.notes.groupBy { it.staff }.toSortedMap()
             var wroteAnyStaff = false
-            for ((staff, staffNotes) in byStaff) {
-                if (wroteAnyStaff) {
-                    sb.appendLine("""      <backup><duration>$barDurDiv</duration></backup>""")
+            var lastCursorDiv = 0
+            for ((_, staffNotes) in byStaff) {
+                if (wroteAnyStaff && lastCursorDiv > 0) {
+                    // Always back up by the ACTUAL cursor position (not barDurDiv) so overflowing bars never shift staff 2!
+                    sb.appendLine("""      <backup><duration>$lastCursorDiv</duration></backup>""")
                 }
                 val byVoice = staffNotes.groupBy { it.voice }.toSortedMap()
                 var wroteVoice = false
+                var voiceCursorDiv = 0
                 for ((_, vNotes) in byVoice) {
-                    if (wroteVoice) {
-                        sb.appendLine("""      <backup><duration>$barDurDiv</duration></backup>""")
+                    if (wroteVoice && voiceCursorDiv > 0) {
+                        sb.appendLine("""      <backup><duration>$voiceCursorDiv</duration></backup>""")
                     }
                     val sorted = vNotes.sortedWith(compareBy({ it.startBeat }, { if (it.isGrace) 0 else 1 }, { if (it.chordWithPrevious) 1 else 0 }, { -(it.pitch?.midiNumber ?: 0) }))
                     var cursorDiv = 0
@@ -109,9 +118,12 @@ object AiMusicXmlWriter {
                     }
                     if (cursorDiv < barDurDiv) {
                         sb.appendLine("""      <forward><duration>${barDurDiv - cursorDiv}</duration></forward>""")
+                        cursorDiv = barDurDiv
                     }
+                    voiceCursorDiv = cursorDiv
                     wroteVoice = true
                 }
+                lastCursorDiv = voiceCursorDiv
                 wroteAnyStaff = true
             }
 

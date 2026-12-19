@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 
-ENGINE_PRIORITY = ["score_reader", "audiveris", "clarity_omr"]
+ENGINE_PRIORITY = ["audiveris", "homr", "score_reader", "clarity_omr"]
 CATEGORIES = [
     "key_signature",
     "time_signature",
@@ -329,12 +329,21 @@ def compare_engine_outputs(engine_xml: Dict[str, str]) -> dict:
 
     if len(engines) == 1:
         val = validations[selected_engine]
+        raw_conf = int(round(val["timing_ratio"] * 100 - val["duplicate_count"] * 5))
+        if val["total_measures"] > 0 and val["valid_measures"] == 0:
+            cap = 35
+        elif val["timing_ratio"] < 0.5:
+            cap = 45
+        elif val["timing_ratio"] < 0.85:
+            cap = 75
+        else:
+            cap = 92
         return {
             "selected_engine": selected_engine,
             "musicxml": engine_xml[selected_engine],
-            "confidence_percent": 0,  # Single-engine output is verified honestly on-client; never fake agreement
+            "confidence_percent": max(0, min(cap, raw_conf)),
             "single_engine_only": True,
-            "category_agreement": {c: 1.0 for c in CATEGORIES},
+            "category_agreement": {},  # Single engine has no cross-engine agreement
             "disagreements": [],
             "validation_summary": validations,
             "structural_warnings": val["issues"],

@@ -151,6 +151,43 @@ data class CanonicalPedalEvent(
     val pedalType: CanonicalPedalType = CanonicalPedalType.SUSTAIN
 )
 
+enum class ValidationStatus {
+    VERIFIED,
+    UNCERTAIN,
+    ERROR_DETECTED,
+    CORRECTED_PASS2,
+    USER_VERIFIED
+}
+
+data class SourceNoteAnchor(
+    val pageIndex: Int,
+    val systemIndex: Int,
+    val staffIndex: Int, // 1 = top/treble, 2 = bottom/bass
+    val measureIndex: Int,
+    val xCenter: Double,
+    val yCenter: Double,
+    val boxLeft: Int,
+    val boxTop: Int,
+    val boxRight: Int,
+    val boxBottom: Int,
+    val staffSpacing: Double,
+    val staffTopY: Int,
+    val staffBottomY: Int,
+    val rawStaffStep: Int,
+    val clefUsed: CanonicalClef,
+    val stemUp: Boolean? = null,
+    val beamCountObserved: Int = 0,
+    val dotCountObserved: Int = 0,
+    val accidentalBox: IntArray? = null // [x0, y0, x1, y1]
+)
+
+data class NoteConfidenceBreakdown(
+    val visualDetection: Float,
+    val pitchConfidence: Float,
+    val rhythmConfidence: Float,
+    val validationStatus: ValidationStatus
+)
+
 data class CanonicalNote(
     val id: String,
     val pitch: CanonicalPitch?,
@@ -178,7 +215,9 @@ data class CanonicalNote(
     val slurStop: Boolean = false,
     val confidence: Float = 1.0f,
     val isUncertain: Boolean = false,
-    val userVerified: Boolean = false
+    val userVerified: Boolean = false,
+    val anchor: SourceNoteAnchor? = null,
+    val confidenceBreakdown: NoteConfidenceBreakdown? = null
 )
 
 data class CanonicalMeasure(

@@ -14,7 +14,8 @@ import java.io.File
 
 /**
  * Format-specific image OMR engine for PNG, JPG, and WebP sheet-music photographs or scans.
- * Always keeps external self-hosted engines (oemer, Audiveris, Clarity-OMR) optional and honest.
+ * Prioritizes self-hosted Audiveris 5.11.0 / optional homr. Falls back honestly to
+ * Offline Draft (Fallback CV) ONLY when no backend engine returns a score.
  */
 class ImageOmrEngine(
     private val config: AiTransConfig = AiTransConfig(),
@@ -31,8 +32,8 @@ class ImageOmrEngine(
         val enginesUsed = mutableListOf<EngineExecutionSummary>()
         val diagnostics = mutableListOf<String>()
 
-        onProgress("Checking self-hosted OMR engines...", 18)
-        for (o in externalClient.runAllConfigured(file, title)) {
+        onProgress("Checking self-hosted OMR backend (Audiveris / homr)...", 18)
+        for (o in externalClient.runAllConfigured(file, title, sourceKind = CanonicalSourceKind.IMAGE_OMR, onProgress = onProgress)) {
             enginesUsed.add(o.summary)
             if (o.score != null && o.score.measures.isNotEmpty()) {
                 candidates.add(
@@ -44,33 +45,36 @@ class ImageOmrEngine(
             }
         }
 
-        onProgress("Running AI/ Core Vision OMR on sheet image...", 52)
-        val t0 = System.currentTimeMillis()
-        val (localScore, omrDiag) = CoreOmrEngine.recognizePages(
-            pages = listOf(grayImage to true),
-            title = title,
-            sourceKind = CanonicalSourceKind.IMAGE_OMR
-        )
-        val elapsed = System.currentTimeMillis() - t0
-        diagnostics.addAll(omrDiag)
-        candidates.add(
-            CandidateEngineScore(
-                OmrModelRegistry.SCORE_READER_CORE.id,
-                OmrModelRegistry.SCORE_READER_CORE.displayName,
-                OmrModelRegistry.SCORE_READER_CORE.license,
-                localScore
+        val hasBackendCandidate = candidates.any { it.engineId in setOf("audiveris", "homr", "score_reader", "clarity_omr") }
+        if (!hasBackendCandidate) {
+            onProgress("Backend unavailable — running Offline Draft (Fallback CV)...", 54)
+            val t0 = System.currentTimeMillis()
+            val (localScore, omrDiag) = CoreOmrEngine.recognizePages(
+                pages = listOf(grayImage to true),
+                title = title,
+                sourceKind = CanonicalSourceKind.IMAGE_OMR
             )
-        )
-        enginesUsed.add(
-            EngineExecutionSummary(
-                OmrModelRegistry.SCORE_READER_CORE.id,
-                OmrModelRegistry.SCORE_READER_CORE.displayName,
-                OmrModelRegistry.SCORE_READER_CORE.license,
-                "OK", elapsed, "${localScore.measures.size} bars, ${localScore.soundingNoteCount} notes"
+            val elapsed = System.currentTimeMillis() - t0
+            diagnostics.addAll(omrDiag)
+            candidates.add(
+                CandidateEngineScore(
+                    OmrModelRegistry.SCORE_READER_CORE.id,
+                    OmrModelRegistry.SCORE_READER_CORE.displayName,
+                    OmrModelRegistry.SCORE_READER_CORE.license,
+                    localScore
+                )
             )
-        )
+            enginesUsed.add(
+                EngineExecutionSummary(
+                    OmrModelRegistry.SCORE_READER_CORE.id,
+                    OmrModelRegistry.SCORE_READER_CORE.displayName,
+                    OmrModelRegistry.SCORE_READER_CORE.license,
+                    "OFFLINE_DRAFT", elapsed, "${localScore.measures.size} bars, ${localScore.soundingNoteCount} notes (draft fallback — review required)"
+                )
+            )
+        }
 
-        onProgress("Validating and cross-checking...", 90)
+        onProgress("Validating and applying quality gate...", 90)
         val adj = MultiEngineAdjudicator.adjudicate(candidates)
         diagnostics.addAll(adj.diagnostics)
         val winner = adj.selectedScore.copy(warnings = diagnostics)
@@ -106,7 +110,7 @@ class ImageOmrEngine(
                     OmrModelRegistry.SCORE_READER_CORE.id,
                     OmrModelRegistry.SCORE_READER_CORE.displayName,
                     OmrModelRegistry.SCORE_READER_CORE.license,
-                    "OK", elapsed, "${score.measures.size} bars, ${score.soundingNoteCount} notes"
+                    "OFFLINE_DRAFT", elapsed, "${score.measures.size} bars, ${score.soundingNoteCount} notes (draft fallback)"
                 )
             ),
             diagnostics = diag
