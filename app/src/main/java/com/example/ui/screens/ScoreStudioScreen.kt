@@ -249,6 +249,8 @@ private fun NotationScoreStudioContent(
     var showLoopDialog by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showUncertainReviewDialog by remember { mutableStateOf(false) }
+    val originalSource = remember(score.id) { viewModel.getOriginalSourceFile(score.id) }
+    var showSourceComparison by remember(score.id) { mutableStateOf(false) }
 
     var editorHand by remember { mutableStateOf(Hand.RIGHT) }
     var editorNoteType by remember { mutableStateOf(NoteType.QUARTER) }
@@ -424,6 +426,28 @@ private fun NotationScoreStudioContent(
                             modifier = Modifier.testTag("toggle_edit_mode")
                         )
 
+                        if (originalSource != null) {
+                            FilterChip(
+                                selected = showSourceComparison,
+                                onClick = { showSourceComparison = !showSourceComparison },
+                                shape = RoundedCornerShape(6.dp),
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Compare,
+                                        contentDescription = "Compare with original source",
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                },
+                                label = { Text("Source", style = MaterialTheme.typography.labelSmall) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = c.secondaryContainer,
+                                    selectedLabelColor = c.onSecondaryContainer,
+                                    selectedLeadingIconColor = c.onSecondaryContainer
+                                ),
+                                modifier = Modifier.testTag("toggle_source_comparison")
+                            )
+                        }
+
                         IconButton(
                             onClick = { onToggleFullscreen(!fullscreen) },
                             modifier = Modifier
@@ -507,12 +531,27 @@ private fun NotationScoreStudioContent(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                TextButton(
-                                    onClick = { showUncertainReviewDialog = true },
-                                    contentPadding = PaddingValues(horizontal = 8.dp),
-                                    modifier = Modifier.minimumInteractiveComponentSize().testTag("review_uncertain_button")
-                                ) {
-                                    Text("Review", color = c.warning, fontWeight = FontWeight.Bold)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (originalSource != null) {
+                                        TextButton(
+                                            onClick = { showSourceComparison = !showSourceComparison },
+                                            contentPadding = PaddingValues(horizontal = 8.dp),
+                                            modifier = Modifier.minimumInteractiveComponentSize().testTag("compare_source_banner_button")
+                                        ) {
+                                            Text(
+                                                if (showSourceComparison) "Hide Src" else "Compare",
+                                                color = c.onSecondaryContainer,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                    TextButton(
+                                        onClick = { showUncertainReviewDialog = true },
+                                        contentPadding = PaddingValues(horizontal = 8.dp),
+                                        modifier = Modifier.minimumInteractiveComponentSize().testTag("review_uncertain_button")
+                                    ) {
+                                        Text("Review", color = c.warning, fontWeight = FontWeight.Bold)
+                                    }
                                 }
                             }
                         }
@@ -643,10 +682,109 @@ private fun NotationScoreStudioContent(
                     )
                 }
 
-                // Sheet Music Paper Desk
+                // Sheet Music Paper Desk (with optional Side-by-Side Original Source Comparison)
+                val showSplitSource = showSourceComparison && originalSource != null
+                val comparisonContent: @Composable (Modifier) -> Unit = { paneMod ->
+                    val src = originalSource!!
+                    Surface(
+                        color = c.surface,
+                        border = BorderStroke(1.dp, c.border),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = paneMod
+                            .padding(6.dp)
+                            .testTag("source_comparison_pane")
+                    ) {
+                        ReferenceSheetViewer(
+                            file = src.first,
+                            title = score.title,
+                            isPdf = src.second,
+                            onBack = { showSourceComparison = false },
+                            onConvertToNotation = {},
+                            onNavigateToAiLab = {},
+                            comparisonMode = true
+                        )
+                    }
+                }
+                if (showSplitSource && !isWideWorkspace) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    ) {
+                        comparisonContent(
+                            Modifier
+                                .weight(0.45f)
+                                .fillMaxWidth()
+                        )
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .weight(0.55f)
+                                .fillMaxWidth()
+                                .background(if (hasStageBackdrop) Color.Transparent else c.bg)
+                        ) {
+                            val baseWidth = (maxWidth - 20.dp).coerceAtLeast(240.dp)
+                            val pageRenderWidth = (baseWidth * zoomFactor).coerceAtLeast(260.dp)
+                            val listWidth = maxOf(maxWidth, pageRenderWidth + 20.dp)
+                            val hScroll = rememberScrollState()
+                            if (pagePlan == null) {
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(color = c.onSecondaryContainer, strokeWidth = 2.5.dp)
+                                }
+                            } else {
+                                Box(modifier = Modifier.fillMaxSize().horizontalScroll(hScroll)) {
+                                    LazyColumn(
+                                        state = listState,
+                                        modifier = Modifier.width(listWidth).fillMaxHeight(),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        items(pagePlan.pages, key = { it.pageIndex }) { page ->
+                                            SheetMusicPageCanvas(
+                                                score = score,
+                                                page = page,
+                                                totalPages = pagePlan.pages.size,
+                                                activeNoteIds = emptySet(),
+                                                selectedNoteId = selectedNote?.id,
+                                                selectedMeasureIndex = selectedMeasureIndex,
+                                                fingerMap = playbackState.activeFingers,
+                                                showFingerings = showFingerings,
+                                                editMode = editMode,
+                                                isPlaying = playbackState.isPlaying,
+                                                currentBeatSnapshot = if (playbackState.isPlaying) 0.0 else playbackState.currentBeat,
+                                                beatProvider = beatProvider,
+                                                precomputedCache = pageCaches[page.pageIndex],
+                                                activeNoteIdsProvider = activeNoteIdsProvider,
+                                                onNoteOrMeasureTapped = { mIdx, tappedNote, beat ->
+                                                    selectedMeasureIndex = mIdx
+                                                    selectedNote = tappedNote
+                                                    targetBeatForAdd = beat
+                                                    if (!editMode) {
+                                                        playbackEngine.seekToBeat(score.firstPlaybackBeatForMeasure(mIdx) + beat)
+                                                    } else if (tappedNote?.pitch != null) {
+                                                        editorPitchMidi = tappedNote.pitch.midiNumber
+                                                        editorHand = tappedNote.hand
+                                                    }
+                                                },
+                                                modifier = Modifier.width(pageRenderWidth)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                if (showSplitSource && isWideWorkspace) {
+                    comparisonContent(
+                        Modifier
+                            .weight(0.45f)
+                            .fillMaxHeight()
+                    )
+                }
                 BoxWithConstraints(
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(if (showSplitSource && isWideWorkspace) 0.55f else 1f)
                         .fillMaxHeight()
                         .background(if (hasStageBackdrop) Color.Transparent else c.bg)
                 ) {
@@ -761,6 +899,7 @@ private fun NotationScoreStudioContent(
                             }
                         }
                     }
+                }
                 }
             }
 
@@ -1072,18 +1211,38 @@ private fun NotationScoreStudioContent(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = c.textSecondary
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (issue.noteId.isNotBlank()) {
+                                        OutlinedButton(
+                                            onClick = { viewModel.correctUncertainNotePitch(issue.measureNumber, issue.noteId, -1) },
+                                            shape = RoundedCornerShape(6.dp),
+                                            contentPadding = PaddingValues(horizontal = 6.dp),
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        ) {
+                                            Text("-½", style = MaterialTheme.typography.labelSmall, color = c.textPrimary)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { viewModel.correctUncertainNotePitch(issue.measureNumber, issue.noteId, +1) },
+                                            shape = RoundedCornerShape(6.dp),
+                                            contentPadding = PaddingValues(horizontal = 6.dp),
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        ) {
+                                            Text("+½", style = MaterialTheme.typography.labelSmall, color = c.textPrimary)
+                                        }
+                                    }
                                     OutlinedButton(
                                         onClick = { onConfirmUncertainNote(issue.measureNumber, issue.noteId, true) },
                                         shape = RoundedCornerShape(6.dp),
-                                        modifier = Modifier.weight(1f)
+                                        contentPadding = PaddingValues(horizontal = 8.dp),
+                                        modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
                                     ) {
                                         Text("Confirm", style = MaterialTheme.typography.labelSmall, color = c.success)
                                     }
                                     OutlinedButton(
                                         onClick = { onConfirmUncertainNote(issue.measureNumber, issue.noteId, false) },
                                         shape = RoundedCornerShape(6.dp),
-                                        modifier = Modifier.weight(1f)
+                                        contentPadding = PaddingValues(horizontal = 8.dp),
+                                        modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
                                     ) {
                                         Text("Remove", style = MaterialTheme.typography.labelSmall, color = c.error)
                                     }

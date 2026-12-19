@@ -94,7 +94,9 @@ enum class NoteType(
 
 enum class Clef {
     TREBLE,
-    BASS
+    BASS,
+    ALTO,
+    TENOR
 }
 
 enum class ScoreFormat(val label: String) {
@@ -269,7 +271,11 @@ data class ScoreNote(
     val tupletActual: Int? = null,
     val tupletNormal: Int? = null,
     val dotCount: Int = if (dotted) 1 else 0,
-    val clef: Clef? = null
+    val clef: Clef? = null,
+    val slurStart: Boolean = false,
+    val slurStop: Boolean = false,
+    val articulation: String? = null,
+    val dynamicMark: String? = null
 ) {
     /**
      * Exact augmentation dot count (0, 1, or 2) honoring both explicit dotCount and legacy dotted/durationBeats.

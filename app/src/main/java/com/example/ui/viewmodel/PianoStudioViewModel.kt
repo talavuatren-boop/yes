@@ -933,15 +933,20 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    fun getOriginalSourceFile(scoreId: String): Pair<File, Boolean>? {
+        return repository.getOriginalSourceForScore(scoreId)
+    }
+
     fun transposeNoteInMeasure(measureIndex: Int, noteId: String, semitones: Int) {
         updateActiveNotation { doc ->
             val measures = doc.measures.toMutableList()
             val m = measures.getOrNull(measureIndex) ?: return@updateActiveNotation doc
+            val effectiveKey = m.keySignature ?: doc.keySignature
             val updated = m.notes.map { n ->
                 if (n.id == noteId && n.pitch != null) {
                     val newMidi = (n.pitch.midiNumber + semitones).coerceIn(21, 108)
-                    val newPitch = Pitch.fromMidi(newMidi, preferFlat = doc.keySignature.fifths < 0)
-                    val keyAlter = doc.keySignature.keyAlterForStep(newPitch.step)
+                    val newPitch = Pitch.fromMidi(newMidi, preferFlat = effectiveKey.fifths < 0)
+                    val keyAlter = effectiveKey.keyAlterForStep(newPitch.step)
                     val acc = if (newPitch.alter != keyAlter) {
                         when (newPitch.alter) {
                             1 -> Accidental.SHARP
@@ -950,7 +955,7 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
                             else -> Accidental.NONE
                         }
                     } else Accidental.NONE
-                    n.copy(pitch = newPitch, accidental = acc)
+                    n.copy(pitch = newPitch, accidental = acc, isUncertain = false, confidence = 1.0f)
                 } else n
             }
             measures[measureIndex] = m.copy(notes = updated)
@@ -1451,22 +1456,35 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun confirmUncertainNote(measureNumber: Int, noteId: String, keepNote: Boolean) {
-        val measureIndex = measureNumber - 1
+        val currentDoc = (_activeContent.value as? LoadedScoreContent.Notation)?.score ?: return
+        val measureIndex = currentDoc.measures.indexOfFirst { it.number == measureNumber }
+        if (measureIndex < 0) return
         if (!keepNote) {
             deleteNoteFromMeasure(measureIndex, noteId)
             _statusMessage.value = "Removed uncertain note in M.$measureNumber."
         } else {
             updateActiveNotation { doc ->
+                val idx = doc.measures.indexOfFirst { it.number == measureNumber }
+                if (idx < 0) return@updateActiveNotation doc
                 val measures = doc.measures.toMutableList()
-                val m = measures.getOrNull(measureIndex) ?: return@updateActiveNotation doc
+                val m = measures[idx]
                 val updated = m.notes.map { n ->
                     if (n.id == noteId) n.copy(isUncertain = false, confidence = 1.0f) else n
                 }
-                measures[measureIndex] = m.copy(notes = updated)
+                measures[idx] = m.copy(notes = updated)
                 doc.copy(measures = measures)
             }
             _statusMessage.value = "Confirmed note pitch in M.$measureNumber."
         }
+    }
+
+    fun correctUncertainNotePitch(measureNumber: Int, noteId: String, semitones: Int) {
+        val currentDoc = (_activeContent.value as? LoadedScoreContent.Notation)?.score ?: return
+        val measureIndex = currentDoc.measures.indexOfFirst { it.number == measureNumber }
+        if (measureIndex < 0) return
+        transposeNoteInMeasure(measureIndex, noteId, semitones)
+        val direction = if (semitones > 0) "+$semitones" else "$semitones"
+        _statusMessage.value = "Adjusted note in M.$measureNumber by $direction semitone(s) without affecting other measures."
     }
 
     private fun resolveUriDisplayName(uri: Uri): String? {

@@ -64,11 +64,11 @@ object MusicXmlSerializer {
                     sb.appendLine("""        <staves>2</staves>""")
                     val c1 = measure.clefChanges[1] ?: Clef.TREBLE
                     val c2 = measure.clefChanges[2] ?: Clef.BASS
-                    sb.appendLine("""        <clef number="1"><sign>${if (c1 == Clef.BASS) "F" else "G"}</sign><line>${if (c1 == Clef.BASS) 4 else 2}</line></clef>""")
-                    sb.appendLine("""        <clef number="2"><sign>${if (c2 == Clef.TREBLE) "G" else "F"}</sign><line>${if (c2 == Clef.TREBLE) 2 else 4}</line></clef>""")
+                    sb.appendLine("""        <clef number="1">${clefXml(c1)}</clef>""")
+                    sb.appendLine("""        <clef number="2">${clefXml(c2)}</clef>""")
                 } else {
                     measure.clefChanges.forEach { (sNum, clf) ->
-                        sb.appendLine("""        <clef number="$sNum"><sign>${if (clf == Clef.BASS) "F" else "G"}</sign><line>${if (clf == Clef.BASS) 4 else 2}</line></clef>""")
+                        sb.appendLine("""        <clef number="$sNum">${clefXml(clf)}</clef>""")
                     }
                 }
                 sb.appendLine("""      </attributes>""")
@@ -189,6 +189,9 @@ object MusicXmlSerializer {
                     (durTicks == 40 || durTicks == 80 || durTicks == 160 || durTicks == 320 || durTicks == 640)
                 val dotCount = if (note.isGrace || hasExplicitTuplet || isTripletTick) 0 else note.effectiveDotCount
 
+                if (!isChord && !note.dynamicMark.isNullOrBlank() && !note.isRest) {
+                    sb.appendLine("""      <direction placement="below"><direction-type><dynamics><${note.dynamicMark}/></dynamics></direction-type></direction>""")
+                }
                 sb.appendLine("""      <note>""")
                 if (note.isGrace) sb.appendLine("""        <grace slash="yes"/>""")
                 if (isChord) sb.appendLine("""        <chord/>""")
@@ -232,10 +235,20 @@ object MusicXmlSerializer {
                 }
                 if (accText != null && !note.isRest) sb.appendLine("""        <accidental>$accText</accidental>""")
                 sb.appendLine("""        <staff>$staff</staff>""")
-                if (note.finger != null || note.tieStart || note.tieStop) {
+                if (note.finger != null || note.tieStart || note.tieStop || note.slurStart || note.slurStop || !note.articulation.isNullOrBlank()) {
                     sb.append("""        <notations>""")
                     if (note.tieStop) sb.append("""<tied type="stop"/>""")
                     if (note.tieStart) sb.append("""<tied type="start"/>""")
+                    if (note.slurStop) sb.append("""<slur type="stop" number="1"/>""")
+                    if (note.slurStart) sb.append("""<slur type="start" number="1"/>""")
+                    when (note.articulation) {
+                        "staccato" -> sb.append("""<articulations><staccato/></articulations>""")
+                        "accent" -> sb.append("""<articulations><accent/></articulations>""")
+                        "tenuto" -> sb.append("""<articulations><tenuto/></articulations>""")
+                        "marcato" -> sb.append("""<articulations><strong-accent/></articulations>""")
+                        "staccatissimo" -> sb.append("""<articulations><staccatissimo/></articulations>""")
+                        "fermata" -> sb.append("""<fermata/>""")
+                    }
                     if (note.finger != null) sb.append("""<technical><fingering>${note.finger}</fingering></technical>""")
                     sb.appendLine("""</notations>""")
                 }
@@ -252,6 +265,13 @@ object MusicXmlSerializer {
             }
             prevCursorTicks = cursorTicks
         }
+    }
+
+    private fun clefXml(clef: Clef): String = when (clef) {
+        Clef.TREBLE -> """<sign>G</sign><line>2</line>"""
+        Clef.BASS -> """<sign>F</sign><line>4</line>"""
+        Clef.ALTO -> """<sign>C</sign><line>3</line>"""
+        Clef.TENOR -> """<sign>C</sign><line>4</line>"""
     }
 
     private fun escapeXml(raw: String): String = raw

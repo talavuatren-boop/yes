@@ -2,7 +2,9 @@ package com.example.ui.notation
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
+import android.media.ExifInterface
 import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -61,6 +63,7 @@ fun ReferenceSheetViewer(
     onConvertOfflineFallback: () -> Unit = onConvertToNotation,
     onCancelConversion: () -> Unit = {},
     onNavigateToAiLab: () -> Unit,
+    comparisonMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val c = StudioTheme.colors
@@ -190,17 +193,19 @@ fun ReferenceSheetViewer(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        IconButton(
-                            onClick = onBack,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("reference_back_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Quay về",
-                                tint = c.textPrimary
-                            )
+                        if (!comparisonMode) {
+                            IconButton(
+                                onClick = onBack,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("reference_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Quay về",
+                                    tint = c.textPrimary
+                                )
+                            }
                         }
 
                         Surface(
@@ -208,7 +213,7 @@ fun ReferenceSheetViewer(
                             shape = RoundedCornerShape(50)
                         ) {
                             Text(
-                                text = if (isPdf) "PDF" else "IMG",
+                                text = if (comparisonMode) "SRC" else if (isPdf) "PDF" else "IMG",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = c.onPrimaryContainer,
                                 fontWeight = FontWeight.SemiBold,
@@ -218,48 +223,63 @@ fun ReferenceSheetViewer(
 
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = title,
+                                text = if (comparisonMode) "Original: $title" else title,
                                 style = MaterialTheme.typography.titleSmall,
                                 color = c.textPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = if (isPdf) "$pageCount trang · Trình đọc PDF" else "Ảnh bản nhạc",
+                                text = if (isPdf) "$pageCount trang · ${if (comparisonMode) "Source PDF" else "Trình đọc PDF"}" else if (comparisonMode) "Source Image" else "Ảnh bản nhạc",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = c.textSecondary
                             )
                         }
                     }
 
-                    Button(
-                        onClick = onConvertToNotation,
-                        enabled = !isConverting && loadError == null,
-                        shape = RoundedCornerShape(50),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = c.secondary,
-                            contentColor = c.onSecondary
-                        ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .heightIn(min = 38.dp)
-                            .testTag("convert_reference_ai_button")
-                    ) {
-                        if (isConverting) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                strokeWidth = 2.dp,
-                                color = c.onSecondary
+                    if (!comparisonMode) {
+                        Button(
+                            onClick = onConvertToNotation,
+                            enabled = !isConverting && loadError == null,
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = c.secondary,
+                                contentColor = c.onSecondary
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .heightIn(min = 38.dp)
+                                .testTag("convert_reference_ai_button")
+                        ) {
+                            if (isConverting) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = c.onSecondary
+                                )
+                            } else {
+                                Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
+                            }
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = if (isConverting) "Đang dịch..." else "Dịch Sheet",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
                             )
-                        } else {
-                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
                         }
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = if (isConverting) "Đang dịch..." else "Dịch Sheet",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
-                        )
+                    } else {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("close_source_comparison_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Close source comparison",
+                                tint = c.textSecondary
+                            )
+                        }
                     }
                 }
 
@@ -343,28 +363,30 @@ fun ReferenceSheetViewer(
                         Text("Vừa khung", style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
                     }
 
-                    FilterChip(
-                        selected = true,
-                        onClick = { onToggleEngineMode(TranscriptionEngineMode.ON_DEVICE_STUDIO_AI) },
-                        shape = RoundedCornerShape(50),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = c.successContainer,
-                            selectedLabelColor = c.success
-                        ),
-                        label = {
-                            Text(
-                                text = engineMode.shortLabel,
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        },
-                        modifier = Modifier.testTag("reference_engine_mode_chip")
-                    )
+                    if (!comparisonMode) {
+                        FilterChip(
+                            selected = true,
+                            onClick = { onToggleEngineMode(TranscriptionEngineMode.ON_DEVICE_STUDIO_AI) },
+                            shape = RoundedCornerShape(50),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = c.successContainer,
+                                selectedLabelColor = c.success
+                            ),
+                            label = {
+                                Text(
+                                    text = engineMode.shortLabel,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            modifier = Modifier.testTag("reference_engine_mode_chip")
+                        )
+                    }
                 }
             }
         }
 
         // AI Conversion Progress / CTA Strip
-        if (loadError == null) {
+        if (loadError == null && !comparisonMode) {
             when (conversionState) {
                 is SheetConversionUiState.Converting -> {
                     Surface(
@@ -623,7 +645,23 @@ private fun decodeDownsampledImage(file: File, maxDim: Int): Bitmap? {
         inSampleSize = sample
         inPreferredConfig = Bitmap.Config.ARGB_8888
     }
-    return BitmapFactory.decodeFile(file.absolutePath, opts)
+    val decoded = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return null
+    val rotationDeg = runCatching {
+        when (ExifInterface(file.absolutePath).getAttributeInt(
+            ExifInterface.TAG_ORIENTATION,
+            ExifInterface.ORIENTATION_NORMAL
+        )) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+            else -> 0f
+        }
+    }.getOrDefault(0f)
+    if (rotationDeg == 0f) return decoded
+    val matrix = Matrix().apply { postRotate(rotationDeg) }
+    val rotated = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+    if (rotated !== decoded) decoded.recycle()
+    return rotated
 }
 
 @Composable

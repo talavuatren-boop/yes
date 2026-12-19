@@ -176,7 +176,7 @@ object PianoHarmonyAnalyzer {
 
         for (m in score.measures) {
             val ts = m.timeSignature ?: score.timeSignature
-            val barBeats = ts.measureQuarterBeats.coerceAtLeast(1.0)
+            val barBeats = (m.actualDurationBeats?.takeIf { it > 0.05 } ?: ts.measureQuarterBeats).coerceAtLeast(0.25)
             val realNotes = m.notes.filter { !it.isRest && it.pitch != null }
             val hasHarmony = realNotes.any { it.hand == Hand.LEFT } || realNotes.size >= 3
 
@@ -306,7 +306,7 @@ object PianoHarmonyAnalyzer {
             lhNoteCount = lhCount,
             pitchRangeLabel = pitchRange,
             avgPolyphony = avgPolyphony,
-            confidencePercent = confidencePercent.coerceIn(50, 99),
+            confidencePercent = confidencePercent.coerceIn(0, 99),
             practiceTips = tips
         )
     }

@@ -3,7 +3,9 @@ package com.example.music.omr
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
+import android.media.ExifInterface
 import android.os.ParcelFileDescriptor
 import com.example.ai.AiTranscriptionReport
 import com.example.ai.PianoHarmonyAnalyzer
@@ -55,7 +57,7 @@ class OnDeviceSheetOmrEngine(private val context: Context) {
                     if (totalPagesInDoc <= 0) {
                         throw IllegalArgumentException("This PDF contains no readable pages.")
                     }
-                    val maxPages = min(12, totalPagesInDoc)
+                    val maxPages = min(24, totalPagesInDoc)
                     for (pageIdx in 0 until maxPages) {
                         coroutineContext.ensureActive()
                         val pct = 15 + ((pageIdx + 1) * 70 / maxPages.coerceAtLeast(1))
@@ -65,7 +67,7 @@ class OnDeviceSheetOmrEngine(private val context: Context) {
                             pdf.openPage(pageIdx).use { page ->
                                 val pw = page.width.coerceAtLeast(1)
                                 val ph = page.height.coerceAtLeast(1)
-                                val targetW = 2000
+                                val targetW = if (pw > ph) 2400 else 2000
                                 val targetH = ((targetW.toFloat() / pw) * ph).roundToInt().coerceIn(400, 3400)
                                 Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888).apply {
                                     eraseColor(android.graphics.Color.WHITE)
@@ -94,11 +96,12 @@ class OnDeviceSheetOmrEngine(private val context: Context) {
                             if (!bmp.isRecycled) bmp.recycle()
                         }
 
+                        // Enable auto-deskew on PDFs too so tilted scanned PDFs are straightened automatically
                         val pageMeasures = SheetOmrAnalyzer.analyzeLumaPage(
                             lumaBytes = luma,
                             width = pageW,
                             height = pageH,
-                            enableDeskew = false
+                            enableDeskew = true
                         )
                         allRawMeasures.addAll(pageMeasures)
                         pagesScanned++
@@ -169,7 +172,20 @@ class OnDeviceSheetOmrEngine(private val context: Context) {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
-        return BitmapFactory.decodeFile(file.absolutePath, opts)
+        val decoded = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return null
+        val exifRotation = runCatching {
+            when (ExifInterface(file.absolutePath).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+        }.getOrDefault(0f)
+        if (exifRotation == 0f) return decoded
+        val matrix = Matrix().apply { postRotate(exifRotation) }
+        val rotated = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+        if (rotated !== decoded && !decoded.isRecycled) decoded.recycle()
+        return rotated
     }
 }
 
@@ -201,7 +217,9 @@ data class RawOmrNote(
     val isUncertain: Boolean = false,
     val isRest: Boolean = false,
     val restType: NoteType? = null,
-    val clef: Clef = if (hand == Hand.RIGHT) Clef.TREBLE else Clef.BASS
+    val clef: Clef = if (hand == Hand.RIGHT) Clef.TREBLE else Clef.BASS,
+    val tieStart: Boolean = false,
+    val tieStop: Boolean = false
 ) {
     val isDotted: Boolean get() = dotCount > 0
     val hasFlagOrBeam: Boolean get() = beamCount > 0
@@ -323,16 +341,41 @@ object SheetOmrAnalyzer {
     }
 
     private fun deskewLumaIfTilted(luma: IntArray, width: Int, height: Int): IntArray {
-        val step = max(2, width / 320)
+        val step = max(2, min(width, height) / 280)
         val sw = width / step
         val sh = height / step
         if (sw < 48 || sh < 48) return luma
 
+        // Compute adaptive threshold so dim/warm/shaded scans still isolate dark staff ink cleanly
+        var sampleSum = 0L
+        var sampleCnt = 0
+        val sampleStride = max(1, luma.size / 12000)
+        var si = 0
+        while (si < luma.size) {
+            sampleSum += luma[si]
+            sampleCnt++
+            si += sampleStride
+        }
+        val pageMean = if (sampleCnt > 0) (sampleSum / sampleCnt).toInt() else 200
+        val darkThresh = (pageMean * 78) / 100
+
+        // Min-pool downsampling guarantees thin 1px anti-aliased staff lines survive for angle estimation
         val dark = BooleanArray(sw * sh)
         for (sy in 0 until sh) {
-            val rowOff = sy * step * width
+            val y0 = sy * step
+            val y1 = min(height, y0 + step)
             for (sx in 0 until sw) {
-                dark[sy * sw + sx] = luma[rowOff + sx * step] < 160
+                val x0 = sx * step
+                val x1 = min(width, x0 + step)
+                var minVal = 255
+                for (yy in y0 until y1) {
+                    val rowOff = yy * width
+                    for (xx in x0 until x1) {
+                        val v = luma[rowOff + xx]
+                        if (v < minVal) minVal = v
+                    }
+                }
+                dark[sy * sw + sx] = minVal < darkThresh
             }
         }
 
@@ -358,31 +401,31 @@ object SheetOmrAnalyzer {
         val zeroScore = projectionVariance(0.0)
         var bestAngle = 0.0
         var bestScore = zeroScore
-        var a = -6.0
-        while (a <= 6.01) {
-            if (abs(a) >= 0.5) {
+        var a = -12.0
+        while (a <= 12.01) {
+            if (abs(a) >= 0.4) {
                 val sc = projectionVariance(a)
                 if (sc > bestScore) {
                     bestScore = sc
                     bestAngle = a
                 }
             }
-            a += 0.75
+            a += 1.0
         }
-        // Fine pass around best coarse deskew angle for sub-degree staff leveling
-        if (abs(bestAngle) >= 0.5) {
-            var fa = bestAngle - 0.5
-            while (fa <= bestAngle + 0.51) {
+        // Fine sub-degree pass around coarse peak for razor-sharp staff leveling
+        if (abs(bestAngle) >= 0.4) {
+            var fa = bestAngle - 1.0
+            while (fa <= bestAngle + 1.01) {
                 val sc = projectionVariance(fa)
                 if (sc > bestScore) {
                     bestScore = sc
                     bestAngle = fa
                 }
-                fa += 0.25
+                fa += 0.2
             }
         }
 
-        if (abs(bestAngle) < 0.5 || bestScore < zeroScore * 1.10) return luma
+        if (abs(bestAngle) < 0.4 || bestScore < zeroScore * 1.08) return luma
 
         val rad = Math.toRadians(-bestAngle)
         val cosA = cos(rad)
@@ -395,10 +438,18 @@ object SheetOmrAnalyzer {
             val outOff = y * width
             for (x in 0 until width) {
                 val dx = x - cx
-                val sx = (dx * cosA - dy * sinA + cx).roundToInt()
-                val sy = (dx * sinA + dy * cosA + cy).roundToInt()
-                if (sx in 0 until width && sy in 0 until height) {
-                    out[outOff + x] = luma[sy * width + sx]
+                val fx = dx * cosA - dy * sinA + cx
+                val fy = dx * sinA + dy * cosA + cy
+                val x0 = fx.toInt()
+                val y0 = fy.toInt()
+                if (x0 in 0 until (width - 1) && y0 in 0 until (height - 1)) {
+                    val tx = fx - x0
+                    val ty = fy - y0
+                    val r0 = y0 * width + x0
+                    val r1 = r0 + width
+                    val top = luma[r0] * (1.0 - tx) + luma[r0 + 1] * tx
+                    val bot = luma[r1] * (1.0 - tx) + luma[r1 + 1] * tx
+                    out[outOff + x] = (top * (1.0 - ty) + bot * ty).roundToInt().coerceIn(0, 255)
                 }
             }
         }
@@ -442,45 +493,58 @@ object SheetOmrAnalyzer {
         return IntArray(luma.size) { idx -> lut[luma[idx].coerceIn(0, 255)] }
     }
 
+    /**
+     * Sauvola adaptive binarization using dual integral images (local mean + local std dev).
+     * Resists shadows, yellowed scans, and JPEG noise while preserving crisp thin staff lines.
+     */
     private fun binarizeAdaptive(luma: IntArray, width: Int, height: Int): BooleanArray {
-        val integral = LongArray((width + 1) * (height + 1))
         val stride = width + 1
+        val integralSum = LongArray((width + 1) * (height + 1))
+        val integralSq = LongArray((width + 1) * (height + 1))
         for (y in 0 until height) {
             var rowSum = 0L
+            var rowSq = 0L
             val yOff = y * width
             val iRow = (y + 1) * stride
             val prevIRow = y * stride
             for (x in 0 until width) {
-                rowSum += luma[yOff + x]
-                integral[iRow + x + 1] = integral[prevIRow + x + 1] + rowSum
+                val v = luma[yOff + x].toLong()
+                rowSum += v
+                rowSq += v * v
+                integralSum[iRow + x + 1] = integralSum[prevIRow + x + 1] + rowSum
+                integralSq[iRow + x + 1] = integralSq[prevIRow + x + 1] + rowSq
             }
         }
 
-        val radius = max(14, width / 42)
+        val radius = max(14, min(width, height) / 38)
+        val k = 0.22
         val out = BooleanArray(width * height)
         for (y in 0 until height) {
             val y0 = max(0, y - radius)
             val y1 = min(height - 1, y + radius)
             val rowOff = y * width
+            val iy0 = y0 * stride
+            val iy1 = (y1 + 1) * stride
             for (x in 0 until width) {
                 val x0 = max(0, x - radius)
                 val x1 = min(width - 1, x + radius)
-                val area = (x1 - x0 + 1) * (y1 - y0 + 1)
-                val sum = integral[(y1 + 1) * stride + (x1 + 1)] -
-                    integral[y0 * stride + (x1 + 1)] -
-                    integral[(y1 + 1) * stride + x0] +
-                    integral[y0 * stride + x0]
-                val localMean = (sum / area).toInt()
-                val px = luma[rowOff + x]
-                // 88% threshold preserves anti-aliased thin 1-pt staff lines while resisting gray smudges
-                out[rowOff + x] = px < min(226, (localMean * 88) / 100)
+                val area = ((x1 - x0 + 1) * (y1 - y0 + 1)).toDouble()
+                val sum = (integralSum[iy1 + x1 + 1] - integralSum[iy0 + x1 + 1] - integralSum[iy1 + x0] + integralSum[iy0 + x0]).toDouble()
+                val sq = (integralSq[iy1 + x1 + 1] - integralSq[iy0 + x1 + 1] - integralSq[iy1 + x0] + integralSq[iy0 + x0]).toDouble()
+                val mean = sum / area
+                val variance = (sq / area - mean * mean).coerceAtLeast(0.0)
+                val stdDev = sqrt(variance)
+                val sauvola = mean * (1.0 + k * (stdDev / 128.0 - 1.0))
+                val solidInkFloor = if (mean < 95.0) 80.0 else 0.0
+                val threshold = max(solidInkFloor, min(228.0, sauvola))
+                out[rowOff + x] = luma[rowOff + x] < threshold
             }
         }
         return out
     }
 
     private fun detectStaves(binary: BooleanArray, width: Int, height: Int): List<DetectedStaff> {
-        val minRowInk = (width * 0.22f).toInt()
+        val minRowInk = (width * 0.18f).toInt()
         val rowProjection = IntArray(height)
         for (y in 0 until height) {
             val rowOff = y * width
@@ -496,7 +560,7 @@ object SheetOmrAnalyzer {
                     run = 0
                 }
             }
-            rowProjection[y] = if (maxRun >= max(24, width / 20)) count else 0
+            rowProjection[y] = if (maxRun >= max(20, width / 24)) count else 0
         }
 
         data class LineCand(val yCenter: Int, val thickness: Int, val score: Int)
@@ -531,8 +595,8 @@ object SheetOmrAnalyzer {
             for (j in (i + 1) until lineCandidates.size) {
                 if (used[j]) continue
                 val d = (lineCandidates[j].yCenter - y0).toFloat()
-                if (d < 4.5f) continue
-                if (d > 42f) break
+                if (d < 4.0f) continue
+                if (d > max(64f, height / 8f)) break
 
                 val idxChain = IntArray(5) { -1 }
                 idxChain[0] = i
@@ -858,7 +922,8 @@ object SheetOmrAnalyzer {
                     xEnd = mx1,
                     existingNotes = topDetectedNotes
                 )
-                measureNotes.addAll(topDetectedNotes)
+                val topWithTies = detectTiesInStaffMeasure(stemless, width, height, topDetectedNotes, d)
+                measureNotes.addAll(topWithTies)
                 measureNotes.addAll(topDetectedRests)
             }
             if (bass != null && bassYTop < bassYBot) {
@@ -887,7 +952,8 @@ object SheetOmrAnalyzer {
                     xEnd = mx1,
                     existingNotes = botDetectedNotes
                 )
-                measureNotes.addAll(botDetectedNotes)
+                val botWithTies = detectTiesInStaffMeasure(stemless, width, height, botDetectedNotes, d)
+                measureNotes.addAll(botWithTies)
                 measureNotes.addAll(botDetectedRests)
             }
             outMeasures.add(
@@ -1274,6 +1340,25 @@ object SheetOmrAnalyzer {
         if (upperDotInk >= 3 && lowerDotInk >= 3) return Clef.BASS
         // Compact upper-heavy glyph stopping above bottom line 4 -> Bass clef
         if (gy1 <= staff.bottomY - d * 0.25f && upperInk >= lowerInk * 1.15f) return Clef.BASS
+        // Symmetric C-clef (Alto centered on line 2 / Tenor centered on line 1): exact staff height, double left bar, balanced top/bottom
+        val w = (x1 - x0 + 1).coerceAtLeast(1)
+        if (abs(gy0 - staff.topY) <= d * 0.45f && abs(gy1 - staff.bottomY) <= d * 0.45f && w.toFloat() in d * 1.25f..d * 2.85f) {
+            var leftBarInk = 0
+            for (y in staff.topY..staff.bottomY) {
+                for (x in x0..(x0 + max(2, (w * 0.25f).roundToInt())).coerceAtMost(x1)) {
+                    if (cleaned[y * width + x]) leftBarInk++
+                }
+            }
+            val ratio = if (max(upperInk, lowerInk) > 0) min(upperInk, lowerInk).toFloat() / max(upperInk, lowerInk) else 0f
+            val leftBarDensity = leftBarInk.toFloat() / ((staff.bottomY - staff.topY + 1) * max(3, (w * 0.25f).roundToInt()))
+            if (ratio >= 0.72f && leftBarDensity >= 0.62f) {
+                return if (abs((gy0 + gy1) * 0.5f - staff.lineYs[1]) < abs((gy0 + gy1) * 0.5f - staff.lineYs[2]) - d * 0.25f) {
+                    Clef.TENOR
+                } else {
+                    Clef.ALTO
+                }
+            }
+        }
         return Clef.TREBLE
     }
 
@@ -1852,8 +1937,13 @@ object SheetOmrAnalyzer {
         val ry = max(2, (d * 0.42f).roundToInt())
         val topLineY = staff.lineYs[0].toFloat()
         val halfSpace = d / 2.0f
-        // Map top staff line diatonically from ACTUAL detected clef (F5=38 for Treble, A3=26 for Bass)
-        val topRefDiatonic = if (clef == Clef.BASS) 26 else 38
+        // Map top staff line diatonically from ACTUAL detected clef (F5=38 Treble, A3=26 Bass, G4=32 Alto, E4=30 Tenor)
+        val topRefDiatonic = when (clef) {
+            Clef.TREBLE -> 38
+            Clef.BASS -> 26
+            Clef.ALTO -> 32
+            Clef.TENOR -> 30
+        }
         val ledgerTol = max(1, (staff.lineThickness + 1) / 2)
 
         data class Hit(val x: Int, val y: Int, val score: Float, val innerFill: Float, val hollow: Boolean)
@@ -2061,7 +2151,7 @@ object SheetOmrAnalyzer {
                 }
             }
 
-            val dotCount = countRightAugmentationDots(stemless, width, height, h.x, h.y, d)
+            val dotCount = countRightAugmentationDots(stemless, width, height, refinedX.roundToInt(), refinedY.roundToInt(), d)
             // Use cleanedWithStems (NOT stemless) so vertical legs of natural (♮), flat (b), and sharp (#) remain intact!
             val accDet = detectLeftAccidental(cleanedWithStems, width, height, h.x, h.y, stem, d, validCoords)
             val pitchMarginPenalty = if (rawDistFromHalf > 0.34f) (rawDistFromHalf - 0.34f) * 1.2f else 0f
@@ -2124,6 +2214,147 @@ object SheetOmrAnalyzer {
         } else {
             cx.toFloat() to cy.toFloat()
         }
+    }
+
+    /**
+     * Detects curved tie arcs connecting consecutive same-pitch notes on the stemless cleaned map
+     * so tied notes sustain cleanly across beats instead of re-attacking.
+     */
+    private fun detectTiesInStaffMeasure(
+        stemless: BooleanArray,
+        width: Int,
+        height: Int,
+        notes: List<RawOmrNote>,
+        d: Float
+    ): List<RawOmrNote> {
+        if (notes.size < 2) return notes
+        val out = notes.toMutableList()
+        val sortedIdx = out.indices.sortedBy { out[it].xCenter }
+        for (aPos in 0 until sortedIdx.size - 1) {
+            val ai = sortedIdx[aPos]
+            val a = out[ai]
+            if (a.isRest) continue
+            // Find the next note on the exact same diatonic pitch within reasonable horizontal span
+            var matchBi = -1
+            for (bPos in (aPos + 1) until sortedIdx.size) {
+                val bi = sortedIdx[bPos]
+                val b = out[bi]
+                if (b.isRest || b.hand != a.hand) continue
+                val dx = b.xCenter - a.xCenter
+                if (dx > d * 14f) break
+                if (dx >= d * 1.35f && b.diatonicIndex == a.diatonicIndex) {
+                    matchBi = bi
+                    break
+                }
+            }
+            if (matchBi < 0) continue
+            val b = out[matchBi]
+            val xStart = (a.xCenter + d * 0.4f).roundToInt().coerceIn(0, width - 1)
+            val xEnd = (b.xCenter - d * 0.4f).roundToInt().coerceIn(0, width - 1)
+            val spanX = xEnd - xStart
+            if (spanX < max(6, (d * 0.85f).roundToInt())) continue
+
+            val yBase = ((a.yCenter + b.yCenter) * 0.5f)
+            val minOff = max(4, (d * 0.35f).roundToInt())
+            val maxOff = max(14, (d * 2.5f).roundToInt())
+            val maxThinRun = max(4, (d * 0.42f).roundToInt())
+            val minBow = (d * 0.25f).coerceAtLeast(3f)
+            var foundTie = false
+            for (dir in intArrayOf(-1, 1)) {
+                val ys = IntArray(spanX + 1) { -1 }
+                val dists = FloatArray(spanX + 1) { -1f }
+                var hitCols = 0
+                val rowCounts = HashMap<Int, Int>()
+                val scanStart = xStart + 2
+                val scanEnd = xEnd - 2
+                val totalCols = (scanEnd - scanStart + 1).coerceAtLeast(0)
+                if (totalCols < 6) continue
+
+                for (px in scanStart..scanEnd) {
+                    val colIdx = px - xStart
+                    // Find the thin ink segment furthest from yBase in direction dir within [minOff..maxOff]
+                    var bestDist = -1f
+                    var bestY = -1
+                    var off = maxOff
+                    while (off >= minOff) {
+                        val py = (yBase + dir * off).roundToInt()
+                        if (py in 0 until height && stemless[py * width + px]) {
+                            // Measure contiguous vertical ink thickness of this candidate stroke
+                            var top = py
+                            var bot = py
+                            while (top > 0 && stemless[(top - 1) * width + px] && py - top < maxThinRun + 2) top--
+                            while (bot < height - 1 && stemless[(bot + 1) * width + px] && bot - py < maxThinRun + 2) bot++
+                            val thick = bot - top + 1
+                            if (thick <= maxThinRun) {
+                                val cy = (top + bot) * 0.5f
+                                bestY = cy.roundToInt()
+                                bestDist = off.toFloat()
+                                break
+                            }
+                            off -= thick
+                            continue
+                        }
+                        off--
+                    }
+                    if (bestY >= 0) {
+                        ys[colIdx] = bestY
+                        dists[colIdx] = bestDist
+                        hitCols++
+                        rowCounts[bestY] = (rowCounts[bestY] ?: 0) + 1
+                    }
+                }
+
+                if (hitCols.toFloat() / totalCols < 0.60f) continue
+                // Reject flat horizontal lines (staff remnants / ledger fragments / beams)
+                val maxRowHit = rowCounts.values.maxOrNull() ?: 0
+                if (maxRowHit.toFloat() / totalCols >= 0.45f) continue
+
+                // Compute average outward distance in left third, middle third, and right third
+                var leftSum = 0f; var leftCnt = 0
+                var midSum = 0f; var midCnt = 0
+                var rightSum = 0f; var rightCnt = 0
+                var prevIdx = -1
+                var smoothViolations = 0
+                var transitions = 0
+                for (i in 0..spanX) {
+                    val dist = dists[i]
+                    if (dist < 0f) continue
+                    val t = i.toFloat() / spanX
+                    when {
+                        t < 0.28f -> { leftSum += dist; leftCnt++ }
+                        t in 0.36f..0.64f -> { midSum += dist; midCnt++ }
+                        t > 0.72f -> { rightSum += dist; rightCnt++ }
+                    }
+                    if (prevIdx >= 0) {
+                        transitions++
+                        val dxStep = (i - prevIdx).coerceAtLeast(1)
+                        val dyStep = kotlin.math.abs(ys[i] - ys[prevIdx])
+                        if (dyStep > dxStep * 1.4f + max(3f, d * 0.28f)) {
+                            smoothViolations++
+                        }
+                    }
+                    prevIdx = i
+                }
+
+                if (leftCnt < 2 || midCnt < 3 || rightCnt < 2) continue
+                val leftAvg = leftSum / leftCnt
+                val midAvg = midSum / midCnt
+                val rightAvg = rightSum / rightCnt
+                val bowsOutward = midAvg > leftAvg + minBow * 0.55f &&
+                    midAvg > rightAvg + minBow * 0.55f &&
+                    (midAvg - (leftAvg + rightAvg) * 0.5f) >= minBow
+                val isSmooth = transitions > 0 && smoothViolations.toFloat() / transitions <= 0.10f
+                if (bowsOutward && isSmooth) {
+                    foundTie = true
+                    break
+                }
+            }
+            if (foundTie) {
+                out[ai] = out[ai].copy(tieStart = true)
+                out[matchBi] = out[matchBi].copy(tieStop = true)
+            }
+        }
+        return out
     }
 
     /**
@@ -2899,7 +3130,7 @@ object SheetOmrAnalyzer {
                 }
 
                 // Multi-voice separation: split opposite-stem simultaneous symbols on the same staff into independent voices
-                val voicedGroups = splitIntoVoices(handRaw, hand)
+                val voicedGroups = splitIntoVoices(handRaw, hand, raw.staffSpace)
                 // True bar-level accidental persistence shared across voices on the same staff (resets at barline!)
                 val activeMeasureAlters = HashMap<Pair<Char, Int>, Int>()
 
@@ -2947,8 +3178,10 @@ object SheetOmrAnalyzer {
                     }
                     val totalShape = shapeDurations.sum()
                     val shapesFillBar = abs(totalShape - barBeats) < 0.08
-                    // Authentic pickup (anacrusis) or valid incomplete measure: do NOT stretch into a full bar!
-                    val isAuthenticShortBar = !shapesFillBar && idx == 0 && totalShape >= 0.25 && totalShape < barBeats - 0.20 &&
+                    // Authentic pickup (anacrusis) or complementary incomplete final bar: do NOT stretch into a full bar!
+                    val isAuthenticShortBar = !shapesFillBar &&
+                        (idx == 0 || (idx == rawMeasures.lastIndex && rawMeasures.size >= 2)) &&
+                        totalShape >= 0.25 && totalShape < barBeats - 0.20 &&
                         (totalShape * 8.0).let { abs(it - it.roundToInt()) < 0.12 }
                     if (!isAuthenticShortBar && totalShape < barBeats - 0.20) {
                         measureShapesFillShort = false
@@ -3100,7 +3333,9 @@ object SheetOmrAnalyzer {
                                     tupletActual = if (isTriplet) 3 else null,
                                     tupletNormal = if (isTriplet) 2 else null,
                                     dotCount = finalDots,
-                                    clef = rn.clef
+                                    clef = rn.clef,
+                                    tieStart = rn.tieStart,
+                                    tieStop = rn.tieStop
                                 )
                             )
                         }
@@ -3109,8 +3344,19 @@ object SheetOmrAnalyzer {
             }
 
             val isPickupBar = idx == 0 && measureShapesFillShort && measureMaxEnd > 0.2 && measureMaxEnd < barBeats - 0.2
-            val actualDur = if (isPickupBar) snapBeat(measureMaxEnd) else null
-            val sorted = notesInBar.sortedWith(
+            val isIncompleteEndBar = idx == rawMeasures.lastIndex && rawMeasures.size >= 2 &&
+                measureShapesFillShort && measureMaxEnd > 0.2 && measureMaxEnd < barBeats - 0.2
+            val actualDur = if (isPickupBar || isIncompleteEndBar) snapBeat(measureMaxEnd) else null
+            // Trim auto-generated empty-hand placeholder whole rests in pickup/incomplete ending bars to actualDur
+            val trimmedNotes = if (actualDur != null) {
+                val (rType, rDots) = NoteType.fromDurationWithDots(actualDur)
+                notesInBar.map { n ->
+                    if (n.isRest && n.id.endsWith("_rest") && n.durationBeats > actualDur + 0.05) {
+                        n.copy(durationBeats = actualDur, noteType = rType, dotted = rDots > 0, dotCount = rDots)
+                    } else n
+                }
+            } else notesInBar
+            val sorted = trimmedNotes.sortedWith(
                 compareBy({ it.startBeatInMeasure }, { it.staff }, { it.voice }, { -(it.pitch?.midiNumber ?: 0) })
             )
             val clefMap = if (idx == 0) {
@@ -3190,16 +3436,17 @@ object SheetOmrAnalyzer {
      * Separates true multi-voice writing on a single staff (e.g., stem-up melody + stem-down accompaniment
      * overlapping horizontally) while keeping same-stem chords together.
      */
-    private fun splitIntoVoices(handRaw: List<RawOmrNote>, hand: Hand): List<Pair<Int, List<RawOmrNote>>> {
+    private fun splitIntoVoices(handRaw: List<RawOmrNote>, hand: Hand, staffSpace: Float): List<Pair<Int, List<RawOmrNote>>> {
         val baseVoice = if (hand == Hand.RIGHT) 1 else 2
         val altVoice = if (hand == Hand.RIGHT) 3 else 4
         val notesOnly = handRaw.filter { !it.isRest && it.stemIsUp != null }
         val hasUp = notesOnly.any { it.stemIsUp == true }
         val hasDown = notesOnly.any { it.stemIsUp == false }
+        val overlapTol = (staffSpace * 1.45f).coerceAtLeast(10f)
         // Only split into 2 voices if opposite-stem notes actually overlap horizontally (same beat column)
         val hasOppositeOverlap = hasUp && hasDown && notesOnly.any { a ->
             a.stemIsUp == true && notesOnly.any { b ->
-                b.stemIsUp == false && abs(a.xCenter - b.xCenter) <= 18f
+                b.stemIsUp == false && abs(a.xCenter - b.xCenter) <= overlapTol
             }
         }
         if (!hasOppositeOverlap) return listOf(baseVoice to handRaw)

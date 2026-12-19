@@ -34,6 +34,32 @@ class ScoreRepository(
     private val libraryDir: File
         get() = File(context.filesDir, "library_files").apply { if (!exists()) mkdirs() }
 
+    private val omrSourcesDir: File
+        get() = File(context.filesDir, "omr_sources").apply { if (!exists()) mkdirs() }
+
+    fun getOriginalSourceForScore(scoreId: String): Pair<File, Boolean>? {
+        val refFile = File(omrSourcesDir, "$scoreId.ref")
+        if (!refFile.exists()) return null
+        val content = runCatching { refFile.readText(Charsets.UTF_8).trim() }.getOrNull() ?: return null
+        val parts = content.split('|', limit = 2)
+        if (parts.size != 2) return null
+        val isPdf = parts[0] == "pdf"
+        val sourceFile = File(parts[1])
+        return if (sourceFile.exists() && sourceFile.length() > 0L) sourceFile to isPdf else null
+    }
+
+    private fun deleteOriginalSourceForScore(scoreId: String) {
+        val refFile = File(omrSourcesDir, "$scoreId.ref")
+        if (refFile.exists()) {
+            val content = runCatching { refFile.readText(Charsets.UTF_8).trim() }.getOrNull()
+            val path = content?.substringAfter('|', "")
+            if (!path.isNullOrBlank()) {
+                runCatching { File(path).delete() }
+            }
+            runCatching { refFile.delete() }
+        }
+    }
+
     suspend fun ensureSeeded() = withContext(Dispatchers.IO) {
         // Keep My Library free of pre-bundled sample sheets; preserve user/downloaded FILE scores.
         dao.deleteAllSeededAssets()
@@ -48,6 +74,7 @@ class ScoreRepository(
         if (entity.storageType == "FILE") {
             runCatching { File(entity.storagePath).delete() }
         }
+        deleteOriginalSourceForScore(id)
         dao.deleteById(id)
     }
 
@@ -142,7 +169,26 @@ class ScoreRepository(
         outFile.writeText(xmlString, Charsets.UTF_8)
 
         if (existing != null && existing.storageType == "FILE" && existing.storagePath != outFile.absolutePath) {
-            runCatching { File(existing.storagePath).delete() }
+            val origFile = File(existing.storagePath)
+            val isPdf = existing.sourceFormat == ScoreFormat.PDF_REFERENCE.name
+            val isImage = existing.sourceFormat == ScoreFormat.IMAGE_REFERENCE.name
+            if ((isPdf || isImage) && origFile.exists() && origFile.length() > 0L) {
+                val ext = origFile.extension.lowercase().ifBlank { if (isPdf) "pdf" else "png" }
+                val preserved = File(omrSourcesDir, "${sourceEntityId}_source.$ext")
+                val copied = runCatching {
+                    origFile.copyTo(preserved, overwrite = true)
+                    File(omrSourcesDir, "$sourceEntityId.ref").writeText(
+                        "${if (isPdf) "pdf" else "img"}|${preserved.absolutePath}",
+                        Charsets.UTF_8
+                    )
+                    true
+                }.getOrDefault(false)
+                if (copied && origFile.absolutePath != preserved.absolutePath) {
+                    runCatching { origFile.delete() }
+                }
+            } else {
+                runCatching { origFile.delete() }
+            }
         }
 
         val updated = ScoreEntity(

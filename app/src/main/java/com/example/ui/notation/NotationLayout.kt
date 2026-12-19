@@ -135,7 +135,12 @@ object NotationLayoutEngine {
     const val SYSTEM_HEIGHT = STAFF_HEIGHT * 2f + GRAND_GAP // 117.2f
 
     fun staffYForDiatonic(diatonicIndex: Int, clef: Clef, staffTopY: Float): Float {
-        val topLineDiatonic = if (clef == Clef.TREBLE) 38 else 26
+        val topLineDiatonic = when (clef) {
+            Clef.TREBLE -> 38
+            Clef.BASS -> 26
+            Clef.ALTO -> 32
+            Clef.TENOR -> 30
+        }
         val stepsDown = topLineDiatonic - diatonicIndex
         return staffTopY + stepsDown * STAFF_STEP
     }
@@ -232,7 +237,12 @@ object NotationLayoutEngine {
                         } else {
                             staffYForDiatonic(note.pitch.diatonicIndex, clef, staffTop)
                         }
-                        val midLineDiatonic = if (clef == Clef.TREBLE) 34 else 22
+                        val midLineDiatonic = when (clef) {
+                            Clef.TREBLE -> 34
+                            Clef.BASS -> 22
+                            Clef.ALTO -> 28
+                            Clef.TENOR -> 26
+                        }
                         val stemUp = if (note.pitch != null) note.pitch.diatonicIndex < midLineDiatonic else true
                         NoteLayout(
                             note = note,

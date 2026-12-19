@@ -169,6 +169,7 @@ object MusicXmlParser {
 
                 // Reset measure-specific accidental memory at every barline
                 val activeMeasureAlters = HashMap<Triple<Int, Char, Int>, Int>()
+                var pendingDynamic: String? = null
                 var cursorTicks = 0.0
                 var lastNoteStartTicks = 0.0
 
@@ -188,9 +189,11 @@ object MusicXmlParser {
                             el.childElements("clef").forEach { clefEl ->
                                 val cNum = clefEl.getAttribute("number").toIntOrNull() ?: (if (partIndex >= 1) 2 else 1)
                                 val sign = clefEl.firstChildElement("sign")?.textContent?.trim()?.uppercase()
+                                val line = clefEl.firstChildElement("line")?.textContent?.trim()?.toIntOrNull()
                                 val parsedClef = when (sign) {
                                     "F" -> Clef.BASS
                                     "G" -> Clef.TREBLE
+                                    "C" -> if (line == 4) Clef.TENOR else Clef.ALTO
                                     else -> null
                                 }
                                 if (parsedClef != null) {
@@ -255,6 +258,21 @@ object MusicXmlParser {
                             val offsetTicks = el.firstChildElement("offset")?.textContent?.trim()?.toDoubleOrNull() ?: 0.0
                             val div = currentDivisions.coerceAtLeast(1.0)
                             val dirBeat = ((cursorTicks + offsetTicks).coerceAtLeast(0.0)) / div
+
+                            val dynEl = dirTypeEl?.firstChildElement("dynamics")
+                            if (dynEl != null) {
+                                val dynKids = dynEl.childNodes
+                                for (di in 0 until dynKids.length) {
+                                    val dn = dynKids.item(di)
+                                    if (dn.nodeType == Node.ELEMENT_NODE) {
+                                        val dynName = dn.nodeName.lowercase()
+                                        if (dynName in setOf("ppp", "pp", "p", "mp", "mf", "f", "ff", "fff", "fp", "sfz", "sf", "rfz")) {
+                                            pendingDynamic = dynName
+                                            break
+                                        }
+                                    }
+                                }
+                            }
 
                             // Check <pedal type="start|stop|change|continue"/>
                             val pedalEl = dirTypeEl?.firstChildElement("pedal")
@@ -417,6 +435,30 @@ object MusicXmlParser {
                                     "stop" -> tieStop = true
                                 }
                             }
+                            var slurStart = false
+                            var slurStop = false
+                            notationsEl?.childElements("slur")?.forEach { slurEl ->
+                                when (slurEl.getAttribute("type").lowercase()) {
+                                    "start" -> slurStart = true
+                                    "stop" -> slurStop = true
+                                }
+                            }
+                            val artEl = notationsEl?.firstChildElement("articulations")
+                            val parsedArticulation = when {
+                                artEl == null -> if (notationsEl?.firstChildElement("fermata") != null) "fermata" else null
+                                artEl.firstChildElement("staccato") != null -> "staccato"
+                                artEl.firstChildElement("strong-accent") != null -> "marcato"
+                                artEl.firstChildElement("accent") != null -> "accent"
+                                artEl.firstChildElement("tenuto") != null -> "tenuto"
+                                artEl.firstChildElement("staccatissimo") != null -> "staccatissimo"
+                                notationsEl.firstChildElement("fermata") != null -> "fermata"
+                                else -> null
+                            }
+                            val noteDyn = if (!isRestAttr && pitch != null) {
+                                val d = pendingDynamic
+                                if (!isChord) pendingDynamic = null
+                                d
+                            } else null
 
                             val accText = el.firstChildElement("accidental")?.textContent?.trim()?.lowercase()
                             val explicitAcc = when (accText) {
@@ -504,7 +546,11 @@ object MusicXmlParser {
                                     tupletActual = tupletActual,
                                     tupletNormal = tupletNormal,
                                     dotCount = dotCount,
-                                    clef = staffClef
+                                    clef = staffClef,
+                                    slurStart = slurStart,
+                                    slurStop = slurStop,
+                                    articulation = parsedArticulation,
+                                    dynamicMark = noteDyn
                                 )
                             )
                         }
