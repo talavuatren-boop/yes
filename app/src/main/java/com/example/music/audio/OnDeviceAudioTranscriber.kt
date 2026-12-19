@@ -117,12 +117,16 @@ class OnDeviceAudioTranscriber(private val context: Context) {
                     }
                     val prev = prevLuma
                     if (prev != null && prev.size == curLuma.size) {
+                        // Subtract mean global brightness change so auto-exposure / lighting flicker does not cause false transients
+                        var signedSum = 0L
+                        for (i in curLuma.indices) signedSum += (curLuma[i] - prev[i])
+                        val meanShift = (signedSum / curLuma.size.coerceAtLeast(1)).toInt()
                         var deltaSum = 0L
                         for (i in curLuma.indices) {
-                            val d = abs(curLuma[i] - prev[i])
-                            if (d > 14) deltaSum += d
+                            val d = abs((curLuma[i] - prev[i]) - meanShift)
+                            if (d > 22) deltaSum += d
                         }
-                        val normFlux = (deltaSum.toFloat() / (curLuma.size.coerceAtLeast(1) * 32f)).coerceIn(0f, 4f)
+                        val normFlux = (deltaSum.toFloat() / (curLuma.size.coerceAtLeast(1) * 34f)).coerceIn(0f, 4f)
                         fluxList.add((tMs / 1000.0) to normFlux)
                     }
                     prevLuma = curLuma
@@ -445,6 +449,26 @@ object PolyphonicAudioAnalyzer {
         val re = FloatArray(FFT_SIZE)
         val im = FloatArray(FFT_SIZE)
 
+        // Precompute adaptive frame RMS noise floor so quiet ambient hiss/reverb tails never run note peeling
+        val frameRms = FloatArray(totalFrames)
+        for (frameIdx in 0 until totalFrames) {
+            val startSample = frameIdx * HOP_SIZE
+            var sq = 0.0
+            for (i in 0 until WINDOW_SIZE) {
+                val s = if (startSample + i < norm.size) norm[startSample + i] else 0f
+                sq += s * s
+            }
+            frameRms[frameIdx] = sqrt(sq / WINDOW_SIZE).toFloat()
+        }
+        val sortedRms = frameRms.sortedArray()
+        val rmsP20 = sortedRms[(sortedRms.size * 0.20).toInt().coerceIn(0, sortedRms.lastIndex)]
+        val rmsP90 = sortedRms[(sortedRms.size * 0.90).toInt().coerceIn(0, sortedRms.lastIndex)]
+        val noiseRmsGate = max(0.012f, max(rmsP20 * 1.65f, rmsP90 * 0.075f))
+
+        // Frequency-bin bounds matching piano pitch range for spectral median / tonal purity estimation
+        val minPianoBin = max(1, (440.0 * 2.0.pow((MIN_MIDI - 69) / 12.0) / freqPerBin).toInt())
+        val maxPianoBin = min(halfBins - 2, (440.0 * 2.0.pow((MAX_MIDI + 12 - 69) / 12.0) / freqPerBin).toInt())
+
         for (frameIdx in 0 until totalFrames) {
             val startSample = frameIdx * HOP_SIZE
             for (i in 0 until WINDOW_SIZE) {
@@ -469,10 +493,31 @@ object PolyphonicAudioAnalyzer {
             frameFlux[frameIdx] = flux
             prevMag = mag
 
+            if (frameRms[frameIdx] < noiseRmsGate) continue
+
+            // Estimate per-frame spectral noise floor (median magnitude across piano band) to reject broadband noise bursts
+            val bandLen = (maxPianoBin - minPianoBin + 1).coerceAtLeast(1)
+            val bandSampleStep = max(1, bandLen / 192)
+            val sampleMags = ArrayList<Float>(200)
+            var maxBandMag = 0f
+            var bScan = minPianoBin
+            while (bScan <= maxPianoBin) {
+                val v = mag[bScan]
+                sampleMags.add(v)
+                if (v > maxBandMag) maxBandMag = v
+                bScan += bandSampleStep
+            }
+            sampleMags.sort()
+            val frameNoiseMedian = sampleMags[sampleMags.size / 2].coerceAtLeast(0.01f)
+            // Tonal purity gate: broadband noise (applause, speech hiss, wind) has low peak-to-median ratio
+            if (maxBandMag < frameNoiseMedian * 4.2f) continue
+
             // Iterative harmonic comb peeling with parabolic peak check
             val residual = mag.copyOf()
             val frameEnergy = residual.sum()
-            if (frameEnergy > 1.5f) {
+            if (frameEnergy > 2.0f) {
+                val minFundAmp = max(0.14f, frameNoiseMedian * 3.8f)
+                val minBestScore = max(1.8f, frameNoiseMedian * 9.5f)
                 for (poly in 0 until MAX_POLYPHONY) {
                     var bestMidi = -1
                     var bestScore = 0f
@@ -483,18 +528,25 @@ object PolyphonicAudioAnalyzer {
                         if (fundBin >= halfBins - 3) continue
 
                         val fundAmp = sampleLocalPeak(residual, fundBin, searchRadius = if (midi < 48) 1.1 else 0.75)
-                        if (fundAmp < 0.08f) continue
+                        if (fundAmp < minFundAmp) continue
 
-                        var combScore = fundAmp
+                        var combScore = fundAmp * 1.15f
+                        var maxPartial = fundAmp
                         // Account for slight acoustic piano string inharmonicity on upper partials
                         val inharmB = if (midi < 48) 0.00012 else 0.00035
                         for (h in 2..6) {
                             val hFreq = f0 * h * sqrt(1.0 + inharmB * h * h)
                             val hBin = hFreq / freqPerBin
                             if (hBin >= halfBins - 3) break
-                            val weight = 1f / h.toFloat().pow(0.8f)
-                            combScore += weight * sampleLocalPeak(residual, hBin, searchRadius = 0.85)
+                            val hAmp = sampleLocalPeak(residual, hBin, searchRadius = 0.85)
+                            if (hAmp > maxPartial) maxPartial = hAmp
+                            val weight = 0.82f / h.toFloat().pow(0.85f)
+                            // Cap individual harmonic contribution relative to fundamental so pure overtones don't spawn sub-octave ghosts
+                            combScore += weight * min(hAmp, fundAmp * 2.2f)
                         }
+                        // Prevent a loud higher note alone from matching a weak noise bump at f0/2 or f0/3
+                        val minFundRatio = if (midi < 50) 0.12f else 0.20f
+                        if (fundAmp < maxPartial * minFundRatio) continue
 
                         if (combScore > bestScore) {
                             bestScore = combScore
@@ -502,21 +554,22 @@ object PolyphonicAudioAnalyzer {
                         }
                     }
 
-                    if (bestMidi < 0 || bestScore < 1.25f) break
+                    if (bestMidi < 0 || bestScore < minBestScore) break
                     pitchGrid[frameIdx][bestMidi] = bestScore
 
                     val f0 = 440.0 * 2.0.pow((bestMidi - 69) / 12.0)
                     val detectedFundAmp = sampleLocalPeak(residual, f0 / freqPerBin, searchRadius = 0.85)
                     val inharmB = if (bestMidi < 48) 0.00012 else 0.00035
-                    for (h in 1..6) {
+                    for (h in 1..8) {
                         val exactHBin = (f0 * h * sqrt(1.0 + inharmB * h * h)) / freqPerBin
                         val centerBin = exactHBin.roundToInt()
                         if (centerBin >= halfBins) break
                         val radius = 3 // slightly wider for 2x zero-padded Hann mainlobe
                         val maxPeel = if (h == 1) {
-                            detectedFundAmp * 1.15f
+                            detectedFundAmp * 1.18f
                         } else {
-                            detectedFundAmp * (0.68f / h.toFloat().pow(0.85f))
+                            // Peel up to 88% of expected harmonic envelope (leaves genuine loud chord octaves intact)
+                            detectedFundAmp * (0.88f / h.toFloat().pow(0.75f))
                         }
                         for (b in max(1, centerBin - radius)..min(halfBins - 1, centerBin + radius)) {
                             val dist = abs(b - exactHBin).toFloat()
@@ -532,18 +585,21 @@ object PolyphonicAudioAnalyzer {
             }
         }
 
-        // Fuse video keyframe transient energy into spectral flux when transcribing video files
+        // Fuse localized video keyframe transient peaks gently into spectral flux without letting camera motion spawn splits
         if (visualFrameFlux.isNotEmpty()) {
             val frameSec = HOP_SIZE.toDouble() / sampleRate.toDouble()
             val meanAudioFlux = frameFlux.average().toFloat().coerceAtLeast(1f)
+            val sortedVFlux = visualFrameFlux.map { it.second }.sorted()
+            val vMedian = sortedVFlux[sortedVFlux.size / 2]
+            val vGate = max(0.55f, vMedian * 2.1f)
             for ((vSec, vFlux) in visualFrameFlux) {
-                if (vFlux > 0.35f) {
+                if (vFlux > vGate) {
                     val fCenter = (vSec / frameSec).roundToInt()
                     for (df in -2..2) {
                         val fi = fCenter + df
                         if (fi in frameFlux.indices) {
                             val w = 1f - abs(df) * 0.25f
-                            frameFlux[fi] += meanAudioFlux * vFlux * 0.45f * w
+                            frameFlux[fi] += meanAudioFlux * (vFlux - vMedian).coerceAtMost(1.8f) * 0.25f * w
                         }
                     }
                 }
@@ -622,9 +678,9 @@ object PolyphonicAudioAnalyzer {
         }
         if (allScores.isEmpty()) return emptyList()
         allScores.sort()
-        val medianScore = allScores[allScores.size / 2]
-        val startThresh = max(2.2f, medianScore * 0.72f)
-        val keepThresh = startThresh * 0.42f
+        val p75Score = allScores[(allScores.size * 0.75).toInt().coerceIn(0, allScores.lastIndex)]
+        val startThresh = max(2.8f, p75Score * 0.42f)
+        val keepThresh = startThresh * 0.46f
 
         val fluxAvg = frameFlux.average().toFloat().coerceAtLeast(1f)
         val out = mutableListOf<DetectedAudioNote>()
@@ -638,7 +694,7 @@ object PolyphonicAudioAnalyzer {
             fun emitNote(startFrame: Int, endFrame: Int, strength: Float) {
                 val startSec = startFrame * frameSec
                 val endSec = endFrame * frameSec
-                if (endSec - startSec >= 0.065) {
+                if (endSec - startSec >= 0.085) {
                     val snrRatio = (strength / startThresh).coerceAtLeast(1f)
                     val conf = (0.58f + (snrRatio - 1f) * 0.24f).coerceIn(0.55f, 0.98f)
                     out.add(
@@ -656,7 +712,7 @@ object PolyphonicAudioAnalyzer {
 
             for (f in pitchGrid.indices) {
                 val e = pitchGrid[f][midi]
-                val isFluxPeak = frameFlux[f] > fluxAvg * 1.92f && e > prevEnergy * 1.80f && e >= startThresh * 1.05f
+                val isFluxPeak = frameFlux[f] > fluxAvg * 2.25f && e > prevEnergy * 1.90f && e >= startThresh * 1.10f
 
                 if (activeStart < 0) {
                     if (e >= startThresh) {
@@ -726,10 +782,10 @@ object PolyphonicAudioAnalyzer {
         // 2. Drop blips and noise floor
         val strengths = merged.map { it.peakStrength }.sorted()
         val loud = strengths[(strengths.size * 0.9).toInt().coerceIn(0, strengths.lastIndex)]
-        val minStrength = loud * 0.20f
-        val strong = merged.filter { it.endSec - it.startSec >= 0.09 && it.peakStrength >= minStrength }
+        val minStrength = loud * 0.24f
+        val strong = merged.filter { it.endSec - it.startSec >= 0.10 && it.peakStrength >= minStrength }
 
-        // 3. Filter harmonic overtone, sub-octave, and adjacent-semitone spectral bleed ghosts,
+        // 3. Filter harmonic overtone (2nd..8th), sub-octave, adjacent-semitone bleed, and buried noise ghosts,
         // and mark borderline semitone/octave competitors as uncertain instead of silent blind guesses.
         val kept = strong.mapNotNull { n ->
             val dur = (n.endSec - n.startSec).coerceAtLeast(0.001)
@@ -737,16 +793,18 @@ object PolyphonicAudioAnalyzer {
             val suppressed = strong.any { m ->
                 if (m === n) return@any false
                 val overlap = min(n.endSec, m.endSec) - max(n.startSec, m.startSec)
-                if (overlap < dur * 0.6) return@any false
+                if (overlap < dur * 0.45) return@any false
                 val diff = n.midi - m.midi
                 val bleed = when (diff) {
-                    -1, 1 -> n.peakStrength < m.peakStrength * 0.38f
-                    12 -> n.peakStrength < m.peakStrength * 0.38f
-                    19, 24 -> n.peakStrength < m.peakStrength * 0.66f
-                    -12 -> n.peakStrength < m.peakStrength * 0.42f
-                    else -> false
+                    -1, 1 -> n.peakStrength < m.peakStrength * 0.44f
+                    12 -> n.peakStrength < m.peakStrength * 0.45f
+                    19, 24 -> n.peakStrength < m.peakStrength * 0.72f
+                    28, 31, 36 -> n.peakStrength < m.peakStrength * 0.58f
+                    -12 -> n.peakStrength < m.peakStrength * 0.52f
+                    -19, -24 -> n.peakStrength < m.peakStrength * 0.42f
+                    else -> n.peakStrength < m.peakStrength * 0.25f
                 }
-                if (!bleed && (diff == 12 || abs(diff) == 1) && n.peakStrength < m.peakStrength * 0.52f) {
+                if (!bleed && (diff == 12 || abs(diff) == 1) && n.peakStrength < m.peakStrength * 0.56f) {
                     uncertainCompetitor = true
                 }
                 bleed
@@ -955,6 +1013,7 @@ object PolyphonicAudioAnalyzer {
         val maxEndBeat = quantized.maxOf { it.second + it.third }.coerceAtLeast(beatsPerBar)
         val measureCount = ceil(maxEndBeat / beatsPerBar).toInt().coerceIn(1, 160)
         val notesByMeasure = Array(measureCount) { mutableListOf<ScoreNote>() }
+        val activeAltersByMeasure = Array(measureCount) { HashMap<Triple<Hand, Char, Int>, Int>() }
 
         for ((idx, item) in quantized.withIndex()) {
             val (rawNote, globalStart, totalDur) = item
@@ -976,8 +1035,12 @@ object PolyphonicAudioAnalyzer {
                 val quantizedSeg = if (dotted) noteType.baseBeats * 1.5 else noteType.baseBeats
                 val willTieForward = remaining - segBeats > 0.05 && mIdx + 1 < measureCount
 
+                val activeMap = activeAltersByMeasure[mIdx]
+                val stepKey = Triple(hand, pitch.step, pitch.octave)
                 val keyAlter = keySignature.keyAlterForStep(pitch.step)
-                val acc = if (pitch.alter != keyAlter) {
+                val prevailing = activeMap[stepKey] ?: keyAlter
+                val acc = if (pitch.alter != prevailing) {
+                    activeMap[stepKey] = pitch.alter
                     when (pitch.alter) {
                         2 -> Accidental.DOUBLE_SHARP
                         1 -> Accidental.SHARP

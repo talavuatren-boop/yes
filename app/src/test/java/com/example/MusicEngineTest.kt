@@ -1409,4 +1409,165 @@ class MusicEngineTest {
             assertTrue("Expected dorsal fingernail mask > 0.5 for $hand", maxNail > 0.5f)
         }
     }
+
+    @Test
+    fun `omr recognizes natural sign canceling A sharp to A natural and rejects stray noise specks`() {
+        val w = 1000
+        val h = 420
+        val luma = ByteArray(w * h) { 0xFF.toByte() }
+
+        fun fillRect(x0: Int, y0: Int, x1: Int, y1: Int, v: Byte = 0) {
+            for (y in y0.coerceIn(0, h - 1)..y1.coerceIn(0, h - 1)) {
+                for (x in x0.coerceIn(0, w - 1)..x1.coerceIn(0, w - 1)) {
+                    luma[y * w + x] = v
+                }
+            }
+        }
+
+        fun drawFilledNote(cx: Int, cy: Int, stemUp: Boolean = true) {
+            for (dy in -6..6) {
+                for (dx in -9..9) {
+                    if ((dx * dx) / 81f + (dy * dy) / 36f <= 1f) {
+                        luma[(cy + dy) * w + (cx + dx)] = 0
+                    }
+                }
+            }
+            val sx = if (stemUp) cx + 8 else cx - 9
+            val sy0 = if (stemUp) cy - 48 else cy
+            val sy1 = if (stemUp) cy else cy + 48
+            fillRect(sx, sy0, sx + 1, sy1)
+        }
+
+        // Sharp (#) drawn left of notehead
+        fun drawSharp(leftX: Int, cy: Int) {
+            fillRect(leftX + 2, cy - 14, leftX + 3, cy + 14)
+            fillRect(leftX + 8, cy - 14, leftX + 9, cy + 14)
+            fillRect(leftX, cy - 5, leftX + 11, cy - 3)
+            fillRect(leftX, cy + 3, leftX + 11, cy + 5)
+        }
+
+        // Natural (♮) drawn left of notehead: left leg goes UP, right leg goes DOWN, two central bars
+        fun drawNatural(leftX: Int, cy: Int) {
+            fillRect(leftX, cy - 16, leftX + 1, cy + 6)       // left vertical leg extending UP
+            fillRect(leftX + 7, cy - 6, leftX + 8, cy + 16)   // right vertical leg extending DOWN
+            fillRect(leftX, cy - 6, leftX + 8, cy - 4)        // upper crossbar
+            fillRect(leftX, cy + 4, leftX + 8, cy + 6)        // lower crossbar
+        }
+
+        val staffLeft = 80
+        val staffRight = 920
+        val d = 14
+        val trebleYs = (0..4).map { 110 + it * d } // F5=110, D5=124, B4=138, G4=152, E4=166
+        val a4Y = trebleYs[2] + 7                  // Space A4 = 145
+        trebleYs.forEach { ly -> fillRect(staffLeft, ly, staffRight, ly + 1) }
+        // Left barline + Treble clef block + right barline
+        fillRect(staffLeft, trebleYs.first(), staffLeft + 2, trebleYs.last())
+        fillRect(104, trebleYs[0] - 10, 134, trebleYs[4] + 10)
+        fillRect(staffRight - 2, trebleYs.first(), staffRight, trebleYs.last())
+
+        // Beat 1: A#4, Beat 2: A♮4, Beat 3: A4 (carries natural), Beat 4: stray specks + vertical scratch
+        drawSharp(leftX = 270 - 30, cy = a4Y)
+        drawFilledNote(cx = 270, cy = a4Y, stemUp = true)
+
+        drawNatural(leftX = 460 - 28, cy = a4Y)
+        drawFilledNote(cx = 460, cy = a4Y, stemUp = true)
+
+        drawFilledNote(cx = 650, cy = a4Y, stemUp = true)
+
+        // Add isolated paper-grain noise specks and a thin vertical dash (must NOT spawn ghost notes)
+        val rng = java.util.Random(42L)
+        repeat(450) {
+            val nx = (staffLeft + 20) + rng.nextInt(staffRight - staffLeft - 40)
+            val ny = (trebleYs.first() - 16) + rng.nextInt(trebleYs.last() - trebleYs.first() + 32)
+            luma[ny * w + nx] = 0
+        }
+        fillRect(780, trebleYs[1], 781, trebleYs[1] + 24) // thin vertical scratch
+
+        val rawMeasures = com.example.music.omr.SheetOmrAnalyzer.analyzeLumaPage(luma, w, h)
+        assertEquals(1, rawMeasures.size)
+        val (doc, _) = com.example.music.omr.SheetOmrAnalyzer.buildScoreDocument(rawMeasures, "Natural_Cancel", "Test")
+        val rh = doc.measures[0].notes.filter { it.hand == Hand.RIGHT && !it.isRest }.sortedBy { it.startBeatInMeasure }
+
+        assertEquals("Expected exactly 3 real notes without ghost notes from specks/accidentals, got ${rh.map { "${it.pitch?.label}:${it.accidental}" }}", 3, rh.size)
+        assertEquals("First note must be A#4, got ${rh.map { "${it.pitch?.label}:${it.accidental}" }}", 1, rh[0].pitch?.alter)
+        assertEquals(Accidental.SHARP, rh[0].accidental)
+        assertEquals("Second note must be A natural (0), got ${rh.map { "${it.pitch?.label}:${it.accidental}" }}", 0, rh[1].pitch?.alter)
+        assertEquals("Natural sign (♮) must cancel A# to A natural", Accidental.NATURAL, rh[1].accidental)
+        assertEquals("Following A in same bar must stay natural (alter=0)", 0, rh[2].pitch?.alter)
+    }
+
+    @Test
+    fun `audio DSP transcriber suppresses background noise and weak overtones without losing real notes`() {
+        val sr = com.example.music.audio.OnDeviceAudioTranscriber.TARGET_SAMPLE_RATE
+        val durSec = 3.2
+        val totalSamples = (sr * durSec).toInt()
+        val rng = java.util.Random(123L)
+        val pcm = FloatArray(totalSamples) { ((rng.nextFloat() * 2f - 1f) * 0.045f) } // ambient noise floor
+
+        fun addTone(startSec: Double, lengthSec: Double, midi: Int, amp: Float = 0.55f) {
+            val f0 = 440.0 * Math.pow(2.0, (midi - 69) / 12.0)
+            val s0 = (startSec * sr).toInt()
+            val s1 = ((startSec + lengthSec) * sr).toInt().coerceAtMost(totalSamples)
+            for (i in s0 until s1) {
+                val t = (i - s0).toDouble() / sr
+                val env = Math.exp(-t * 1.8).toFloat()
+                val wave = (kotlin.math.sin(2.0 * Math.PI * f0 * t) * 0.60 +
+                    kotlin.math.sin(2.0 * Math.PI * 2.0 * f0 * t) * 0.30 +
+                    kotlin.math.sin(2.0 * Math.PI * 3.0 * f0 * t) * 0.16 +
+                    kotlin.math.sin(2.0 * Math.PI * 4.0 * f0 * t) * 0.08).toFloat()
+                pcm[i] += wave * env * amp
+            }
+        }
+
+        // Play A4 (69) and D5 (74) separated clearly over noisy background + strong harmonics
+        addTone(0.3, 0.9, 69, 0.55f)
+        addTone(1.5, 0.9, 74, 0.55f)
+
+        val (doc, _) = com.example.music.audio.PolyphonicAudioAnalyzer.transcribePcm(
+            samples = pcm,
+            sampleRate = sr,
+            title = "Noisy_Room_Test.wav",
+            durationMs = 3200L
+        )
+        val detectedMidis = doc.playbackEvents.map { it.midiNumber }.toSet()
+        assertTrue("Expected A4 (69) in $detectedMidis", 69 in detectedMidis)
+        assertTrue("Expected D5 (74) in $detectedMidis", 74 in detectedMidis)
+        assertTrue("Expected background noise & harmonics suppressed (<= 3 distinct pitches), got $detectedMidis", detectedMidis.size <= 3)
+    }
+
+    @Test
+    fun `midi parser filters low-velocity ghosts, micro-glitches, duplicates, and tracks natural cancellation`() {
+        val track = byteArrayOf(
+            // Ghost low-velocity note (vel=8) -> dropped
+            0x00, 0x90.toByte(), 64, 8,
+            0x60, 0x80.toByte(), 64, 0,
+            // Micro-glitch note (duration 5 ticks < ppq/32=15) -> dropped
+            0x00, 0x90.toByte(), 67, 90,
+            0x05, 0x80.toByte(), 67, 0,
+            // Beat 0: A#4 (MIDI 70, vel 90)
+            0x10, 0x90.toByte(), 70, 90,
+            // Duplicate near-simultaneous A#4 on channel 1 (10 ticks later, lower vel 70) -> deduped
+            0x0A, 0x91.toByte(), 70, 70,
+            0x76, 0x80.toByte(), 70, 0,
+            0x00, 0x81.toByte(), 70, 0,
+            // Beat 1: A4 (MIDI 69, vel 92) -> must get Accidental.NATURAL canceling prior A#4!
+            0x60, 0x90.toByte(), 69, 92,
+            0x78, 0x80.toByte(), 69, 0,
+            0x00, 0xFF.toByte(), 0x2F, 0x00
+        )
+        val header = byteArrayOf(
+            'M'.code.toByte(), 'T'.code.toByte(), 'h'.code.toByte(), 'd'.code.toByte(),
+            0, 0, 0, 6, 0, 0, 0, 1, 0x01, 0xE0.toByte(), // PPQ = 480
+            'M'.code.toByte(), 'T'.code.toByte(), 'r'.code.toByte(), 'k'.code.toByte(),
+            0, 0, 0, track.size.toByte()
+        )
+        val doc = MidiCodec.parseBytes(header + track, "noise_filter_test.mid")
+        val realNotes = doc.measures[0].notes.filter { !it.isRest }.sortedBy { it.startBeatInMeasure }
+        assertEquals("Expected only A#4 and A4 after ghost/glitch/duplicate filtering, got ${realNotes.map { it.pitch?.label }}", 2, realNotes.size)
+        assertEquals(70, realNotes[0].pitch?.midiNumber)
+        assertEquals(Accidental.SHARP, realNotes[0].accidental)
+        assertEquals(69, realNotes[1].pitch?.midiNumber)
+        assertEquals(0, realNotes[1].pitch?.alter)
+        assertEquals(Accidental.NATURAL, realNotes[1].accidental)
+    }
 }

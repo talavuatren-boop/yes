@@ -284,7 +284,7 @@ object SheetOmrAnalyzer {
         if (staves.isEmpty()) return emptyList()
 
         val systems = pairIntoGrandStaves(staves)
-        val cleaned = removeStaffLines(binary, width, height, staves)
+        val cleaned = removeIsolatedSpeckles(removeStaffLines(binary, width, height, staves), width, height)
 
         val measures = mutableListOf<RawOmrMeasure>()
         for (sysIdx in systems.indices) {
@@ -613,6 +613,32 @@ object SheetOmrAnalyzer {
                         }
                     }
                 }
+            }
+        }
+        return out
+    }
+
+    /**
+     * Removes isolated 1-pixel paper grain / JPEG specks (0 or 1 dark 8-neighbors) after staff removal
+     * without affecting thin stems, augmentation dots, or notehead rims.
+     */
+    private fun removeIsolatedSpeckles(binary: BooleanArray, width: Int, height: Int): BooleanArray {
+        val out = binary.copyOf()
+        for (y in 1 until (height - 1)) {
+            val rowOff = y * width
+            for (x in 1 until (width - 1)) {
+                val idx = rowOff + x
+                if (!binary[idx]) continue
+                var neighbors = 0
+                if (binary[idx - width - 1]) neighbors++
+                if (binary[idx - width]) neighbors++
+                if (binary[idx - width + 1]) neighbors++
+                if (binary[idx - 1]) neighbors++
+                if (binary[idx + 1]) neighbors++
+                if (binary[idx + width - 1]) neighbors++
+                if (binary[idx + width]) neighbors++
+                if (binary[idx + width + 1]) neighbors++
+                if (neighbors <= 1) out[idx] = false
             }
         }
         return out
@@ -1552,8 +1578,9 @@ object SheetOmrAnalyzer {
         val d = staff.staffSpace
         val yTop = ySearchTop.coerceIn(0, height - 1)
         val yBot = ySearchBot.coerceIn(0, height - 1)
-        val x0 = max(0, xStart + 3)
-        val x1 = min(width - 1, xEnd - 3)
+        val barClear = max(3, (d * 0.28f).roundToInt())
+        val x0 = max(0, xStart + barClear)
+        val x1 = min(width - 1, xEnd - barClear)
         if (x0 >= x1 || yTop >= yBot) return emptyList()
 
         val rx = max(2, (d * 0.64f).roundToInt())
@@ -1636,13 +1663,13 @@ object SheetOmrAnalyzer {
                     (innerInk + ringInk).toFloat() / (innerTotal + ringTotal)
                 } else 0f
 
-                val isFilledHit = innerFill >= 0.65f && totalFill >= 0.55f &&
-                    (sideFill < 0.46f || (innerFill >= 0.78f && sideFill < 0.66f)) && capFill < 0.88f
-                var isHollowHit = innerFill <= 0.36f && ringFill >= 0.48f && sideFill < 0.44f && capFill < 0.72f
+                val isFilledHit = innerFill >= 0.68f && totalFill >= 0.58f &&
+                    (sideFill < 0.42f || (innerFill >= 0.80f && sideFill < 0.58f)) && capFill < 0.80f
+                var isHollowHit = innerFill <= 0.34f && ringFill >= 0.50f && sideFill < 0.38f && capFill < 0.66f
                 var hollowScoreBoost = 0f
 
                 // Wider whole-note ('o') check: whole notes have thick side walls & a narrow central hole (nd <= 0.18f)
-                if (!isFilledHit && !isHollowHit && innerFill <= 0.58f) {
+                if (!isFilledHit && !isHollowHit && innerFill <= 0.56f) {
                     val rxW = max(3, (d * 0.82f).roundToInt())
                     val ryW = max(2, (d * 0.46f).roundToInt())
                     if (cx - rxW >= x0 && cx + rxW <= x1) {
@@ -1675,7 +1702,7 @@ object SheetOmrAnalyzer {
                         val wRingF = if (wRingTot > 0) wRing.toFloat() / wRingTot else 0f
                         val wSideF = if (wSideTot > 0) wSide.toFloat() / wSideTot else 0f
                         val wCapF = if (wCapTot > 0) wCap.toFloat() / wCapTot else 1f
-                        if (wInF <= 0.25f && wRingF >= 0.45f && wSideF < 0.36f && wCapF < 0.68f) {
+                        if (wInF <= 0.25f && wRingF >= 0.48f && wSideF < 0.32f && wCapF < 0.62f) {
                             isHollowHit = true
                             hollowScoreBoost = wRingF * 1.3f - wInF * 0.5f - wSideF * 0.45f
                         }
@@ -1719,6 +1746,8 @@ object SheetOmrAnalyzer {
             val stem = findAttachedStem(cleanedWithStems, width, height, h.x, h.y, d)
             if (!h.hollow && stem == null) {
                 null
+            } else if (h.hollow && stem == null && !isValidWholeNoteShape(cleanedWithStems, stemless, width, height, h.x, h.y, d, validCoords)) {
+                null
             } else {
                 val beamInfo = if (stem != null && !h.hollow) {
                     countBeamsAndFlagsOnStem(cleanedWithStems, width, height, stem, d)
@@ -1732,6 +1761,11 @@ object SheetOmrAnalyzer {
         val stemTol = max(5, (d * 0.45f).roundToInt())
         return attachedHits.mapNotNull { (h, stem, beamInfo) ->
             val halfSteps = ((h.y - topLineY) / halfSpace).roundToInt()
+            val rawDistFromHalf = abs(((h.y - topLineY) / halfSpace) - halfSteps)
+            // Engraved noteheads always align cleanly onto a staff line or space center
+            if (rawDistFromHalf > 0.40f || (h.hollow && stem == null && rawDistFromHalf > 0.34f)) {
+                return@mapNotNull null
+            }
             val diatonic = (topRefDiatonic - halfSteps).coerceIn(5, 75)
 
             // Reject beam/flag ink blobs near the free stem tip (including hollow loops formed between double 16th flags)
@@ -1760,9 +1794,8 @@ object SheetOmrAnalyzer {
             }
 
             val dotCount = countRightAugmentationDots(stemless, width, height, h.x, h.y, d)
-            val accDet = detectLeftAccidental(stemless, width, height, h.x, h.y, stem, d, validCoords)
-
-            val rawDistFromHalf = abs(((h.y - topLineY) / halfSpace) - halfSteps)
+            // Use cleanedWithStems (NOT stemless) so vertical legs of natural (♮), flat (b), and sharp (#) remain intact!
+            val accDet = detectLeftAccidental(cleanedWithStems, width, height, h.x, h.y, stem, d, validCoords)
             val pitchMarginPenalty = if (rawDistFromHalf > 0.34f) (rawDistFromHalf - 0.34f) * 1.2f else 0f
             val fillConfidence = if (h.hollow) {
                 (0.92f - pitchMarginPenalty).coerceIn(0.45f, 0.98f)
@@ -1826,12 +1859,96 @@ object SheetOmrAnalyzer {
                     } else {
                         upDist > downDist + d * 1.4f
                     }
-                    bestLen = runH
-                    bestStem = StemAttachment(stemX = sx, yTop = yTop, yBot = yBot, isUp = isUp)
+                    // Reject thick blocks/letters/clef trunks: a real stem must be predominantly thin outside the notehead
+                    val extStart = if (isUp) yTop else min(height - 1, cy + max(2, (d * 0.55f).roundToInt()))
+                    val extEnd = if (isUp) max(0, cy - max(2, (d * 0.55f).roundToInt())) else yBot
+                    val maxStemW = max(3, (d * 0.36f).roundToInt())
+                    var extRows = 0
+                    var thinRows = 0
+                    for (sy in extStart..extEnd) {
+                        if (sy !in 0 until height) continue
+                        extRows++
+                        var lx = sx
+                        while (lx > 0 && cleanedWithStems[sy * width + lx - 1] && sx - lx <= maxStemW + 1) lx--
+                        var rx = sx
+                        while (rx + 1 < width && cleanedWithStems[sy * width + rx + 1] && rx - sx <= maxStemW + 1) rx++
+                        if (rx - lx + 1 <= maxStemW) thinRows++
+                    }
+                    val stemIsThin = extRows >= 4 && thinRows >= (extRows * 0.55f).roundToInt()
+                    if (stemIsThin) {
+                        bestLen = runH
+                        bestStem = StemAttachment(stemX = sx, yTop = yTop, yBot = yBot, isUp = isUp)
+                    }
                 }
             }
         }
         return bestStem
+    }
+
+    /**
+     * Verifies a stemless hollow hit is genuinely an oval whole note and NOT the open loop of
+     * a sharp (#), natural (♮), flat (b), lyric character, dynamic mark, or clef curl.
+     */
+    private fun isValidWholeNoteShape(
+        cleanedWithStems: BooleanArray,
+        stemless: BooleanArray,
+        width: Int,
+        height: Int,
+        cx: Int,
+        cy: Int,
+        d: Float,
+        noteCoords: List<Pair<Int, Int>>
+    ): Boolean {
+        val rx = max(3, (d * 0.80f).roundToInt())
+        val ry = max(2, (d * 0.48f).roundToInt())
+
+        // 1) Whole notes must be balanced horizontally (thick left and right rim cheeks)
+        var leftInk = 0
+        var rightInk = 0
+        for (dy in -(ry - 1)..(ry - 1)) {
+            val py = cy + dy
+            if (py !in 0 until height) continue
+            for (dx in 2..rx) {
+                if (cx - dx in 0 until width && stemless[py * width + (cx - dx)]) leftInk++
+                if (cx + dx in 0 until width && stemless[py * width + (cx + dx)]) rightInk++
+            }
+        }
+        if (leftInk < 3 || rightInk < 3) return false
+        val minSide = min(leftInk, rightInk).toFloat()
+        val maxSide = max(leftInk, rightInk).toFloat()
+        if (minSide / maxSide < 0.45f) return false
+
+        // 2) Reject glyphs with vertical accidental legs (b, ♮, #) or letter ascenders/descenders sticking above/below
+        val legYTop0 = max(0, (cy - d * 1.35f).roundToInt())
+        val legYTop1 = max(0, (cy - d * 0.68f).roundToInt())
+        val legYBot0 = min(height - 1, (cy + d * 0.68f).roundToInt())
+        val legYBot1 = min(height - 1, (cy + d * 1.35f).roundToInt())
+        val legX0 = max(0, cx - rx)
+        val legX1 = min(width - 1, cx + rx)
+        var aboveInk = 0
+        var belowInk = 0
+        if (legYTop0 <= legYTop1) {
+            for (y in legYTop0..legYTop1) {
+                for (x in legX0..legX1) if (cleanedWithStems[y * width + x]) aboveInk++
+            }
+        }
+        if (legYBot0 <= legYBot1) {
+            for (y in legYBot0..legYBot1) {
+                for (x in legX0..legX1) if (cleanedWithStems[y * width + x]) belowInk++
+            }
+        }
+        // Genuine whole notes have clean vertical air above and below (only thin ledger lines if any)
+        val maxLegInk = max(4, (d * 0.55f).roundToInt())
+        val isSittingRightOfNote = noteCoords.any { (nx, ny) ->
+            nx > cx && (nx - cx) in (d * 0.7f).roundToInt()..(d * 2.75f).roundToInt() && abs(ny - cy) <= (d * 1.2f).roundToInt()
+        }
+        if (isSittingRightOfNote && (aboveInk >= maxLegInk || belowInk >= maxLegInk)) {
+            return false
+        }
+        if (aboveInk >= maxLegInk * 2 && belowInk >= maxLegInk * 2) {
+            return false
+        }
+        return true
     }
 
     /**
@@ -2000,7 +2117,7 @@ object SheetOmrAnalyzer {
      * and flags genuinely ambiguous accidental glyphs as uncertain instead of silently guessing.
      */
     private fun detectLeftAccidental(
-        stemless: BooleanArray,
+        glyphMap: BooleanArray,
         width: Int,
         height: Int,
         cx: Int,
@@ -2010,35 +2127,66 @@ object SheetOmrAnalyzer {
         noteCoords: List<Pair<Int, Int>>
     ): AccidentalDetection {
         // Shift left clearance past a left-side down-stem if present
-        val leftMarginMult = if (stem != null && !stem.isUp) 1.05f else 0.78f
-        val ax0 = max(0, (cx - d * (leftMarginMult + 1.55f)).roundToInt())
+        val leftMarginMult = if (stem != null && !stem.isUp) 1.08f else 0.76f
+        val ax0 = max(0, (cx - d * (leftMarginMult + 1.85f)).roundToInt())
         val ax1 = max(0, (cx - d * leftMarginMult).roundToInt())
-        val ay0 = max(0, (cy - d * 1.25f).roundToInt())
-        val ay1 = min(height - 1, (cy + d * 1.25f).roundToInt())
+        val ay0 = max(0, (cy - d * 1.45f).roundToInt())
+        val ay1 = min(height - 1, (cy + d * 1.45f).roundToInt())
         if (ax1 - ax0 < 4 || ay1 - ay0 < 6) return AccidentalDetection(null, false)
 
         // Verify at least 1 clean empty column separating any accidental from the notehead/stem
-        var clearColFound = false
-        for (x in max(ax0, (cx - d * leftMarginMult).roundToInt()) downTo max(ax0, (cx - d * (leftMarginMult + 0.35f)).roundToInt())) {
+        var sepX = -1
+        for (x in ax1 downTo max(ax0, (cx - d * (leftMarginMult + 0.45f)).roundToInt())) {
             var colInk = 0
             for (y in (cy - (d * 0.6f).roundToInt()).coerceAtLeast(0)..(cy + (d * 0.6f).roundToInt()).coerceAtMost(height - 1)) {
-                if (stemless[y * width + x]) colInk++
+                if (glyphMap[y * width + x]) colInk++
             }
             if (colInk <= 1) {
-                clearColFound = true
+                sepX = x
                 break
             }
         }
-        if (!clearColFound) return AccidentalDetection(null, false)
+        if (sepX < 0) return AccidentalDetection(null, false)
 
-        // Find tight bounding box inside [ax0..ax1, ay0..ay1]
-        var bx0 = ax1
-        var bx1 = ax0
+        // Walk left from sepX to isolate the closest cohesive accidental glyph (avoids merging an earlier note/barline)
+        val searchRight = (sepX - 1).coerceAtLeast(ax0)
+        var glyphRight = -1
+        for (x in searchRight downTo ax0) {
+            var colInk = 0
+            for (y in ay0..ay1) {
+                if (glyphMap[y * width + x]) colInk++
+            }
+            if (colInk >= 2) {
+                glyphRight = x
+                break
+            }
+        }
+        if (glyphRight < 0) return AccidentalDetection(null, false)
+
+        var glyphLeft = glyphRight
+        var emptyStreak = 0
+        for (x in (glyphRight - 1) downTo ax0) {
+            var colInk = 0
+            for (y in ay0..ay1) {
+                if (glyphMap[y * width + x]) colInk++
+            }
+            if (colInk == 0) {
+                emptyStreak++
+                if (emptyStreak >= 2) break
+            } else {
+                emptyStreak = 0
+                glyphLeft = x
+            }
+        }
+
+        // Find tight bounding box inside [glyphLeft..glyphRight, ay0..ay1]
+        var bx0 = glyphRight
+        var bx1 = glyphLeft
         var by0 = ay1
         var by1 = ay0
         for (y in ay0..ay1) {
-            for (x in ax0..ax1) {
-                if (stemless[y * width + x]) {
+            for (x in glyphLeft..glyphRight) {
+                if (glyphMap[y * width + x]) {
                     if (x < bx0) bx0 = x
                     if (x > bx1) bx1 = x
                     if (y < by0) by0 = y
@@ -2049,14 +2197,14 @@ object SheetOmrAnalyzer {
         val bw = bx1 - bx0 + 1
         val bh = by1 - by0 + 1
         // Reject tiny dots/ledger slivers and overly wide neighboring clusters
-        if (bh < d * 0.72f || bh > d * 2.85f || bw < max(3, (d * 0.35f).roundToInt()) || bw > d * 1.68f) {
+        if (bh < d * 0.72f || bh > d * 3.05f || bw < max(3, (d * 0.35f).roundToInt()) || bw > d * 1.68f) {
             return AccidentalDetection(null, false)
         }
 
         // Reject if candidate box actually belongs to a neighboring notehead (e.g. fast 16th/8th sequence)
         val midBx = (bx0 + bx1) * 0.5f
         val midBy = (by0 + by1) * 0.5f
-        if (noteCoords.any { (nx, ny) -> !(nx == cx && ny == cy) && abs(nx - midBx) < d * 0.72f && abs(ny - midBy) < d * 1.3f }) {
+        if (noteCoords.any { (nx, ny) -> !(nx == cx && ny == cy) && abs(nx - midBx) < d * 0.78f && abs(ny - midBy) < d * 1.35f }) {
             return AccidentalDetection(null, false)
         }
 
@@ -2069,28 +2217,44 @@ object SheetOmrAnalyzer {
         var centerInk = 0
         var centerTotal = 0
         var totalInk = 0
+        // Top & bottom outer bands sharply separate natural (♮: top-left & bot-right legs only),
+        // sharp (#: both left & right legs at top & bottom), and flat (b: top-left stem + bottom belly).
+        val topBandEnd = by0 + max(1, (bh * 0.27f).roundToInt())
+        val botBandStart = by1 - max(1, (bh * 0.27f).roundToInt())
+        var topBandL = 0
+        var topBandR = 0
+        var botBandL = 0
+        var botBandR = 0
+
         val cTolX = max(1, (bw * 0.22f).roundToInt())
         val cTolY = max(1, (bh * 0.22f).roundToInt())
         for (y in by0..by1) {
             for (x in bx0..bx1) {
-                val ink = stemless[y * width + x]
+                val ink = glyphMap[y * width + x]
                 if (abs(x - midX) <= cTolX && abs(y - midY) <= cTolY) {
                     centerTotal++
                     if (ink) centerInk++
                 }
                 if (ink) {
                     totalInk++
+                    val isLeft = x <= midX
                     if (y < midY) {
-                        if (x <= midX) topLeft++ else topRight++
+                        if (isLeft) topLeft++ else topRight++
                     } else {
-                        if (x <= midX) botLeft++ else botRight++
+                        if (isLeft) botLeft++ else botRight++
+                    }
+                    if (y <= topBandEnd) {
+                        if (isLeft) topBandL++ else topBandR++
+                    }
+                    if (y >= botBandStart) {
+                        if (isLeft) botBandL++ else botBandR++
                     }
                 }
             }
         }
         val fill = totalInk.toFloat() / (bw * bh).coerceAtLeast(1)
         val centerFill = if (centerTotal > 0) centerInk.toFloat() / centerTotal else 0f
-        if (fill !in 0.16f..0.72f || totalInk < 8) return AccidentalDetection(null, false)
+        if (fill !in 0.14f..0.72f || totalInk < 8) return AccidentalDetection(null, false)
 
         // Double-sharp (x): compact near-square X glyph (~1.0 staff-space high and wide)
         if (bh.toFloat() in d * 0.72f..d * 1.32f && bw.toFloat() in d * 0.72f..d * 1.32f &&
@@ -2106,20 +2270,31 @@ object SheetOmrAnalyzer {
         val upper = topLeft + topRight
         val lower = botLeft + botRight
 
+        // Natural (♮): unmistakable left ascender in top band AND right descender in bottom band
+        val hasTopLeftLegOnly = topBandL >= 2 && topBandR <= max(1, (topBandL * 0.45f).roundToInt())
+        val hasBotRightLegOnly = botBandR >= 2 && botBandL <= max(1, (botBandR * 0.45f).roundToInt())
+        if (hasTopLeftLegOnly && hasBotRightLegOnly) {
+            return AccidentalDetection(0, false)
+        }
+        // Secondary skewed-natural geometry check
+        if (topLeft > topRight * 1.22f && botRight > botLeft * 1.22f && min(topLeft, botRight) >= 4) {
+            return AccidentalDetection(0, false)
+        }
+
         // Double-flat (bb): wider glyph with dual tall stems + sparse upper-right corners
         if (bw >= d * 0.96f && topRight <= topLeft * 0.62f && lower > upper * 1.24f) {
             return AccidentalDetection(-2, false)
         }
-        // Flat (b): tall stem on left, empty top-right, rounded lower belly
-        if (topRight <= topLeft * 0.42f && lower > upper * 1.30f) {
+        // Flat (b): tall stem on left, empty top-right, rounded lower belly (NOT a bot-right descending tail)
+        if (topRight <= topLeft * 0.42f && lower > upper * 1.28f && !hasBotRightLegOnly) {
             return AccidentalDetection(-1, false)
         }
-        // Natural: prominent top-left ascender & bottom-right descender, sparse opposite corners
-        if (topLeft > topRight * 1.30f && botRight > botLeft * 1.30f) {
-            return AccidentalDetection(0, false)
+        // Sharp (#): two vertical bars extending through BOTH top and bottom bands
+        val sharpBands = topBandL >= 2 && topBandR >= 2 && botBandL >= 2 && botBandR >= 2
+        if (sharpBands && min(upper, lower) >= max(upper, lower) * 0.55f) {
+            return AccidentalDetection(1, false)
         }
-        // Sharp (#): symmetric vertical bars & crossbars across all 4 quadrants
-        if (topRight >= topLeft * 0.48f && botLeft >= botRight * 0.42f && min(upper, lower) >= max(upper, lower) * 0.55f) {
+        if (topRight >= topLeft * 0.50f && botLeft >= botRight * 0.46f && min(upper, lower) >= max(upper, lower) * 0.58f && !hasTopLeftLegOnly && !hasBotRightLegOnly) {
             return AccidentalDetection(1, false)
         }
         // Unrecognized vertical symbol right next to notehead: flag uncertain rather than guessing silently

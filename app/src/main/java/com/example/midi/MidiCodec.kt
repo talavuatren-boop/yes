@@ -170,7 +170,7 @@ object MidiCodec {
                             }
                             if (eventType == 0x90 && d2 > 0) {
                                 val prev = activeNotes.put(channel to d1, tick to d2)
-                                if (prev != null) {
+                                if (prev != null && tick - prev.first >= max(4, ppq / 32)) {
                                     rawNotes.add(
                                         RawMidiNote(
                                             trackIndex = trackIdx,
@@ -178,13 +178,13 @@ object MidiCodec {
                                             midi = d1.coerceIn(21, 108),
                                             velocity = prev.second,
                                             startTick = prev.first,
-                                            endTick = max(tick, prev.first + (ppq / 8))
+                                            endTick = tick
                                         )
                                     )
                                 }
                             } else if (eventType == 0x80 || (eventType == 0x90 && d2 == 0)) {
                                 val start = activeNotes.remove(channel to d1)
-                                if (start != null) {
+                                if (start != null && tick - start.first >= max(4, ppq / 32)) {
                                     rawNotes.add(
                                         RawMidiNote(
                                             trackIndex = trackIdx,
@@ -192,7 +192,7 @@ object MidiCodec {
                                             midi = d1.coerceIn(21, 108),
                                             velocity = start.second,
                                             startTick = start.first,
-                                            endTick = max(tick, start.first + (ppq / 8))
+                                            endTick = tick
                                         )
                                     )
                                 }
@@ -227,26 +227,71 @@ object MidiCodec {
             buf.position(trackEnd)
         }
 
+        val minGlitchTicks = max(4, ppq / 32)
+        val minKeepTicks = max(6, ppq / 16)
+        val maxVel = rawNotes.maxOfOrNull { it.velocity } ?: 0
+        val sortedVels = rawNotes.map { it.velocity }.sorted()
+        val p90Vel = if (sortedVels.isNotEmpty()) {
+            sortedVels[(sortedVels.size * 0.90).toInt().coerceIn(0, sortedVels.lastIndex)]
+        } else 0
+        val velFloor = when {
+            maxVel >= 30 && p90Vel >= 45 -> max(16, (p90Vel * 0.14f).roundToInt())
+            maxVel >= 30 -> 16
+            else -> 1
+        }
+        val filteredRaw = rawNotes.filter { n ->
+            n.velocity >= velFloor && (n.endTick - n.startTick) >= minGlitchTicks
+        }
+
         val measureQuarterBeats = initialTime.measureQuarterBeats
-        val totalBeats = if (rawNotes.isEmpty()) measureQuarterBeats else {
-            rawNotes.maxOf { it.endTick.toDouble() / ppq }
+        val totalBeats = if (filteredRaw.isEmpty()) measureQuarterBeats else {
+            filteredRaw.maxOf { max(it.endTick, it.startTick + minKeepTicks).toDouble() / ppq }
         }
         val numMeasures = ((totalBeats / measureQuarterBeats) + 0.999).toInt().coerceIn(1, 2000)
 
         // Heuristic: if Format 1 has 2 non-empty note tracks, assign higher average pitch track to RIGHT
-        val trackAvgPitch = rawNotes.groupBy { it.trackIndex }
+        val trackAvgPitch = filteredRaw.groupBy { it.trackIndex }
             .mapValues { (_, list) -> list.map { it.midi }.average() }
         val twoTrackRightIdx = if (format == 1 && trackAvgPitch.size == 2) {
             trackAvgPitch.maxByOrNull { it.value }?.key
         } else null
 
+        // Deduplicate near-simultaneous same-pitch ghost re-triggers / layered-channel doubling on the same hand
+        val dedupTickTol = max(6, ppq / 16)
+        val dedupedRaw = mutableListOf<RawMidiNote>()
+        for (n in filteredRaw.sortedWith(compareBy({ it.startTick }, { -it.velocity }))) {
+            val nHand = when {
+                twoTrackRightIdx != null -> if (n.trackIndex == twoTrackRightIdx) Hand.RIGHT else Hand.LEFT
+                n.midi >= 60 -> Hand.RIGHT
+                else -> Hand.LEFT
+            }
+            val dupIdx = dedupedRaw.indexOfLast { prev ->
+                val pHand = when {
+                    twoTrackRightIdx != null -> if (prev.trackIndex == twoTrackRightIdx) Hand.RIGHT else Hand.LEFT
+                    prev.midi >= 60 -> Hand.RIGHT
+                    else -> Hand.LEFT
+                }
+                pHand == nHand && prev.midi == n.midi && kotlin.math.abs(prev.startTick - n.startTick) <= dedupTickTol
+            }
+            if (dupIdx < 0) {
+                dedupedRaw.add(n)
+            } else {
+                val prev = dedupedRaw[dupIdx]
+                if (n.velocity > prev.velocity || (n.velocity == prev.velocity && (n.endTick - n.startTick) > (prev.endTick - prev.startTick))) {
+                    dedupedRaw[dupIdx] = n
+                }
+            }
+        }
+
         val preferFlat = initialKey.fifths < 0
         val measureNotes = Array(numMeasures) { mutableListOf<ScoreNote>() }
+        val activeAltersByMeasure = Array(numMeasures) { HashMap<Triple<Hand, Char, Int>, Int>() }
         var noteSeq = 0
 
-        for (raw in rawNotes.sortedBy { it.startTick }) {
+        for (raw in dedupedRaw.sortedBy { it.startTick }) {
+            val effectiveEndTick = max(raw.endTick, raw.startTick + minKeepTicks)
             val startBeatGlobal = snapBeat(raw.startTick.toDouble() / ppq)
-            val durBeatsRaw = snapBeat((raw.endTick - raw.startTick).toDouble() / ppq).coerceAtLeast(0.25)
+            val durBeatsRaw = snapBeat((effectiveEndTick - raw.startTick).toDouble() / ppq).coerceAtLeast(0.25)
             val mIdx = (startBeatGlobal / measureQuarterBeats).toInt().coerceIn(0, numMeasures - 1)
             val startInMeasure = snapBeat(startBeatGlobal - mIdx * measureQuarterBeats)
                 .coerceIn(0.0, (measureQuarterBeats - 0.125).coerceAtLeast(0.0))
@@ -259,11 +304,17 @@ object MidiCodec {
                 raw.midi >= 60 -> Hand.RIGHT
                 else -> Hand.LEFT
             }
+            val activeMap = activeAltersByMeasure[mIdx]
+            val stepKey = Triple(hand, pitch.step, pitch.octave)
             val keyAlter = initialKey.keyAlterForStep(pitch.step)
-            val accidental = if (pitch.alter != keyAlter) {
+            val prevailing = activeMap[stepKey] ?: keyAlter
+            val accidental = if (pitch.alter != prevailing) {
+                activeMap[stepKey] = pitch.alter
                 when (pitch.alter) {
+                    2 -> Accidental.DOUBLE_SHARP
                     1 -> Accidental.SHARP
                     -1 -> Accidental.FLAT
+                    -2 -> Accidental.DOUBLE_FLAT
                     0 -> Accidental.NATURAL
                     else -> Accidental.NONE
                 }

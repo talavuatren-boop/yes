@@ -46,7 +46,7 @@ data class GlHandsRenderState(
     val handSkinPreset: HandSkinPreset = HandSkinPreset.STUDIO_3D,
     val guiMode: AppGuiMode = AppGuiMode.LUXURY_NOIR,
     val viewMode: HandViewMode = HandViewMode.MODE_3D,
-    val cameraPitchDeg: Float = 58f,
+    val cameraPitchDeg: Float = 54f,
     val cameraYawDeg: Float = 0f,
     val cameraZoom: Float = 1.0f,
     val showWaterfall: Boolean = true,
@@ -619,21 +619,22 @@ private class Piano3DSceneRenderer {
         if (st.handMode != HandPlaybackMode.LEFT_ONLY) accumulateHandSpan(st.rightSkeleton)
 
         val keybedHalfW = if (isLandscape) {
-            Hand3DKinematics.KEYBED_WIDTH * 0.545f
+            Hand3DKinematics.KEYBED_WIDTH * 0.495f
         } else {
-            Hand3DKinematics.KEYBED_WIDTH * 0.525f
+            Hand3DKinematics.KEYBED_WIDTH * 0.505f
         }
-        val targetHalfWidth = maxOf(keybedHalfW, handsMaxAbsX)
-        val baseDist = (targetHalfWidth / (tanHalfFov * aspect)).coerceIn(3.25f, 13.5f)
-        val dist = (baseDist / st.cameraZoom.coerceIn(0.70f, 1.55f))
+        val targetHalfWidth = maxOf(keybedHalfW, handsMaxAbsX * 0.96f)
+        val minDist = if (st.showWaterfall && isLandscape) 2.55f else 2.20f
+        val baseDist = (targetHalfWidth / (tanHalfFov * aspect)).coerceIn(minDist, 13.5f)
+        val dist = (baseDist / st.cameraZoom.coerceIn(0.75f, 2.25f))
 
         val targetX = 0f
         val targetY = 0.04f
         val targetZ = when {
-            st.showWaterfall && isLandscape -> 0.16f
-            st.showWaterfall -> 0.10f
-            isLandscape -> 0.28f
-            else -> 0.24f
+            st.showWaterfall && isLandscape -> -0.06f
+            st.showWaterfall -> 0.02f
+            isLandscape -> 0.16f
+            else -> 0.18f
         }
 
         val eyeX = targetX + (dist * cos(pitchRad) * sin(yawRad)).toFloat()

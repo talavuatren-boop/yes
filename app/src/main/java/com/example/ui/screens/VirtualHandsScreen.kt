@@ -88,10 +88,10 @@ fun VirtualHandsScreen(
     val score = (activeContent as? LoadedScoreContent.Notation)?.score
 
     var viewMode by remember { mutableStateOf(HandViewMode.MODE_3D) }
-    var cameraPitchDeg by remember { mutableFloatStateOf(58f) }
+    var cameraPitchDeg by remember { mutableFloatStateOf(54f) }
     var cameraYawDeg by remember { mutableFloatStateOf(0f) }
     var cameraZoom by remember { mutableFloatStateOf(1.0f) }
-    var rangePreset by remember { mutableStateOf(KeyboardRangePreset.CENTER_61) }
+    var rangePreset by remember { mutableStateOf(KeyboardRangePreset.COMPACT_49) }
     var showFingerNumbers by remember { mutableStateOf(true) }
     var showWaterfall by remember { mutableStateOf(true) }
     var showSettingsSheet by remember { mutableStateOf(false) }
@@ -112,11 +112,13 @@ fun VirtualHandsScreen(
         val minM = evs.minOfOrNull { it.midiNumber } ?: 48
         val maxM = evs.maxOfOrNull { it.midiNumber } ?: 84
         rangePreset = when {
-            minM < KeyboardRangePreset.CENTER_61.minMidi || maxM > KeyboardRangePreset.CENTER_61.maxMidi ->
-                KeyboardRangePreset.FULL_88
-            minM < KeyboardRangePreset.COMPACT_49.minMidi ->
+            minM >= KeyboardRangePreset.PRACTICE_37.minMidi && maxM <= KeyboardRangePreset.PRACTICE_37.maxMidi ->
+                KeyboardRangePreset.PRACTICE_37
+            minM >= KeyboardRangePreset.COMPACT_49.minMidi && maxM <= KeyboardRangePreset.COMPACT_49.maxMidi ->
+                KeyboardRangePreset.COMPACT_49
+            minM >= KeyboardRangePreset.CENTER_61.minMidi && maxM <= KeyboardRangePreset.CENTER_61.maxMidi ->
                 KeyboardRangePreset.CENTER_61
-            else -> KeyboardRangePreset.COMPACT_49
+            else -> KeyboardRangePreset.FULL_88
         }
     }
 
@@ -525,6 +527,71 @@ fun VirtualHandsScreen(
                     )
                 }
             }
+
+            // Compact quick key-range & zoom controls right on the stage so users can enlarge keys in 1 tap
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = c.surface.copy(alpha = 0.86f),
+                    border = BorderStroke(0.8.dp, c.border),
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .minimumInteractiveComponentSize()
+                        .clickable {
+                            val entries = KeyboardRangePreset.entries
+                            val nextIdx = (entries.indexOf(rangePreset) + 1) % entries.size
+                            rangePreset = entries[nextIdx]
+                        }
+                        .testTag("hands_quick_range_chip")
+                ) {
+                    val shortLabel = when (rangePreset) {
+                        KeyboardRangePreset.PRACTICE_37 -> "37K"
+                        KeyboardRangePreset.COMPACT_49 -> "49K"
+                        KeyboardRangePreset.CENTER_61 -> "61K"
+                        KeyboardRangePreset.FULL_88 -> "88K"
+                    }
+                    Text(
+                        text = shortLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = c.textPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+                if (viewMode == HandViewMode.MODE_3D) {
+                    Surface(
+                        color = c.surface.copy(alpha = 0.86f),
+                        border = BorderStroke(0.8.dp, c.border),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .minimumInteractiveComponentSize()
+                            .clickable {
+                                cameraZoom = when {
+                                    cameraZoom < 1.15f -> 1.25f
+                                    cameraZoom < 1.45f -> 1.55f
+                                    cameraZoom < 1.85f -> 1.90f
+                                    else -> 1.0f
+                                }
+                            }
+                            .testTag("hands_quick_zoom_chip")
+                    ) {
+                        Text(
+                            text = "${"%.1f".format(cameraZoom)}x",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = c.secondary,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
         }
 
         // Commercial Console Transport Bar
@@ -757,7 +824,7 @@ fun VirtualHandsScreen(
                             Slider(
                                 value = cameraZoom,
                                 onValueChange = { cameraZoom = it },
-                                valueRange = 0.75f..1.45f,
+                                valueRange = 0.80f..2.20f,
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(26.dp)
