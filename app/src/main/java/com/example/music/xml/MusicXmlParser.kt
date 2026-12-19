@@ -505,7 +505,7 @@ object MusicXmlParser {
                                 val keyAlter = activeKey.keyAlterForStep(pitch.step)
                                 val mKey = Triple(finalStaff, pitch.step.uppercaseChar(), pitch.octave)
                                 val prevailing = activeMeasureAlters[mKey] ?: keyAlter
-                                val resolved = explicitAcc ?: if (pitch.alter != prevailing) {
+                                val resolved = explicitAcc ?: if (!tieStop && pitch.alter != prevailing) {
                                     when (pitch.alter) {
                                         1 -> Accidental.SHARP
                                         -1 -> Accidental.FLAT
@@ -566,7 +566,8 @@ object MusicXmlParser {
             val notes = (measureNotesMap[num] ?: mutableListOf()).toMutableList()
             val mQuarter = activeTsForRest.measureQuarterBeats
             val maxContentEnd = notes.filter { !it.isGrace }.maxOfOrNull { it.startBeatInMeasure + it.durationBeats } ?: 0.0
-            val isPickup = (meta?.isImplicit == true) || (idx == 0 && maxContentEnd > 0.1 && maxContentEnd < mQuarter - 0.15)
+            val isPickup = (meta?.isImplicit == true) ||
+                (idx == 0 && measureOrder.size >= 2 && maxContentEnd > 0.1 && maxContentEnd < mQuarter - 0.15)
             val actualDur = if (isPickup && maxContentEnd > 0.1 && maxContentEnd < mQuarter - 0.05) {
                 snapBeat(maxContentEnd)
             } else {
@@ -615,7 +616,7 @@ object MusicXmlParser {
         for (m in measures) {
             m.timeSignature?.let { activeTs = it }
             measureStartBeats[m.number] = beatAcc
-            beatAcc += activeTs.measureQuarterBeats
+            beatAcc += m.actualDurationBeats?.takeIf { it > 0.05 } ?: activeTs.measureQuarterBeats
         }
         val pedalEvents = rawPedals.mapNotNull { rp ->
             val mStart = measureStartBeats[rp.measureNumber] ?: return@mapNotNull null

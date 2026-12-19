@@ -47,6 +47,7 @@ class NormMeasure:
     time_sig: Optional[Tuple[int, int]] = None
     clefs: Dict[int, str] = field(default_factory=dict)
     notes: List[NormNote] = field(default_factory=list)
+    is_implicit: bool = False
 
 
 @dataclass
@@ -71,7 +72,10 @@ def parse_musicxml_normalized(xml_text: str, engine: str) -> NormScore:
                 continue
             num_raw = m_el.attrib.get("number", "1")
             num = int("".join(ch for ch in num_raw if ch.isdigit()) or "1")
-            nm = measures_by_num.setdefault(num, NormMeasure(number=num))
+            is_imp = m_el.attrib.get("implicit", "").lower() == "yes"
+            nm = measures_by_num.setdefault(num, NormMeasure(number=num, is_implicit=is_imp))
+            if is_imp:
+                nm.is_implicit = True
             cursor = 0.0
             last_onset = 0.0
             for child in list(m_el):
@@ -218,11 +222,97 @@ def _measure_signature(nm: NormMeasure, category: str) -> str:
     return ""
 
 
+def _measure_expected_beats(time_sig: Tuple[int, int]) -> float:
+    beats, beat_type = time_sig
+    return (beats * 4.0) / max(1, beat_type)
+
+
+def _normalize_pickup_offset(score: NormScore) -> NormScore:
+    """Aligns pickup measure numbering (0 vs 1) when an engine numbers anacrusis as measure 0."""
+    if not score.measures:
+        return score
+    first_num = score.measures[0].number
+    if first_num == 0:
+        shifted = [
+            NormMeasure(
+                number=m.number + 1,
+                key_fifths=m.key_fifths,
+                time_sig=m.time_sig,
+                clefs=dict(m.clefs),
+                notes=list(m.notes),
+                is_implicit=m.is_implicit,
+            )
+            for m in score.measures
+        ]
+        return NormScore(engine=score.engine, measures=shifted)
+    return score
+
+
+def validate_score_structure(score: NormScore) -> dict:
+    """Checks bar duration sums and duplicate simultaneous notes per (staff, voice).
+
+    Prevents blind voting where 2-3 engines agree on the same structurally broken bar.
+    """
+    active_ts: Tuple[int, int] = (4, 4)
+    valid_measures = 0
+    duplicates = 0
+    issues: List[dict] = []
+
+    for idx, m in enumerate(score.measures):
+        if m.time_sig is not None:
+            active_ts = m.time_sig
+        expected = _measure_expected_beats(active_ts)
+        by_sv: Dict[Tuple[int, int], List[NormNote]] = {}
+        seen = set()
+        for n in m.notes:
+            by_sv.setdefault((n.staff, n.voice), []).append(n)
+            if not n.is_rest:
+                dk = (n.staff, n.voice, n.beat_slot, n.step, n.alter, n.octave)
+                if dk in seen:
+                    duplicates += 1
+                    issues.append({
+                        "measure_number": m.number,
+                        "issue_type": "duplicate_note",
+                        "detail": f"Duplicate {n.step}{n.alter}/{n.octave} at slot {n.beat_slot}",
+                    })
+                seen.add(dk)
+
+        m_ok = True
+        for (staff, voice), notes in by_sv.items():
+            max_end = max((n.beat_slot / 240.0 + n.duration_beats for n in notes), default=0.0)
+            # Allow authentic pickup bar only when explicitly marked implicit="yes"
+            # or as a short opening bar of a multi-measure score. Never mask a broken single bar.
+            if (m.is_implicit or (idx == 0 and len(score.measures) >= 2)) and 0.1 < max_end < expected - 0.15:
+                continue
+            if max_end > expected + 0.12 or max_end < expected - 0.15:
+                m_ok = False
+                issues.append({
+                    "measure_number": m.number,
+                    "issue_type": "timing_mismatch",
+                    "detail": f"staff {staff} v{voice} ends at {max_end:.2f}/{expected:.2f} beats",
+                })
+        if m_ok:
+            valid_measures += 1
+
+    total = len(score.measures)
+    ratio = (valid_measures / total) if total > 0 else 0.0
+    return {
+        "valid_measures": valid_measures,
+        "total_measures": total,
+        "timing_ratio": round(ratio, 4),
+        "duplicate_count": duplicates,
+        "issues": issues,
+    }
+
+
 def compare_engine_outputs(engine_xml: Dict[str, str]) -> dict:
     parsed: Dict[str, NormScore] = {}
+    validations: Dict[str, dict] = {}
     for eng, xml_text in engine_xml.items():
         if xml_text:
-            parsed[eng] = parse_musicxml_normalized(xml_text, eng)
+            norm = _normalize_pickup_offset(parse_musicxml_normalized(xml_text, eng))
+            parsed[eng] = norm
+            validations[eng] = validate_score_structure(norm)
 
     if not parsed:
         return {
@@ -231,19 +321,23 @@ def compare_engine_outputs(engine_xml: Dict[str, str]) -> dict:
             "confidence_percent": 0,
             "category_agreement": {},
             "disagreements": [],
+            "validation_summary": {},
         }
 
     engines = [e for e in ENGINE_PRIORITY if e in parsed] + [e for e in parsed if e not in ENGINE_PRIORITY]
     selected_engine = engines[0]
 
     if len(engines) == 1:
+        val = validations[selected_engine]
         return {
             "selected_engine": selected_engine,
             "musicxml": engine_xml[selected_engine],
-            "confidence_percent": 0,  # Orchestrator/client verifies single-engine output honestly
+            "confidence_percent": 0,  # Single-engine output is verified honestly on-client; never fake agreement
             "single_engine_only": True,
             "category_agreement": {c: 1.0 for c in CATEGORIES},
             "disagreements": [],
+            "validation_summary": validations,
+            "structural_warnings": val["issues"],
         }
 
     all_mnums = sorted({m.number for sc in parsed.values() for m in sc.measures})
@@ -276,42 +370,63 @@ def compare_engine_outputs(engine_xml: Dict[str, str]) -> dict:
         for c in CATEGORIES
     }
     avg_agree = sum(cat_agreement.values()) / len(CATEGORIES)
-    # Pick highest-agreement engine overall (breaking ties by ENGINE_PRIORITY)
+
+    # Pick best engine weighted by BOTH structural validity and inter-engine agreement.
+    # Blind voting alone cannot beat a structurally valid score.
     best_engine = selected_engine
-    best_score = -1
+    best_rank = (-1.0, -1, -1, -999)
     for e in engines:
-        score = 0
+        agree_score = 0
         for mnum in all_mnums:
             m_e = next((m for m in parsed[e].measures if m.number == mnum), None)
             if m_e is None:
                 continue
             for cat in CATEGORIES:
                 s_e = _measure_signature(m_e, cat)
-                matches = sum(
+                agree_score += sum(
                     1 for other in engines if other != e
                     and any(om.number == mnum and _measure_signature(om, cat) == s_e for om in parsed[other].measures)
                 )
-                score += matches
-        if score > best_score:
-            best_score = score
+        v = validations[e]
+        timing_valid = v["timing_ratio"]
+        dup_penalty = -v["duplicate_count"]
+        prio = -ENGINE_PRIORITY.index(e) if e in ENGINE_PRIORITY else -10
+        rank = (timing_valid, dup_penalty, agree_score, prio)
+        if rank > best_rank:
+            best_rank = rank
             best_engine = e
+
+    best_val = validations[best_engine]
+    raw_conf = int(round((avg_agree * 0.55 + best_val["timing_ratio"] * 0.45) * 100 - best_val["duplicate_count"] * 5))
+    # Cap confidence strictly when structural validation fails — 3 wrong agreeing engines never earn high confidence
+    if best_val["total_measures"] > 0 and best_val["valid_measures"] == 0:
+        cap = 45
+    elif best_val["timing_ratio"] < 0.5:
+        cap = 62
+    elif best_val["timing_ratio"] < 0.85:
+        cap = 78
+    else:
+        cap = 99
+    confidence = max(0, min(cap, raw_conf))
 
     return {
         "selected_engine": best_engine,
         "musicxml": engine_xml[best_engine],
-        "confidence_percent": int(round(avg_agree * 100)),
+        "confidence_percent": confidence,
         "single_engine_only": False,
         "category_agreement": cat_agreement,
         "disagreements": disagreements,
+        "validation_summary": validations,
+        "structural_warnings": best_val["issues"],
     }
 
 
 def benchmark_against_truth(truth_xml: str, engine_xml: Dict[str, str]) -> Dict[str, Dict[str, float]]:
-    truth = parse_musicxml_normalized(truth_xml, "ground_truth")
+    truth = _normalize_pickup_offset(parse_musicxml_normalized(truth_xml, "ground_truth"))
     truth_by_num = {m.number: m for m in truth.measures}
     report: Dict[str, Dict[str, float]] = {}
     for eng, xml_text in engine_xml.items():
-        pred = parse_musicxml_normalized(xml_text, eng)
+        pred = _normalize_pickup_offset(parse_musicxml_normalized(xml_text, eng))
         pred_by_num = {m.number: m for m in pred.measures}
         scores: Dict[str, float] = {}
         for cat in CATEGORIES:

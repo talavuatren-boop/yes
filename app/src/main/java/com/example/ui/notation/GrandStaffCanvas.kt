@@ -374,22 +374,35 @@ private fun StaticSheetEngravingLayer(
                 musicPaint.color = inkArgb
                 musicPaint.textAlign = Paint.Align.LEFT
 
+                fun drawClefGlyph(canvas: android.graphics.Canvas, clef: Clef, x: Float, staffTop: Float, fontPx: Float) {
+                    musicPaint.textSize = fontPx
+                    val (glyph, refY) = when (clef) {
+                        Clef.TREBLE -> SmuflGlyphs.G_CLEF to (staffTop + 6f * step)
+                        Clef.BASS -> SmuflGlyphs.F_CLEF to (staffTop + 2f * step)
+                        Clef.ALTO -> SmuflGlyphs.C_CLEF to (staffTop + 4f * step)
+                        Clef.TENOR -> SmuflGlyphs.C_CLEF to (staffTop + 2f * step)
+                    }
+                    canvas.drawText(glyph, x, refY, musicPaint)
+                    musicPaint.textSize = emPx
+                }
+
                 if (m.showClefAndKey) {
                     drawIntoCanvas { canvas ->
-                        canvas.nativeCanvas.drawText(
-                            SmuflGlyphs.G_CLEF,
-                            xOffset,
-                            trebleTop + 6f * step,
-                            musicPaint
-                        )
-                        canvas.nativeCanvas.drawText(
-                            SmuflGlyphs.F_CLEF,
-                            xOffset + 1f * scale,
-                            bassTop + 2f * step,
-                            musicPaint
-                        )
+                        drawClefGlyph(canvas.nativeCanvas, m.activeTrebleClef, xOffset, trebleTop, emPx)
+                        drawClefGlyph(canvas.nativeCanvas, m.activeBassClef, xOffset + 1f * scale, bassTop, emPx)
                     }
                     xOffset += 29f * scale
+                } else if (m.showTrebleClefChange || m.showBassClefChange) {
+                    drawIntoCanvas { canvas ->
+                        val changePx = emPx * 0.78f
+                        if (m.showTrebleClefChange) {
+                            drawClefGlyph(canvas.nativeCanvas, m.activeTrebleClef, xOffset, trebleTop, changePx)
+                        }
+                        if (m.showBassClefChange) {
+                            drawClefGlyph(canvas.nativeCanvas, m.activeBassClef, xOffset, bassTop, changePx)
+                        }
+                    }
+                    xOffset += 22f * scale
                 }
 
                 val hasKeyOnBar = m.showClefAndKey || (measureKeySignatures.getOrNull(m.measureIndex) == true)

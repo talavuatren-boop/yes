@@ -53,7 +53,11 @@ data class MeasureLayout(
     val repeatTimes: Int = 2,
     val endingNumbers: List<Int> = emptyList(),
     val endingStop: Boolean = false,
-    val navigationMarker: String? = null
+    val navigationMarker: String? = null,
+    val activeTrebleClef: Clef = Clef.TREBLE,
+    val activeBassClef: Clef = Clef.BASS,
+    val showTrebleClefChange: Boolean = false,
+    val showBassClefChange: Boolean = false
 ) {
     fun xForBeatInMeasure(beatInMeasure: Double): Float {
         if (anchors.isEmpty()) return contentStartX
@@ -159,6 +163,8 @@ object NotationLayoutEngine {
         var groupIdx = 0
         var pageIdx = 0
         var globalMeasureIdx = 0
+        var runningTrebleClef = Clef.TREBLE
+        var runningBassClef = Clef.BASS
 
         while (groupIdx < measureGroups.size) {
             val isFirstPage = pageIdx == 0
@@ -174,14 +180,21 @@ object NotationLayoutEngine {
                 val bassTop = trebleTop + STAFF_HEIGHT + GRAND_GAP
                 val sysBottom = bassTop + STAFF_HEIGHT
 
+                var previewTrebleClef = runningTrebleClef
+                var previewBassClef = runningBassClef
                 val prefixes = group.mapIndexed { posInSys, m ->
+                    val prevT = previewTrebleClef
+                    val prevB = previewBassClef
+                    m.clefChanges[1]?.let { previewTrebleClef = it }
+                    m.clefChanges[2]?.let { previewBassClef = it }
+                    val midClefChange = posInSys > 0 && ((m.clefChanges[1] != null && m.clefChanges[1] != prevT) || (m.clefChanges[2] != null && m.clefChanges[2] != prevB))
                     val showClef = posInSys == 0
                     val key = timelines.getOrNull(globalMeasureIdx + posInSys)?.keySignature ?: score.keySignature
                     val showKey = showClef || m.keySignature != null
                     val showTime = (globalMeasureIdx + posInSys == 0) || m.timeSignature != null
                     val hasDownbeatGrace = m.notes.any { it.isGrace && it.startBeatInMeasure < 0.1 }
                     var p = 10f
-                    if (showClef) p += 30f
+                    if (showClef) p += 30f else if (midClefChange) p += 22f
                     if (showKey && key.fifths != 0) p += (abs(key.fifths).coerceAtMost(7) * 8.2f + 6f)
                     if (showTime) p += 22f
                     if (m.repeatStart) p += 10f
@@ -200,6 +213,12 @@ object NotationLayoutEngine {
                 var cursorX = MARGIN_X
                 group.forEachIndexed { posInSys, m ->
                     val mIdx = globalMeasureIdx + posInSys
+                    val prevTrebleClef = runningTrebleClef
+                    val prevBassClef = runningBassClef
+                    m.clefChanges[1]?.let { runningTrebleClef = it }
+                    m.clefChanges[2]?.let { runningBassClef = it }
+                    val trebleClefChanged = mIdx > 0 && m.clefChanges[1] != null && m.clefChanges[1] != prevTrebleClef
+                    val bassClefChanged = mIdx > 0 && m.clefChanges[2] != null && m.clefChanges[2] != prevBassClef
                     val tl = timelines.getOrNull(mIdx)
                     val activeKey = tl?.keySignature ?: score.keySignature
                     val activeTime = tl?.timeSignature ?: score.timeSignature
@@ -230,7 +249,10 @@ object NotationLayoutEngine {
                         val baseNx = anchorMap[(note.startBeatInMeasure * 48.0).roundToInt()]
                             ?: contentStartX + 6f
                         val nx = if (note.isGrace) (baseNx - 10.5f).coerceAtLeast(leftX + 10f) else baseNx
-                        val clef = if (note.hand == Hand.RIGHT) Clef.TREBLE else Clef.BASS
+                        val clef = when {
+                            note.hand == Hand.RIGHT -> note.clef ?: runningTrebleClef
+                            else -> note.clef ?: runningBassClef
+                        }
                         val staffTop = if (note.hand == Hand.RIGHT) trebleTop else bassTop
                         val ny = if (note.isRest || note.pitch == null) {
                             staffTop + STAFF_HEIGHT / 2f
@@ -279,7 +301,11 @@ object NotationLayoutEngine {
                         repeatTimes = m.repeatTimes,
                         endingNumbers = m.endingNumbers,
                         endingStop = m.endingStop,
-                        navigationMarker = m.navigationMarker
+                        navigationMarker = m.navigationMarker,
+                        activeTrebleClef = runningTrebleClef,
+                        activeBassClef = runningBassClef,
+                        showTrebleClefChange = posInSys > 0 && trebleClefChanged,
+                        showBassClefChange = posInSys > 0 && bassClefChanged
                     )
 
                     val mPedalMarks = score.pedalEvents

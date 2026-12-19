@@ -11,6 +11,7 @@ import kotlin.math.roundToInt
 internal object SmuflGlyphs {
     const val BRACE = "\uE000"
     const val G_CLEF = "\uE050"
+    const val C_CLEF = "\uE05C"
     const val F_CLEF = "\uE062"
     const val NOTEHEAD_WHOLE = "\uE0A2"
     const val NOTEHEAD_HALF = "\uE0A3"

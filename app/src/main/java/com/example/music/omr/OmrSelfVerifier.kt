@@ -194,9 +194,16 @@ object OmrSelfVerifier {
 
         val avgNoteConf = if (totalSounding > 0) confSum / totalSounding else 0.0
         val timingRatio = if (score.measures.isNotEmpty()) validTimingMeasures.toDouble() / score.measures.size else 1.0
-        val penalty = (duplicateCount * 0.04 + accidentalMismatchCount * 0.04 + (if (!xmlOk) 0.25 else 0.0))
-        val rawPct = ((avgNoteConf * 0.65 + timingRatio * 0.35 - penalty) * 100.0).roundToInt()
-        val finalPct = rawPct.coerceIn(15, 99)
+        val uncertainRatio = if (totalSounding > 0) uncertainCount.toDouble() / totalSounding else 0.0
+        val penalty = (duplicateCount * 0.05 + accidentalMismatchCount * 0.05 + uncertainRatio * 0.12 + (if (!xmlOk) 0.30 else 0.0))
+        val rawPct = ((avgNoteConf * 0.55 + timingRatio * 0.45 - penalty) * 100.0).roundToInt()
+        val timingCap = when {
+            score.measures.isNotEmpty() && validTimingMeasures == 0 -> 45
+            timingRatio < 0.5 -> 62
+            timingRatio < 0.85 -> 78
+            else -> 99
+        }
+        val finalPct = rawPct.coerceIn(0, timingCap)
 
         return OmrVerificationReport(
             confidencePercent = finalPct,

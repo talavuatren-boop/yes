@@ -28,6 +28,7 @@ object MultiEngineConsensusEngine {
     ): MultiEngineConsensusResult {
         val okResults = results
             .filter { it.status == EngineRunStatus.OK && it.score != null }
+            .map { r -> r.copy(score = normalizePickupOffset(r.score!!)) }
             .sortedBy { it.engine.priorityOrder }
 
         require(okResults.isNotEmpty()) {
@@ -98,11 +99,12 @@ object MultiEngineConsensusEngine {
 
         val chosenResult = okResults.maxWith(
             compareBy<EngineTranscriptionResult>(
-                { engineAgreementScores[it.engine] ?: 0 },
                 {
                     val v = selfReports.getValue(it.engine)
                     if (v.totalMeasures > 0) v.measureTimingValidCount.toDouble() / v.totalMeasures else 0.0
                 },
+                { -selfReports.getValue(it.engine).duplicateCount },
+                { engineAgreementScores[it.engine] ?: 0 },
                 { -it.engine.priorityOrder }
             )
         )
@@ -146,9 +148,18 @@ object MultiEngineConsensusEngine {
                         val repEngine = majority.value.minByOrNull { it.priorityOrder }!!
                         val repMeasure = measureMaps.getValue(repEngine)[mNum]
                         val repReport = selfReports.getValue(repEngine)
-                        if (cat in setOf(NotationCategory.KEY_SIGNATURE, NotationCategory.TIME_SIGNATURE, NotationCategory.CLEF) && repMeasure != null) {
+                        val isValidHeader = repMeasure != null && when (cat) {
+                            NotationCategory.KEY_SIGNATURE -> (repMeasure.keySignature?.fifths ?: 0) in -7..7
+                            NotationCategory.TIME_SIGNATURE -> {
+                                val ts = repMeasure.timeSignature
+                                ts == null || (ts.beats in 1..16 && ts.beatType in setOf(1, 2, 4, 8, 16, 32))
+                            }
+                            NotationCategory.CLEF -> repMeasure.clefChanges.isNotEmpty()
+                            else -> false
+                        }
+                        if (cat in setOf(NotationCategory.KEY_SIGNATURE, NotationCategory.TIME_SIGNATURE, NotationCategory.CLEF) && repMeasure != null && isValidHeader) {
                             updatedMeasures[baseMIdx] = applyHeaderAttribute(updatedMeasures[baseMIdx], repMeasure, cat)
-                            "Adopted ${majority.value.size}/${sigs.size} majority (${majority.value.joinToString { it.displayName }})"
+                            "Adopted ${majority.value.size}/${sigs.size} valid majority (${majority.value.joinToString { it.displayName }})"
                         } else if (repMeasure != null && repReport.duplicateCount == 0 && cat == NotationCategory.PITCH) {
                             // Keep flagged so user sees dissenting reading instead of silent merge
                             "Majority (${majority.value.size}/${sigs.size}: ${majority.value.joinToString { it.displayName }}) disagrees with ${chosenResult.engine.displayName}; flagged for review"
@@ -161,13 +172,15 @@ object MultiEngineConsensusEngine {
                         "Split decision — flagged for manual review (kept ${chosenResult.engine.displayName})"
                     }
 
-                    val conf = if (hasStrictMajority) 0.72f else 0.45f
-                    val firstNoteId = baseMeasure?.notes?.firstOrNull { !it.isRest }?.id.orEmpty()
-                    if (firstNoteId.isNotEmpty() && !hasStrictMajority) {
-                        val existingConf = flaggedNoteIds[firstNoteId] ?: 1.0f
-                        if (conf < existingConf) flaggedNoteIds[firstNoteId] = conf
-                    } else if (firstNoteId.isNotEmpty() && !flaggedNoteIds.containsKey(firstNoteId)) {
-                        flaggedNoteIds[firstNoteId] = conf
+                    val conf = if (hasStrictMajority) 0.70f else 0.45f
+                    val targetNoteIds = baseMeasure?.notes
+                        ?.filter { !it.isRest }
+                        ?.map { it.id }
+                        .orEmpty()
+                    val firstNoteId = targetNoteIds.firstOrNull().orEmpty()
+                    for (nid in targetNoteIds) {
+                        val existingConf = flaggedNoteIds[nid] ?: 1.0f
+                        if (conf < existingConf) flaggedNoteIds[nid] = conf
                     }
 
                     disagreements.add(
@@ -287,9 +300,20 @@ object MultiEngineConsensusEngine {
         }
 
         val avgAgreePct = comparisons.map { it.agreementPercent }.average()
-        val combinedConf = (avgAgreePct * 0.60 + selfFinal.confidencePercent * 0.40)
+        val timingRatio = if (selfFinal.totalMeasures > 0) {
+            selfFinal.measureTimingValidCount.toDouble() / selfFinal.totalMeasures
+        } else 1.0
+        // Blind-voting guard: three agreeing engines that all fail measure timing validation
+        // MUST NOT earn inflated confidence.
+        val structuralCap = when {
+            selfFinal.totalMeasures > 0 && selfFinal.measureTimingValidCount == 0 -> 45
+            timingRatio < 0.5 -> 62
+            timingRatio < 0.85 -> 78
+            else -> 99
+        }
+        val combinedConf = (avgAgreePct * 0.50 + selfFinal.confidencePercent * 0.50)
             .roundToInt()
-            .coerceIn(0, 99)
+            .coerceIn(0, structuralCap)
 
         return MultiEngineConsensusResult(
             verifiedScore = roundTripped,
@@ -316,11 +340,13 @@ object MultiEngineConsensusEngine {
         val hitMap = mutableMapOf<Pair<OmrEngineId, NotationCategory>, Int>()
         val totalMap = mutableMapOf<Pair<OmrEngineId, NotationCategory>, Int>()
 
-        for ((truth, engineResults) in pairs) {
+        for ((rawTruth, engineResults) in pairs) {
+            val truth = normalizePickupOffset(rawTruth)
             val truthByNum = truth.measures.associateBy { it.number }
             for (r in engineResults) {
                 if (r.status != EngineRunStatus.OK || r.score == null) continue
-                val predByNum = r.score.measures.associateBy { it.number }
+                val normPred = normalizePickupOffset(r.score)
+                val predByNum = normPred.measures.associateBy { it.number }
                 for (cat in NotationCategory.entries) {
                     val key = r.engine to cat
                     for ((mNum, tm) in truthByNum) {
@@ -363,6 +389,14 @@ object MultiEngineConsensusEngine {
         )
     }
 
+    private fun normalizePickupOffset(doc: ScoreDocument): ScoreDocument {
+        val firstNum = doc.measures.firstOrNull()?.number ?: return doc
+        if (firstNum != 0) return doc
+        return doc.copy(
+            measures = doc.measures.map { m -> m.copy(number = m.number + 1) }
+        )
+    }
+
     private fun applyHeaderAttribute(
         target: ScoreMeasure,
         donor: ScoreMeasure,
@@ -392,14 +426,14 @@ object MultiEngineConsensusEngine {
             NotationCategory.PITCH -> {
                 measure.notes
                     .filter { !it.isRest && it.pitch != null }
-                    .sortedWith(compareBy({ slot(it.startBeatInMeasure) }, { it.staff }, { it.pitch!!.octave }, { it.pitch?.step }, { it.pitch?.alter }))
-                    .joinToString("|") { "${slot(it.startBeatInMeasure)}:${it.staff}:${it.pitch!!.step}${it.pitch!!.alter}" }
+                    .sortedWith(compareBy({ slot(it.startBeatInMeasure) }, { it.staff }, { it.pitch?.octave }, { it.pitch?.step }, { it.pitch?.alter }))
+                    .joinToString("|") { "${slot(it.startBeatInMeasure)}:${it.staff}:${it.pitch?.step}${it.pitch?.alter}" }
             }
             NotationCategory.OCTAVE -> {
                 measure.notes
                     .filter { !it.isRest && it.pitch != null }
-                    .sortedWith(compareBy({ slot(it.startBeatInMeasure) }, { it.staff }, { it.pitch!!.octave }))
-                    .joinToString("|") { "${slot(it.startBeatInMeasure)}:${it.staff}:${it.pitch!!.octave}" }
+                    .sortedWith(compareBy({ slot(it.startBeatInMeasure) }, { it.staff }, { it.pitch?.octave }))
+                    .joinToString("|") { "${slot(it.startBeatInMeasure)}:${it.staff}:${it.pitch?.octave}" }
             }
             NotationCategory.CHORD -> {
                 measure.notes
@@ -409,7 +443,7 @@ object MultiEngineConsensusEngine {
                     .entries
                     .sortedWith(compareBy({ it.key.first }, { it.key.second }))
                     .joinToString("|") { (k, group) ->
-                        val tones = group.map { it.pitch!!.label }.sorted().joinToString(",")
+                        val tones = group.mapNotNull { it.pitch?.label }.sorted().joinToString(",")
                         "${k.first}:${k.second}=$tones"
                     }
             }
@@ -428,14 +462,14 @@ object MultiEngineConsensusEngine {
             NotationCategory.TIE -> {
                 measure.notes
                     .filter { !it.isRest && it.pitch != null }
-                    .sortedWith(compareBy({ slot(it.startBeatInMeasure) }, { it.staff }, { it.pitch!!.midiNumber }))
+                    .sortedWith(compareBy({ slot(it.startBeatInMeasure) }, { it.staff }, { it.pitch?.midiNumber }))
                     .joinToString("|") { "${slot(it.startBeatInMeasure)}:${it.staff}:${if (it.tieStart) 1 else 0}${if (it.tieStop) 1 else 0}" }
             }
             NotationCategory.ACCIDENTAL -> {
                 measure.notes
                     .filter { !it.isRest && it.pitch != null }
-                    .sortedWith(compareBy({ slot(it.startBeatInMeasure) }, { it.staff }, { it.pitch!!.step }, { it.pitch?.alter }))
-                    .joinToString("|") { "${slot(it.startBeatInMeasure)}:${it.staff}:${it.pitch!!.step}:${it.pitch!!.alter}:${it.accidental.name}" }
+                    .sortedWith(compareBy({ slot(it.startBeatInMeasure) }, { it.staff }, { it.pitch?.step }, { it.pitch?.alter }))
+                    .joinToString("|") { "${slot(it.startBeatInMeasure)}:${it.staff}:${it.pitch?.step}:${it.pitch?.alter}:${it.accidental.name}" }
             }
         }
     }
