@@ -45,6 +45,14 @@ import com.example.data.repository.OnlineCatalogState
 import com.example.data.repository.OnlineItemFormat
 import com.example.data.repository.OnlineSheetItem
 import com.example.music.model.ScoreFormat
+import com.example.ui.components.StudioBadgeTone
+import com.example.ui.components.StudioCard
+import com.example.ui.components.StudioEmptyState
+import com.example.ui.components.StudioPrimaryButton
+import com.example.ui.components.StudioSecondaryButton
+import com.example.ui.components.StudioSegmentedTabs
+import com.example.ui.components.StudioStatusBadge
+import com.example.ui.components.StudioTokens
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.LibraryCollectionTab
 import com.example.ui.viewmodel.LibraryFilterState
@@ -121,223 +129,205 @@ fun HomeLibraryScreen(
             .fillMaxSize()
             .background(if (hasStageBackdrop) Color.Transparent else MaterialTheme.colorScheme.background)
     ) {
-        // Commercial Conservatory Library Header
-        Column(
+        // Responsive Conservatory Library Header (zero letter-wrapping at 360dp+)
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            c.heroTop.copy(alpha = if (hasStageBackdrop) 0.85f else 0.94f),
-                            c.surface.copy(alpha = if (hasStageBackdrop) 0.90f else 1f)
-                        )
-                    )
-                )
+                .background(c.surface.copy(alpha = if (hasStageBackdrop) 0.92f else 1f)),
+            contentAlignment = Alignment.TopCenter
         ) {
+            val isCompactHeader = maxWidth < StudioTokens.CompactBreakpoint
+            val accountChipLabel = when (authSession) {
+                is AuthSessionState.SignedIn -> activeTier.displayName
+                AuthSessionState.Guest -> if (isCompactHeader) activeTier.displayName else "Guest · ${activeTier.displayName}"
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 920.dp)
-                    .align(Alignment.CenterHorizontally)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .widthIn(max = StudioTokens.MaxContentWidth)
+                    .padding(horizontal = StudioTokens.SpaceLg, vertical = StudioTokens.SpaceMd),
+                verticalArrangement = Arrangement.spacedBy(StudioTokens.SpaceSm)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Piano Atelier",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = c.textPrimary
-                        )
-                        Text(
-                            text = "${scores.size} saved · MusicXML, MIDI & personal sheets",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = c.onSecondaryContainer.copy(alpha = 0.9f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val accountChipLabel = when (authSession) {
-                            is AuthSessionState.SignedIn -> "${activeTier.displayName}"
-                            AuthSessionState.Guest -> "Guest · ${activeTier.displayName}"
-                        }
-                        Surface(
-                            color = c.surfaceElevated,
-                            border = BorderStroke(0.9.dp, c.secondary.copy(alpha = 0.55f)),
-                            shape = RoundedCornerShape(6.dp),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable { onOpenAccountSheet() }
-                                .minimumInteractiveComponentSize()
-                                .testTag("home_account_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (authSession is AuthSessionState.SignedIn) Icons.Filled.AccountCircle else Icons.Outlined.PersonOutline,
-                                    contentDescription = "Account and Plans",
-                                    tint = c.secondary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = accountChipLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = c.textPrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-
-                        FilledTonalIconButton(
-                            onClick = onOpenAppearanceSettings,
-                            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = c.surfaceElevated,
-                                contentColor = c.onSecondaryContainer
-                            ),
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("home_appearance_button")
+                val accountButton: @Composable () -> Unit = {
+                    Surface(
+                        color = c.surfaceElevated,
+                        border = BorderStroke(StudioTokens.BorderHairline, c.secondary.copy(alpha = 0.55f)),
+                        shape = StudioTokens.ControlShape,
+                        modifier = Modifier
+                            .clip(StudioTokens.ControlShape)
+                            .clickable { onOpenAccountSheet() }
+                            .heightIn(min = 48.dp)
+                            .testTag("home_account_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Palette,
-                                contentDescription = "Appearance Settings",
-                                modifier = Modifier.size(20.dp)
+                                imageVector = if (authSession is AuthSessionState.SignedIn) Icons.Filled.AccountCircle else Icons.Outlined.PersonOutline,
+                                contentDescription = "Account and Plans",
+                                tint = c.secondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = accountChipLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = c.textPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-
-                        Box {
-                            FilledTonalButton(
-                                onClick = { showImportMenu = true },
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = c.surfaceElevated,
-                                    contentColor = c.textPrimary
-                                ),
-                                border = BorderStroke(0.9.dp, c.border),
-                                shape = RoundedCornerShape(6.dp),
-                                contentPadding = PaddingValues(horizontal = 11.dp, vertical = 8.dp),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("import_score_button")
-                            ) {
-                                Icon(
-                                    Icons.Outlined.UploadFile,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                    tint = c.onSecondaryContainer
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text("Import", style = MaterialTheme.typography.labelMedium)
-                            }
-                            DropdownMenu(expanded = showImportMenu, onDismissRequest = { showImportMenu = false }) {
-                                DropdownMenuItem(
-                                    text = { Text("Import File (.xml / .mid / .pdf / image)") },
-                                    leadingIcon = { Icon(Icons.Outlined.UploadFile, null) },
-                                    onClick = {
-                                        showImportMenu = false
-                                        onImportFileClick()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Download from URL") },
-                                    leadingIcon = { Icon(Icons.Outlined.Link, null) },
-                                    onClick = {
-                                        showImportMenu = false
-                                        showUrlImportDialog = true
-                                    },
-                                    modifier = Modifier.testTag("add_url_button")
-                                )
-                            }
-                        }
-
-                        Button(
-                            onClick = { showCreateDialog = true },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = c.secondary,
-                                contentColor = c.onSecondary
-                            ),
-                            shape = RoundedCornerShape(6.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("new_blank_score_button")
-                        ) {
-                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("New", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                        }
                     }
                 }
 
-                // Segmented Source Switcher: My Library vs Ready Online Sheets
-                Surface(
-                    color = c.bg.copy(alpha = 0.72f),
-                    border = BorderStroke(0.8.dp, c.border),
-                    shape = RoundedCornerShape(6.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
+                val appearanceButton: @Composable () -> Unit = {
+                    FilledTonalIconButton(
+                        onClick = onOpenAppearanceSettings,
+                        shape = StudioTokens.ControlShape,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = c.surfaceElevated,
+                            contentColor = c.secondary
+                        ),
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            .size(48.dp)
+                            .testTag("home_appearance_button")
                     ) {
-                        LibrarySourceTab.entries.forEach { tab ->
-                            val selected = activeTab == tab
-                            val containerBg = if (selected) c.secondaryContainer else Color.Transparent
-                            val borderColor = if (selected) c.secondary.copy(alpha = 0.6f) else Color.Transparent
-                            val textColor = if (selected) c.onSecondaryContainer else c.textSecondary
-                            Surface(
-                                color = containerBg,
-                                border = BorderStroke(0.8.dp, borderColor),
-                                shape = RoundedCornerShape(6.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable { activeTab = tab }
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("source_tab_${tab.name.lowercase()}")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = if (tab == LibrarySourceTab.LOCAL) Icons.Outlined.Folder else Icons.Outlined.Public,
-                                        contentDescription = null,
-                                        tint = textColor,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = if (tab == LibrarySourceTab.ONLINE) {
-                                            "${tab.label} (${onlineCatalog.items.size})"
-                                        } else {
-                                            tab.label
-                                        },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = textColor,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                        Icon(
+                            imageVector = Icons.Outlined.Tune,
+                            contentDescription = "Appearance Settings",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                val importAction: @Composable (Modifier) -> Unit = { btnMod ->
+                    Box(modifier = btnMod) {
+                        StudioSecondaryButton(
+                            text = "Import",
+                            icon = Icons.Outlined.UploadFile,
+                            onClick = { showImportMenu = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("import_score_button")
+                        )
+                        DropdownMenu(expanded = showImportMenu, onDismissRequest = { showImportMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Import File (.xml / .mid / .pdf / image)") },
+                                leadingIcon = { Icon(Icons.Outlined.UploadFile, null) },
+                                onClick = {
+                                    showImportMenu = false
+                                    onImportFileClick()
                                 }
-                            }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Download from URL") },
+                                leadingIcon = { Icon(Icons.Outlined.Link, null) },
+                                onClick = {
+                                    showImportMenu = false
+                                    showUrlImportDialog = true
+                                },
+                                modifier = Modifier.testTag("add_url_button")
+                            )
                         }
                     }
                 }
+
+                val newAction: @Composable (Modifier) -> Unit = { btnMod ->
+                    StudioPrimaryButton(
+                        text = if (isCompactHeader) "New Score" else "New",
+                        icon = Icons.Outlined.Add,
+                        onClick = { showCreateDialog = true },
+                        modifier = btnMod.testTag("new_blank_score_button")
+                    )
+                }
+
+                if (isCompactHeader) {
+                    // Row 1: spacious full title + compact account/settings controls
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = "Piano Atelier",
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = c.textPrimary,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${scores.size} saved scores",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = c.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        accountButton()
+                        appearanceButton()
+                    }
+                    // Row 2: balanced full-width actions (zero collision!)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        importAction(Modifier.weight(1f))
+                        newAction(Modifier.weight(1f))
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Piano Atelier",
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = c.textPrimary,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${scores.size} saved · MusicXML, MIDI & PDF sheets",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = c.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        accountButton()
+                        appearanceButton()
+                        importAction(Modifier.widthIn(min = 108.dp))
+                        newAction(Modifier.widthIn(min = 96.dp))
+                    }
+                }
+
+                // Segmented Source Switcher: My Library vs Online Sheets
+                StudioSegmentedTabs(
+                    items = LibrarySourceTab.entries,
+                    selected = activeTab,
+                    label = { tab ->
+                        if (tab == LibrarySourceTab.ONLINE) "${tab.label} (${onlineCatalog.items.size})" else tab.label
+                    },
+                    icon = { tab ->
+                        if (tab == LibrarySourceTab.LOCAL) Icons.Outlined.Folder else Icons.Outlined.Public
+                    },
+                    onSelect = { activeTab = it }
+                )
             }
-            HorizontalDivider(thickness = 0.7.dp, color = c.hairlineAccent.copy(alpha = 0.48f))
+            HorizontalDivider(
+                modifier = Modifier.align(Alignment.BottomCenter),
+                thickness = StudioTokens.BorderHairline,
+                color = c.border.copy(alpha = 0.75f)
+            )
         }
 
         AnimatedContent(
@@ -460,9 +450,9 @@ fun HomeLibraryScreen(
                                             }
                                         },
                                         singleLine = true,
-                                        shape = RoundedCornerShape(16.dp),
+                                        shape = StudioTokens.ControlShape,
                                         colors = OutlinedTextFieldDefaults.colors(
-                                            focusedBorderColor = c.primary,
+                                            focusedBorderColor = c.secondary,
                                             unfocusedBorderColor = c.border,
                                             focusedContainerColor = c.surface,
                                             unfocusedContainerColor = c.surface
@@ -493,7 +483,7 @@ fun HomeLibraryScreen(
                                         FilterChip(
                                             selected = selected,
                                             onClick = { onCollectionTabChange(tab) },
-                                            shape = RoundedCornerShape(50),
+                                            shape = StudioTokens.ControlShape,
                                             label = {
                                                 Text(
                                                     text = if (tab == LibraryCollectionTab.ALL) "All" else tab.label,
@@ -577,7 +567,7 @@ fun HomeLibraryScreen(
                             Surface(
                                 color = c.surface,
                                 border = BorderStroke(0.9.dp, c.hairlineAccent.copy(alpha = 0.55f)),
-                                shape = RoundedCornerShape(22.dp)
+                                shape = StudioTokens.PanelShape
                             ) {
                                 Column(
                                     modifier = Modifier
@@ -855,7 +845,7 @@ private fun OnlineSheetCard(
             0.8.dp,
             if (isCurated) c.hairlineAccent.copy(alpha = 0.65f) else c.border.copy(alpha = 0.65f)
         ),
-        shape = RoundedCornerShape(18.dp),
+        shape = StudioTokens.CardShape,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -1100,12 +1090,12 @@ private fun MuseScoreCard(
                 ) {
                     OutlinedButton(
                         onClick = onOpenInStudio,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, c.border),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        shape = StudioTokens.ControlShape,
+                        border = BorderStroke(StudioTokens.BorderHairline, c.border),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 40.dp)
+                            .heightIn(min = 48.dp)
                     ) {
                         Icon(
                             if (isPdf) Icons.Outlined.PictureAsPdf else Icons.AutoMirrored.Outlined.Article,
@@ -1113,24 +1103,36 @@ private fun MuseScoreCard(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(5.dp))
-                        Text(if (isNotation) "Open Score" else if (isPdf) "Open PDF" else "View", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            if (isNotation) "Score" else if (isPdf) "Open PDF" else "View",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     if (isNotation) {
                         Button(
                             onClick = onOpenInPlayer,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = c.primary,
-                                contentColor = c.onPrimary
+                                containerColor = c.secondary,
+                                contentColor = c.onSecondary
                             ),
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            shape = StudioTokens.ControlShape,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 40.dp)
+                                .heightIn(min = 48.dp)
                         ) {
                             Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Play", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                "Play",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }
@@ -1141,13 +1143,15 @@ private fun MuseScoreCard(
 
 @Composable
 private fun MetadataTag(text: String, bg: Color, fg: Color) {
-    Surface(color = bg, shape = RoundedCornerShape(50)) {
+    Surface(color = bg, shape = StudioTokens.BadgeShape) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
             color = fg,
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
         )
     }
 }
@@ -1160,72 +1164,24 @@ private fun LibraryEmptyStateCard(
     onBrowseOnlineClick: () -> Unit,
     onResetFilters: () -> Unit
 ) {
-    val c = StudioTheme.colors
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-        color = c.surface,
-        border = BorderStroke(1.dp, c.border),
-        shape = RoundedCornerShape(20.dp)
-    ) {
-        Column(
-            modifier = Modifier.padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(c.primaryContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Outlined.LibraryMusic, contentDescription = null, tint = c.onPrimaryContainer)
-            }
-            Text(
-                text = when {
-                    !hasActiveFilters -> "My Library Is Empty"
-                    selectedGenre != "All" -> "No $selectedGenre Scores Yet"
-                    else -> "No Matching Scores"
-                },
-                style = MaterialTheme.typography.titleMedium,
-                color = c.textPrimary
-            )
-            Text(
-                text = "Add ready-to-play classical & modern sheets from Online Sheets, import your own MusicXML / MIDI / PDF / sheet photo, or compose from scratch.",
-                style = MaterialTheme.typography.bodySmall,
-                color = c.textSecondary
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
-                    onClick = onBrowseOnlineClick,
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(containerColor = c.secondary, contentColor = c.onSecondary),
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Text("Online Sheets", fontWeight = FontWeight.Bold)
-                }
-                if (hasActiveFilters) {
-                    OutlinedButton(
-                        onClick = onResetFilters,
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Text("Show All")
-                    }
-                } else {
-                    OutlinedButton(
-                        onClick = onImportFileClick,
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Text("Import File")
-                    }
-                }
+    StudioEmptyState(
+        icon = Icons.Outlined.LibraryMusic,
+        title = when {
+            !hasActiveFilters -> "My Library Is Empty"
+            selectedGenre != "All" -> "No $selectedGenre Scores Yet"
+            else -> "No Matching Scores"
+        },
+        description = "Browse ready-to-play sheets in Online Sheets, import MusicXML, MIDI, or PDF scores, or create a blank score.",
+        modifier = Modifier.padding(horizontal = 16.dp),
+        actions = {
+            StudioPrimaryButton(text = "Online Sheets", onClick = onBrowseOnlineClick)
+            if (hasActiveFilters) {
+                StudioSecondaryButton(text = "Show All", onClick = onResetFilters)
+            } else {
+                StudioSecondaryButton(text = "Import File", onClick = onImportFileClick)
             }
         }
-    }
+    )
 }
 
 @Composable
@@ -1236,116 +1192,49 @@ private fun ConcertHeroShowcaseCard(
     modifier: Modifier = Modifier
 ) {
     val c = StudioTheme.colors
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 148.dp),
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, c.hairlineAccent.copy(alpha = if (c.isLight) 0.35f else 0.85f)),
-        color = c.surface
+    StudioCard(
+        modifier = modifier,
+        goldAccent = true,
+        contentPadding = PaddingValues(16.dp)
     ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            Image(
-                painter = painterResource(id = R.drawable.img_studio_hero),
-                contentDescription = "Concert Grand Piano Studio Showcase",
-                contentScale = ContentScale.Crop,
-                alpha = if (c.isLight) 0.14f else 0.45f,
-                modifier = Modifier.matchParentSize()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            StudioStatusBadge(text = "PDF & MIDI WORKSTATION", tone = StudioBadgeTone.ACCENT, showDot = true)
+            StudioStatusBadge(text = "$scoreCount Saved", tone = StudioBadgeTone.INFO)
+        }
+        Text(
+            text = "PDF & MIDI → Playable Piano",
+            style = MaterialTheme.typography.titleLarge,
+            color = c.textPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = "Open MusicXML/MIDI directly, run Audiveris OMR for PDFs, arrange multi-track songs in Studio, or perform with 3D hands.",
+            style = MaterialTheme.typography.bodySmall,
+            color = c.textSecondary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            StudioPrimaryButton(
+                text = "AI Lab",
+                icon = Icons.Filled.AutoAwesome,
+                onClick = onOpenAiLab,
+                modifier = Modifier.weight(1f)
             )
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(
-                                c.bg.copy(alpha = 0.96f),
-                                c.surface.copy(alpha = 0.88f),
-                                c.heroTop.copy(alpha = if (c.isLight) 0.72f else 0.50f)
-                            )
-                        )
-                    )
+            StudioSecondaryButton(
+                text = "Online Sheets",
+                icon = Icons.Outlined.Public,
+                onClick = onBrowseOnline,
+                modifier = Modifier.weight(1f)
             )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        color = c.successContainer,
-                        border = BorderStroke(0.8.dp, c.success.copy(alpha = 0.55f)),
-                        shape = RoundedCornerShape(50)
-                    ) {
-                        Text(
-                            text = "ON-DEVICE AI · 100% OFFLINE",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = c.success,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
-                    Surface(
-                        color = c.surfaceElevated.copy(alpha = 0.92f),
-                        shape = RoundedCornerShape(50)
-                    ) {
-                        Text(
-                            text = "$scoreCount Saved",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = c.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-
-                Text(
-                    text = "Video, Audio & PDFs → Playable Piano",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = c.textPrimary
-                )
-                Text(
-                    text = "Transcribe recordings or sheet photos completely offline on-device — zero tokens, full repeats, hands & pedals.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = c.textSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button(
-                        onClick = onOpenAiLab,
-                        shape = RoundedCornerShape(50),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = c.secondary,
-                            contentColor = c.onSecondary
-                        ),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("AI Transcribe", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                    }
-                    OutlinedButton(
-                        onClick = onBrowseOnline,
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(1.dp, c.primary.copy(alpha = 0.7f)),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Icon(Icons.Outlined.Public, contentDescription = null, modifier = Modifier.size(16.dp), tint = c.onPrimaryContainer)
-                        Spacer(Modifier.width(5.dp))
-                        Text("Online Catalog", style = MaterialTheme.typography.labelMedium, color = c.onPrimaryContainer)
-                    }
-                }
-            }
         }
     }
 }
@@ -1353,31 +1242,25 @@ private fun ConcertHeroShowcaseCard(
 @Composable
 private fun PublicDomainNoticeFooter(modifier: Modifier = Modifier) {
     val c = StudioTheme.colors
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = c.surface,
-        border = BorderStroke(0.8.dp, c.border.copy(alpha = 0.6f)),
-        shape = RoundedCornerShape(18.dp)
-    ) {
+    StudioCard(modifier = modifier) {
         Row(
-            modifier = Modifier.padding(14.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = Icons.Outlined.Verified,
                 contentDescription = null,
-                tint = c.onSecondaryContainer,
+                tint = c.secondary,
                 modifier = Modifier.size(20.dp)
             )
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "Self-Add & Ready Catalog",
+                    text = "Repertoire & Self-Import",
                     style = MaterialTheme.typography.titleSmall,
                     color = c.textPrimary
                 )
                 Text(
-                    text = "Browse ready MusicXML & MIDI repertoire in Online Sheets, or import your own PDFs, sheet photos, videos, and audio in AI Lab.",
+                    text = "Browse verified MusicXML & MIDI repertoire in Online Sheets, or import PDFs & MIDI in AI Lab.",
                     style = MaterialTheme.typography.bodySmall,
                     color = c.textSecondary
                 )

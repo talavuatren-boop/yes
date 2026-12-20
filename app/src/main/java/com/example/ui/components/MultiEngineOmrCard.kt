@@ -153,77 +153,106 @@ fun MultiEngineOmrCard(
                 }
             }
 
-            // Per-engine honest status & license rows
-            OmrEngineId.entries.forEach { engine ->
-                val status = engineStatuses.firstOrNull { it.engine == engine }
-                val serverReady = status?.available == true && backendUrl.isNotBlank()
-                val isDraftFallback = status?.isOfflineDraftOnly == true || (!serverReady && engine == OmrEngineId.SCORE_READER && backendUrl.isBlank())
-                val badgeBg = when {
-                    serverReady -> c.successContainer
-                    isDraftFallback -> c.warning.copy(alpha = 0.16f)
-                    else -> c.surface
-                }
-                val badgeFg = when {
-                    serverReady -> c.success
-                    isDraftFallback -> c.warning
-                    else -> c.textMuted
-                }
-                val badgeText = when {
-                    serverReady -> "Server Ready"
-                    isDraftFallback -> "Offline Draft"
-                    engine == OmrEngineId.CLARITY_OMR -> "Disabled"
-                    else -> "Offline"
-                }
-                Surface(
-                    color = c.surfaceElevated,
-                    border = BorderStroke(0.7.dp, if (serverReady) c.success.copy(alpha = 0.45f) else if (isDraftFallback) c.warning.copy(alpha = 0.45f) else c.border),
-                    shape = RoundedCornerShape(6.dp),
-                    modifier = Modifier.fillMaxWidth()
+            val audiverisStatus = engineStatuses.firstOrNull { it.engine == OmrEngineId.AUDIVERIS }
+            val anyOnline = backendUrl.isNotBlank() && engineStatuses.any { it.available }
+            val overallTone = when {
+                anyOnline -> StudioBadgeTone.ONLINE
+                backendUrl.isBlank() -> StudioBadgeTone.NOT_CONFIGURED
+                else -> StudioBadgeTone.OFFLINE
+            }
+            val overallLabel = when {
+                anyOnline -> "Online"
+                backendUrl.isBlank() -> "Not configured"
+                else -> "Offline"
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StudioStatusBadge(text = overallLabel, tone = overallTone, showDot = true)
+                Text(
+                    text = audiverisStatus?.detail ?: if (backendUrl.isBlank()) {
+                        "Set self-hosted Audiveris URL for full PDF OMR."
+                    } else {
+                        "Server unreachable — offline draft fallback active."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = c.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = { editingUrl = !editingUrl },
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Text(if (editingUrl) "Hide" else "Details", style = MaterialTheme.typography.labelSmall, color = c.secondary)
+                }
+            }
+
+            if (editingUrl) {
+                // Per-engine honest status & license rows
+                OmrEngineId.entries.forEach { engine ->
+                    val status = engineStatuses.firstOrNull { it.engine == engine }
+                    val serverReady = status?.available == true && backendUrl.isNotBlank()
+                    val (badgeText, badgeTone) = when {
+                        serverReady -> "Online" to StudioBadgeTone.ONLINE
+                        engine == OmrEngineId.CLARITY_OMR -> "Disabled" to StudioBadgeTone.DISABLED
+                        engine == OmrEngineId.HOMR && backendUrl.isBlank() -> "Experimental" to StudioBadgeTone.EXPERIMENTAL
+                        backendUrl.isBlank() && engine == OmrEngineId.SCORE_READER -> "Offline" to StudioBadgeTone.OFFLINE
+                        backendUrl.isBlank() -> "Not configured" to StudioBadgeTone.NOT_CONFIGURED
+                        else -> "Offline" to StudioBadgeTone.OFFLINE
+                    }
+                    Surface(
+                        color = c.surfaceElevated,
+                        border = BorderStroke(StudioTokens.BorderHairline, c.border),
+                        shape = StudioTokens.ControlShape,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = engine.displayName,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = c.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = engine.licenseLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = c.textMuted,
+                                        maxLines = 1
+                                    )
+                                }
                                 Text(
-                                    text = engine.displayName,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = c.textPrimary
-                                )
-                                Text(
-                                    text = engine.licenseLabel,
+                                    text = status?.detail ?: when (engine) {
+                                        OmrEngineId.SCORE_READER -> "Offline Draft CV fallback only (not a neural model)"
+                                        OmrEngineId.CLARITY_OMR -> "Disabled — off default path (terms unverified)"
+                                        OmrEngineId.HOMR -> "Experimental second opinion for skewed photos"
+                                        else -> "Self-hosted backend not configured"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = c.textMuted
+                                    color = c.textSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Text(
-                                text = status?.detail ?: when (engine) {
-                                    OmrEngineId.SCORE_READER -> "Offline Draft CV fallback only (NOT a trained model)"
-                                    OmrEngineId.CLARITY_OMR -> "Experimental — off default path (terms unverified)"
-                                    else -> "Self-hosted backend not configured"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = c.textSecondary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Surface(color = badgeBg, shape = RoundedCornerShape(50)) {
-                            Text(
-                                text = badgeText,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = badgeFg,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
+                            Spacer(Modifier.width(8.dp))
+                            StudioStatusBadge(text = badgeText, tone = badgeTone)
                         }
                     }
                 }

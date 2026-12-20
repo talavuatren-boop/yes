@@ -62,12 +62,16 @@ import java.io.File
 import java.util.UUID
 
 enum class StudioDestination(val route: String, val label: String) {
-    LIBRARY("home_library", "Library"),
-    STUDIO("score_studio", "Score Studio"),
-    PLAYER("piano_player", "Piano Player"),
-    HANDS("virtual_hands", "Virtual Hands"),
-    AI_LAB("ai_music_lab", "Tools")
+    LIBRARY("home_library", "Home"),
+    STUDIO("score_studio", "Score"),
+    PLAYER("piano_player", "Play"),
+    HANDS("virtual_hands", "Hands"),
+    PERFORMANCE_3D("performance_3d", "3D"),
+    DAW_STUDIO("daw_studio", "Studio"),
+    AI_LAB("ai_music_lab", "AI Lab")
 }
+
+const val OWNER_DASHBOARD_ROUTE = "owner_dashboard"
 
 enum class LibraryCollectionTab(val label: String) {
     ALL("Discover"),
@@ -99,7 +103,7 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
     private val repository = ScoreRepository(application, database.scoreDao())
     private val onlineRepository = OnlineSheetRepository()
     private val sampleBank = SalamanderSampleBank(application)
-    private val audioEngine = PianoAudioEngine(application, sampleBank)
+    val audioEngine = PianoAudioEngine(application, sampleBank)
     val playbackEngine = PlaybackEngine(audioEngine, viewModelScope)
     private val midiInputController = MidiInputController(application, playbackEngine)
     private val localAiEngine = LocalPianoAiEngine(application)
@@ -466,13 +470,26 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun selectSubscriptionTier(tier: SubscriptionTier) {
-        _localTier.value = tier
-        studioPrefs.edit().putString("local_subscription_tier", tier.code).apply()
         viewModelScope.launch {
             if (_authUid.value != null) {
-                cloudRepository.updateSubscriptionTier(tier)
+                val res = cloudRepository.updateSubscriptionTier(tier)
+                res.onSuccess {
+                    _localTier.value = tier
+                    studioPrefs.edit().putString("local_subscription_tier", tier.code).apply()
+                    _statusMessage.value = "${tier.displayName} plan active (${tier.aiQuotaLabel})."
+                }.onFailure { err ->
+                    val isDenied = err.message?.contains("PERMISSION_DENIED", ignoreCase = true) == true
+                    _statusMessage.value = if (isDenied) {
+                        "Signed-in plan upgrades require verified billing or an Owner/Admin grant."
+                    } else {
+                        err.message ?: "Could not update subscription tier."
+                    }
+                }
+            } else {
+                _localTier.value = tier
+                studioPrefs.edit().putString("local_subscription_tier", tier.code).apply()
+                _statusMessage.value = "Guest preview: ${tier.displayName} (${tier.aiQuotaLabel})."
             }
-            _statusMessage.value = "${tier.displayName} plan active (${tier.aiQuotaLabel})."
         }
     }
 
@@ -1380,6 +1397,20 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
                 onImported()
             } catch (e: Exception) {
                 _statusMessage.value = "MIDI transcription failed: ${e.message}"
+            }
+        }
+    }
+
+    fun openStudioScoreDocument(doc: ScoreDocument, onOpened: () -> Unit = {}) {
+        viewModelScope.launch {
+            try {
+                val savedEntity = repository.saveEditedScore(doc)
+                _activeContent.value = LoadedScoreContent.Notation(doc, savedEntity)
+                playbackEngine.loadScore(doc)
+                _statusMessage.value = "Loaded \"${doc.title}\" from Studio"
+                onOpened()
+            } catch (e: Exception) {
+                _statusMessage.value = "Unable to open Studio score: ${e.message}"
             }
         }
     }

@@ -32,29 +32,29 @@ val StudioTypography = Typography(
     displaySmall = TextStyle(
         fontFamily = DisplaySerifFont,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 32.sp,
-        lineHeight = 38.sp,
-        letterSpacing = (-0.3).sp
+        fontSize = 28.sp,
+        lineHeight = 34.sp,
+        letterSpacing = (-0.25).sp
     ),
     headlineMedium = TextStyle(
         fontFamily = DisplaySerifFont,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 26.sp,
-        lineHeight = 32.sp,
-        letterSpacing = (-0.2).sp
+        fontSize = 22.sp,
+        lineHeight = 28.sp,
+        letterSpacing = (-0.15).sp
     ),
     headlineSmall = TextStyle(
         fontFamily = StudioSansFont,
         fontWeight = FontWeight.Bold,
-        fontSize = 20.sp,
-        lineHeight = 26.sp,
-        letterSpacing = (-0.2).sp
+        fontSize = 19.sp,
+        lineHeight = 24.sp,
+        letterSpacing = (-0.15).sp
     ),
     titleLarge = TextStyle(
         fontFamily = DisplaySerifFont,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 19.sp,
-        lineHeight = 25.sp,
+        fontSize = 18.sp,
+        lineHeight = 23.sp,
         letterSpacing = (-0.1).sp
     ),
     titleMedium = TextStyle(
@@ -96,14 +96,14 @@ val StudioTypography = Typography(
     labelMedium = TextStyle(
         fontFamily = StudioMonoFont,
         fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-        letterSpacing = 0.25.sp
+        fontSize = 11.5.sp,
+        lineHeight = 15.sp,
+        letterSpacing = 0.2.sp
     ),
     labelSmall = TextStyle(
         fontFamily = StudioMonoFont,
-        fontWeight = FontWeight.Normal,
-        fontSize = 10.sp,
+        fontWeight = FontWeight.Medium,
+        fontSize = 11.sp,
         lineHeight = 14.sp
     )
 )

@@ -42,8 +42,21 @@ import com.example.ai.VerificationIssue
 import com.example.music.omr.EngineHealthInfo
 import com.example.music.omr.MultiEngineConsensusResult
 import com.example.ui.components.MultiEngineOmrCard
+import com.example.ui.components.StudioBadgeTone
+import com.example.ui.components.StudioCard
+import com.example.ui.components.StudioPrimaryButton
+import com.example.ui.components.StudioSecondaryButton
+import com.example.ui.components.StudioSectionHeader
+import com.example.ui.components.StudioStatusBadge
+import com.example.ui.components.StudioTokens
 import com.example.ui.theme.StudioTheme
 import com.example.ui.viewmodel.AudioImportInfo
+
+/**
+ * Feature flag: temporarily hides Audio, Video & Camera import controls in the visible AI Lab UI.
+ * All underlying engines, ViewModel methods, and callbacks are preserved for future re-enablement.
+ */
+private const val ENABLE_AUDIO_VIDEO_CAMERA_IMPORTS = false
 
 @Composable
 fun AiMusicLabScreen(
@@ -90,7 +103,8 @@ fun AiMusicLabScreen(
     engineStatuses: List<EngineHealthInfo> = emptyList(),
     lastConsensusResult: MultiEngineConsensusResult? = null,
     onSaveOmrBackendUrl: (String) -> Unit = {},
-    onRefreshOmrStatuses: () -> Unit = {}
+    onRefreshOmrStatuses: () -> Unit = {},
+    onSendActiveToStudio: () -> Unit = {}
 ) {
     val c = StudioTheme.colors
     val capabilities = LocalPianoAiCapabilities.modules
@@ -116,216 +130,115 @@ fun AiMusicLabScreen(
             contentPadding = PaddingValues(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Pro DAW Header & Multi-Source Capture Deck
+            // Clean Commercial AI Music Lab Header & Active Import Deck (PDF + MIDI)
             item {
-                Surface(
-                    color = panelBg,
-                    border = BorderStroke(1.dp, c.hairlineAccent.copy(alpha = 0.65f)),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
+                StudioCard(
+                    goldAccent = true,
+                    containerColor = panelBg,
+                    contentPadding = PaddingValues(14.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("ai_lab_back_button")
                         ) {
-                            IconButton(
-                                onClick = onBack,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("ai_lab_back_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "Back",
-                                    tint = c.textPrimary
-                                )
-                            }
-                            Surface(
-                                color = c.secondaryContainer,
-                                border = BorderStroke(1.dp, c.secondary.copy(alpha = 0.7f)),
-                                shape = RoundedCornerShape(6.dp),
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        Icons.Filled.AutoAwesome,
-                                        contentDescription = "AI Music Lab",
-                                        tint = c.secondary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "AI Music Lab · Workstation",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = c.textPrimary
-                                )
-                                Text(
-                                    text = "OMR Sheet, Video Frame-by-Frame, Polyphonic FFT & Stem Separation",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = c.secondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Surface(
-                                color = c.successContainer,
-                                border = BorderStroke(0.8.dp, c.success.copy(alpha = 0.6f)),
-                                shape = RoundedCornerShape(4.dp),
-                                modifier = Modifier.testTag("engine_mode_${engineMode.name.lowercase()}")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(c.success)
-                                    )
-                                    Text(
-                                        text = engineMode.shortLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = c.success,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                tint = c.textPrimary
+                            )
                         }
-
-                        HorizontalDivider(thickness = 0.7.dp, color = c.border.copy(alpha = 0.7f))
-
-                        // Capture & Conversion Deck
-                        Text(
-                            text = "TRANSCRIPTION & CONVERSION DECK",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = c.secondary
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "AI Music Lab",
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = c.textPrimary,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Sheet OMR, MIDI analysis & score intelligence",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = c.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        val backendOnline = omrBackendUrl.isNotBlank() && engineStatuses.any { it.available }
+                        StudioStatusBadge(
+                            text = if (backendOnline) "Online" else if (omrBackendUrl.isBlank()) "Not configured" else "Offline",
+                            tone = if (backendOnline) StudioBadgeTone.ONLINE else if (omrBackendUrl.isBlank()) StudioBadgeTone.NOT_CONFIGURED else StudioBadgeTone.OFFLINE,
+                            showDot = true,
+                            modifier = Modifier.testTag("engine_mode_${engineMode.name.lowercase()}")
                         )
+                    }
 
+                    HorizontalDivider(thickness = StudioTokens.BorderHairline, color = c.border.copy(alpha = 0.7f))
+
+                    StudioSectionHeader(
+                        label = "Import & Recognition",
+                        subtitle = "PDF sheet music & MIDI files are currently active. Audio/Video/Camera imports are temporarily hidden."
+                    )
+
+                    if (ENABLE_AUDIO_VIDEO_CAMERA_IMPORTS) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Button(
+                            StudioPrimaryButton(
+                                text = "Video → Sheet",
+                                icon = Icons.Outlined.VideoLibrary,
                                 onClick = onPickVideoForTranscription,
                                 enabled = !isBusy,
-                                shape = btnCorner,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = c.secondary,
-                                    contentColor = c.onSecondary
-                                ),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("pick_video_transcribe_button")
-                            ) {
-                                Icon(Icons.Outlined.VideoLibrary, contentDescription = null, modifier = Modifier.size(17.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Video → Sheet", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
-                            }
-
-                            OutlinedButton(
+                                modifier = Modifier.weight(1f).testTag("pick_video_transcribe_button")
+                            )
+                            StudioSecondaryButton(
+                                text = "Audio → Sheet",
+                                icon = Icons.Outlined.AudioFile,
                                 onClick = onPickMediaFileForTranscription,
                                 enabled = !isBusy,
-                                shape = btnCorner,
-                                border = BorderStroke(1.dp, c.primary.copy(alpha = 0.8f)),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = c.primaryContainer.copy(alpha = 0.45f),
-                                    contentColor = c.onPrimaryContainer
-                                ),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("pick_media_transcribe_button")
-                            ) {
-                                Icon(Icons.Outlined.AudioFile, contentDescription = null, modifier = Modifier.size(17.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Audio → Sheet", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = onPickSheetFileForOmr,
-                                enabled = !isBusy,
-                                shape = btnCorner,
-                                border = BorderStroke(1.dp, c.secondary.copy(alpha = 0.7f)),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = c.secondaryContainer.copy(alpha = 0.35f),
-                                    contentColor = c.onSecondaryContainer
-                                ),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                modifier = Modifier
-                                    .weight(1.25f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("pick_sheet_omr_button")
-                            ) {
-                                Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(17.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("PDF / Photo → Sheet", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                            }
-
-                            OutlinedButton(
-                                onClick = onPickMidiToSheet,
-                                enabled = !isBusy,
-                                shape = btnCorner,
-                                border = BorderStroke(1.dp, c.border),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = c.surfaceElevated,
-                                    contentColor = c.textPrimary
-                                ),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("pick_midi_transcribe_button")
-                            ) {
-                                Icon(Icons.Outlined.Piano, contentDescription = null, modifier = Modifier.size(17.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("MIDI → Sheet", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                            }
-                        }
-
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            val tags = listOf(
-                                "8192-pt Polyphonic FFT",
-                                "Double Accidentals 𝄪 𝄫",
-                                "Measure Accidental Carry",
-                                "Video Keyboard Fusion",
-                                "Uncertain Note Flagging",
-                                "Viterbi Fingerings 1–5"
+                                modifier = Modifier.weight(1f).testTag("pick_media_transcribe_button")
                             )
-                            items(tags) { tag ->
-                                Surface(
-                                    color = c.surfaceHighest,
-                                    border = BorderStroke(0.6.dp, c.border),
-                                    shape = RoundedCornerShape(4.dp)
-                                ) {
-                                    Text(
-                                        text = tag,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = c.textSecondary,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
-                                }
-                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        StudioPrimaryButton(
+                            text = "Import PDF",
+                            icon = Icons.Outlined.PictureAsPdf,
+                            onClick = onPickSheetFileForOmr,
+                            enabled = !isBusy,
+                            modifier = Modifier.weight(1f).testTag("pick_sheet_omr_button")
+                        )
+                        StudioSecondaryButton(
+                            text = "Import MIDI",
+                            icon = Icons.Outlined.Piano,
+                            onClick = onPickMidiToSheet,
+                            enabled = !isBusy,
+                            modifier = Modifier.weight(1f).testTag("pick_midi_transcribe_button")
+                        )
+                    }
+
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val tags = listOf(
+                            "Audiveris OMR (PDF)",
+                            "Direct MIDI Import",
+                            "Key & Meter Detection",
+                            "Viterbi Fingerings 1–5",
+                            "Uncertain Note Review"
+                        )
+                        items(tags) { tag ->
+                            StudioStatusBadge(text = tag, tone = StudioBadgeTone.INFO)
                         }
                     }
                 }
@@ -445,8 +358,9 @@ fun AiMusicLabScreen(
                 }
             }
 
-            // Vocal & Instrument Stem Separation Deck
-            item {
+            // Vocal & Instrument Stem Separation Deck (hidden with Audio/Video flag; engine retained)
+            if (ENABLE_AUDIO_VIDEO_CAMERA_IMPORTS) {
+                item {
                 Surface(
                     color = panelBg,
                     border = BorderStroke(0.9.dp, c.border),
@@ -578,6 +492,7 @@ fun AiMusicLabScreen(
                             }
                         }
                     }
+                }
                 }
             }
 
@@ -724,6 +639,12 @@ fun AiMusicLabScreen(
                                     Text("Export PDF", style = MaterialTheme.typography.labelSmall, maxLines = 1)
                                 }
                             }
+                            StudioPrimaryButton(
+                                text = "Send to Studio (Multi-Track)",
+                                icon = Icons.Outlined.Tune,
+                                onClick = onSendActiveToStudio,
+                                modifier = Modifier.fillMaxWidth().testTag("ai_send_to_studio_button")
+                            )
                         }
                     }
                 }
@@ -799,8 +720,9 @@ fun AiMusicLabScreen(
                 }
             }
 
-            // Local Audio Inspector & Previewer
-            item {
+            // Local Audio Inspector & Previewer (hidden while Audio/Video imports are disabled; engine preserved)
+            if (ENABLE_AUDIO_VIDEO_CAMERA_IMPORTS) {
+                item {
                 Surface(
                     color = panelBg,
                     border = BorderStroke(0.9.dp, c.border),
@@ -913,6 +835,7 @@ fun AiMusicLabScreen(
                             }
                         }
                     }
+                }
                 }
             }
 
@@ -1182,47 +1105,47 @@ private fun AiCapabilityCard(
     panelBg: Color
 ) {
     val c = StudioTheme.colors
-    Surface(
-        color = panelBg,
-        border = BorderStroke(0.8.dp, c.border.copy(alpha = 0.7f)),
-        shape = RoundedCornerShape(8.dp)
+    val (badgeLabel, badgeTone) = when (capability.id) {
+        "audio_dsp" -> "Disabled" to StudioBadgeTone.DISABLED
+        "vision_omr" -> "Offline Draft" to StudioBadgeTone.NOT_CONFIGURED
+        else -> "On-Device" to StudioBadgeTone.ONLINE
+    }
+    StudioCard(
+        containerColor = panelBg,
+        contentPadding = PaddingValues(12.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
         ) {
             Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.weight(1f)
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(icon, contentDescription = null, tint = c.secondary)
-                    Column {
-                        Text(capability.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
-                        Text(capability.subtitle, style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
-                    }
-                }
-                Surface(
-                    color = c.successContainer,
-                    border = BorderStroke(0.8.dp, c.success),
-                    shape = RoundedCornerShape(4.dp)
-                ) {
+                Icon(icon, contentDescription = null, tint = c.secondary)
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = capability.statusBadge,
+                        capability.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = c.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        capability.subtitle,
                         style = MaterialTheme.typography.labelSmall,
-                        color = c.success,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        color = c.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-            Text(capability.algorithmSummary, style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+            Spacer(Modifier.width(8.dp))
+            StudioStatusBadge(text = badgeLabel, tone = badgeTone, showDot = true)
         }
+        Text(capability.algorithmSummary, style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
     }
 }

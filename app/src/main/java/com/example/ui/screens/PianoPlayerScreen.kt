@@ -54,6 +54,7 @@ import com.example.audio.SampleLoadState
 import com.example.data.repository.LoadedScoreContent
 import com.example.music.model.*
 import com.example.ui.components.ConcertPedalConsole
+import com.example.ui.components.FocusModeRestorePill
 import com.example.ui.components.GuiAndHandAppearanceSection
 import com.example.ui.components.StageAppearanceSettings
 import com.example.ui.components.StageBackgroundPreset
@@ -88,7 +89,9 @@ fun PianoPlayerScreen(
     onOpenLoopDialog: () -> Unit,
     onBack: () -> Unit = {},
     onConvertActiveReference: () -> Unit = {},
-    onNavigateToScore: () -> Unit
+    onNavigateToScore: () -> Unit,
+    focusMode: Boolean = false,
+    onToggleFocusMode: (Boolean) -> Unit = {}
 ) {
     val c = StudioTheme.colors
     val context = LocalContext.current
@@ -138,6 +141,7 @@ fun PianoPlayerScreen(
         val isCompactHeight = maxHeight < 480.dp
         Column(modifier = Modifier.fillMaxSize()) {
             // Synthesia Pro Stage Header
+            if (!focusMode) {
             Surface(
                 color = c.surface,
                 modifier = Modifier.fillMaxWidth()
@@ -310,6 +314,20 @@ fun PianoPlayerScreen(
                                 )
                             }
                         }
+
+                        IconButton(
+                            onClick = { onToggleFocusMode(true) },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("player_focus_mode_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Fullscreen,
+                                contentDescription = "Hide UI",
+                                tint = c.textSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
 
@@ -324,6 +342,7 @@ fun PianoPlayerScreen(
                 HorizontalDivider(thickness = 0.7.dp, color = c.border.copy(alpha = 0.75f))
             }
         }
+            }
 
         // Reference PDF/Image notice if user switches to Waterfall before AI conversion finishes
         if (score == null && (activeContent is LoadedScoreContent.PdfReference || activeContent is LoadedScoreContent.ImageReference)) {
@@ -431,11 +450,21 @@ fun PianoPlayerScreen(
             }
 
             // Clean Compact Transport Footer
-            WaterfallTransportFooter(
-                playbackState = playbackState,
-                playbackEngine = playbackEngine,
-                compact = isCompactHeight,
-                onOpenLoopDialog = onOpenLoopDialog
+            if (!focusMode) {
+                WaterfallTransportFooter(
+                    playbackState = playbackState,
+                    playbackEngine = playbackEngine,
+                    compact = isCompactHeight,
+                    onOpenLoopDialog = onOpenLoopDialog
+                )
+            }
+        }
+        if (focusMode) {
+            FocusModeRestorePill(
+                onRestore = { onToggleFocusMode(false) },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(12.dp)
             )
         }
     }

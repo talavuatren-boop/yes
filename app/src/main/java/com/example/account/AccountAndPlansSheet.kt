@@ -37,6 +37,7 @@ fun AccountAndPlansSheet(
     onSignOut: () -> Unit,
     onSelectTier: (SubscriptionTier) -> Unit,
     onSyncActiveScoreToCloud: () -> Unit,
+    onOpenOwnerDashboard: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val c = StudioTheme.colors
@@ -176,6 +177,28 @@ fun AccountAndPlansSheet(
                                     Text("Backup Score", style = MaterialTheme.typography.labelMedium)
                                 }
                             }
+                            OutlinedButton(
+                                onClick = onOpenOwnerDashboard,
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, c.border),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("open_owner_console_button")
+                            ) {
+                                Icon(
+                                    Icons.Outlined.AdminPanelSettings,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                    tint = c.secondary
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    "Owner & Admin Console",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = c.textPrimary
+                                )
+                            }
                         }
 
                         AuthSessionState.Guest -> {
@@ -250,12 +273,21 @@ fun AccountAndPlansSheet(
             }
 
             // Plan Selector (Free, Basic, Pro, Ultra)
-            Text(
-                text = "SUBSCRIPTION TIERS",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = c.secondary
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "SUBSCRIPTION TIERS",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = c.secondary
+                )
+                if (sessionState is AuthSessionState.SignedIn) {
+                    Text(
+                        text = "Cloud tiers are enforced server-side. Paid upgrades require verified billing or an Owner/Admin grant.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = c.textMuted
+                    )
+                }
+            }
 
             SubscriptionTier.entries.forEach { tier ->
                 val selected = tier == activeTier

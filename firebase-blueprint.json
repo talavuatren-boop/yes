@@ -2,79 +2,126 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Authenticated user account, subscription tier, and studio UI preferences.",
+      "description": "Authenticated user account, server-protected subscription tier/status, and UI preferences.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "description": "Firebase Auth UID owning this profile." },
-        "email": { "type": "string", "description": "Google account email address." },
-        "displayName": { "type": "string", "description": "Display name shown in Piano Studio." },
-        "subscriptionTier": {
-          "type": "string",
-          "enum": ["FREE", "BASIC", "PRO", "ULTRA"],
-          "description": "Active Piano Studio subscription tier."
-        },
-        "monthlyAiTranscriptions": { "type": "integer", "description": "Monthly AI transcription count." },
-        "preferredGuiMode": { "type": "string", "description": "Selected GUI mode identifier." },
-        "preferredHandSkin": { "type": "string", "description": "Selected 3D virtual hand preset." },
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "subscriptionTier": { "type": "string", "enum": ["FREE", "BASIC", "PRO", "ULTRA"] },
+        "subscriptionStatus": { "type": "string", "enum": ["ACTIVE", "SUSPENDED", "REVOKED", "EXPIRED"] },
+        "subscriptionExpiryMs": { "type": "integer" },
+        "isLifetime": { "type": "boolean" },
+        "monthlyAiTranscriptions": { "type": "integer" },
+        "preferredGuiMode": { "type": "string" },
+        "preferredHandSkin": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "userId",
-        "email",
-        "displayName",
-        "subscriptionTier",
-        "monthlyAiTranscriptions",
-        "preferredGuiMode",
-        "preferredHandSkin",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["userId", "email", "displayName", "subscriptionTier", "monthlyAiTranscriptions", "preferredGuiMode", "preferredHandSkin", "createdAt", "updatedAt"]
+    },
+    "SystemRole": {
+      "title": "SystemRole",
+      "description": "Admin-SDK-only authoritative OWNER assignment (zero client writes allowed).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "role": { "type": "string", "enum": ["OWNER"] },
+        "provisionedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "role"]
+    },
+    "AdminAccount": {
+      "title": "AdminAccount",
+      "description": "OWNER-promoted ADMIN role record. Cannot create OWNER.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string", "enum": ["ADMIN"] },
+        "permissions": { "type": "array", "items": { "type": "string" } },
+        "grantedBy": { "type": "string" },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "email", "displayName", "role", "grantedBy", "grantedAt"]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "Subscription payment or OWNER complimentary grant ledger record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "tier": { "type": "string", "enum": ["FREE", "BASIC", "PRO", "ULTRA"] },
+        "amountCents": { "type": "integer" },
+        "currency": { "type": "string" },
+        "source": { "type": "string", "enum": ["OWNER_GRANT", "STRIPE", "PLAY_BILLING", "PROMO"] },
+        "status": { "type": "string", "enum": ["SUCCEEDED", "GRANTED", "REFUNDED", "VOIDED"] },
+        "note": { "type": "string" },
+        "grantedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "tier", "amountCents", "currency", "source", "status", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable append-only administrative activity log.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorRole": { "type": "string", "enum": ["OWNER", "ADMIN"] },
+        "action": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "detail": { "type": "string" },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorRole", "action", "targetUid", "detail", "timestamp"]
+    },
+    "SystemConfig": {
+      "title": "SystemConfig",
+      "description": "OWNER-controlled global application settings and feature toggles.",
+      "type": "object",
+      "properties": {
+        "allowNewRegistrations": { "type": "boolean" },
+        "maintenanceMode": { "type": "boolean" },
+        "maintenanceMessage": { "type": "string" },
+        "enable3dPerformanceStudio": { "type": "boolean" },
+        "enableExternalOmr": { "type": "boolean" },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["allowNewRegistrations", "maintenanceMode", "enable3dPerformanceStudio", "enableExternalOmr", "updatedBy", "updatedAt"]
     },
     "UserCloudScore": {
       "title": "UserCloudScore",
       "description": "User-saved cloud notation backup including provenance and MusicXML payload.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
-        "scoreId": { "type": "string", "description": "Score document identifier." },
-        "title": { "type": "string", "description": "Score title." },
-        "composer": { "type": "string", "description": "Composer or source." },
-        "keyName": { "type": "string", "description": "Detected or set key signature label." },
-        "timeSignature": { "type": "string", "description": "Meter such as 4/4." },
-        "tempoBpm": { "type": "integer", "description": "Tempo in BPM." },
-        "measureCount": { "type": "integer", "description": "Number of measures." },
-        "aiArrangement": { "type": "boolean", "description": "Whether score is an AI arrangement vs original." },
-        "sourceProvenance": { "type": "string", "description": "Provenance badge string." },
-        "musicXmlContent": { "type": "string", "description": "Serialized MusicXML document." },
+        "userId": { "type": "string" },
+        "scoreId": { "type": "string" },
+        "title": { "type": "string" },
+        "composer": { "type": "string" },
+        "keyName": { "type": "string" },
+        "timeSignature": { "type": "string" },
+        "tempoBpm": { "type": "integer" },
+        "measureCount": { "type": "integer" },
+        "aiArrangement": { "type": "boolean" },
+        "sourceProvenance": { "type": "string" },
+        "musicXmlContent": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "userId",
-        "scoreId",
-        "title",
-        "composer",
-        "keyName",
-        "timeSignature",
-        "tempoBpm",
-        "measureCount",
-        "aiArrangement",
-        "sourceProvenance",
-        "musicXmlContent",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["userId", "scoreId", "title", "composer", "keyName", "timeSignature", "tempoBpm", "measureCount", "aiArrangement", "sourceProvenance", "musicXmlContent", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
-    "/users/{userId}": {
-      "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Private user account profile and subscription plan."
-    },
-    "/users/{userId}/scores/{scoreId}": {
-      "schema": { "$ref": "#/entities/UserCloudScore" },
-      "description": "Private cloud-synced MusicXML scores owned by the signed-in user."
-    }
+    "/system_roles/{uid}": { "schema": { "$ref": "#/entities/SystemRole" }, "description": "Server-only OWNER role registry." },
+    "/admin_accounts/{uid}": { "schema": { "$ref": "#/entities/AdminAccount" }, "description": "OWNER-managed ADMIN accounts." },
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "User accounts and server-protected subscriptions." },
+    "/users/{userId}/scores/{scoreId}": { "schema": { "$ref": "#/entities/UserCloudScore" }, "description": "Private cloud-synced MusicXML scores." },
+    "/payments/{paymentId}": { "schema": { "$ref": "#/entities/PaymentRecord" }, "description": "Payments and OWNER complimentary grants ledger." },
+    "/audit_logs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Immutable append-only audit log." },
+    "/system_config/{docId}": { "schema": { "$ref": "#/entities/SystemConfig" }, "description": "Global OWNER-controlled app settings." }
   }
 }

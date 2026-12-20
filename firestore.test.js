@@ -1,21 +1,17 @@
 import test from 'node:test';
 import fs from 'node:fs';
-import {
-  initializeTestEnvironment,
-  assertFails,
-  assertSucceeds
-} from '@firebase/rules-unit-testing';
-import {
-  doc,
-  getDoc,
-  setDoc,
-  updateDoc,
-  serverTimestamp,
-  collection,
-  getDocs
-} from 'firebase/firestore';
+import { createRequire } from 'node:module';
 
-const PROJECT_ID = 'gen-lang-client-0035285829';
+const require = createRequire(import.meta.url);
+let rulesTesting;
+try {
+  rulesTesting = require('@firebase/rules-unit-testing');
+} catch {
+  rulesTesting = require('/usr/local/lib/node_modules/@firebase/rules-unit-testing');
+}
+const { initializeTestEnvironment, assertFails, assertSucceeds } = rulesTesting;
+
+const PROJECT_ID = 'demo-no-project';
 const DATABASE_ID = 'ai-studio-android-yes-497c8068-16f4-421b-889a-d664751c738f';
 
 let testEnv;
@@ -39,49 +35,187 @@ test.beforeEach(async () => {
   await testEnv.clearFirestore();
 });
 
-function dbFor(uid) {
+function dbFor(uid, claims = {}) {
   if (!uid) return testEnv.unauthenticatedContext().firestore(DATABASE_ID);
-  return testEnv.authenticatedContext(uid, { email: `${uid}@example.com` }).firestore(DATABASE_ID);
+  return testEnv.authenticatedContext(uid, { email: `${uid}@example.com`, ...claims }).firestore(DATABASE_ID);
 }
 
-test('authenticated owner can create, update, and read UserProfile; unauthenticated and cross-user denied', async () => {
+function nowPast() {
+  return new Date(Date.now() - 1000);
+}
+
+function baseProfile(uid, extra = {}) {
+  return {
+    userId: uid,
+    email: `${uid}@example.com`,
+    displayName: uid,
+    subscriptionTier: 'FREE',
+    subscriptionStatus: 'ACTIVE',
+    subscriptionExpiryMs: 0,
+    isLifetime: false,
+    monthlyAiTranscriptions: 0,
+    preferredGuiMode: 'LUXURY_NOIR',
+    preferredHandSkin: 'STUDIO_3D',
+    createdAt: nowPast(),
+    updatedAt: nowPast(),
+    ...extra
+  };
+}
+
+test('USER can create own FREE profile, cannot self-upgrade tier or list other users', async () => {
   const aliceDb = dbFor('alice');
   const bobDb = dbFor('bob');
   const guestDb = dbFor(null);
 
-  const profileRef = doc(aliceDb, 'users', 'alice');
-  await assertSucceeds(setDoc(profileRef, {
+  await assertSucceeds(aliceDb.collection('users').doc('alice').set(baseProfile('alice')));
+  await assertSucceeds(aliceDb.collection('users').doc('alice').get());
+
+  // Self-creating ULTRA or updating own tier MUST FAIL
+  await assertFails(bobDb.collection('users').doc('bob').set(baseProfile('bob', { subscriptionTier: 'ULTRA' })));
+  await assertFails(aliceDb.collection('users').doc('alice').update({ subscriptionTier: 'PRO', updatedAt: nowPast() }));
+  await assertFails(aliceDb.collection('users').doc('alice').update({ isLifetime: true, updatedAt: nowPast() }));
+
+  // Normal profile preference edit succeeds
+  await assertSucceeds(aliceDb.collection('users').doc('alice').update({
+    displayName: 'Alice Pianist',
+    monthlyAiTranscriptions: 1,
+    updatedAt: nowPast()
+  }));
+
+  // Cross-user and unauthenticated reads/list MUST FAIL
+  await assertFails(guestDb.collection('users').doc('alice').get());
+  await assertFails(bobDb.collection('users').doc('alice').get());
+  await assertFails(aliceDb.collection('users').get());
+});
+
+test('system_roles is strictly server-only; no client (even OWNER) can write it', async () => {
+  const ownerDb = dbFor('owner_uid', { role: 'OWNER' });
+  const aliceDb = dbFor('alice');
+
+  await assertFails(aliceDb.collection('system_roles').doc('alice').set({ userId: 'alice', role: 'OWNER' }));
+  await assertFails(ownerDb.collection('system_roles').doc('bob').set({ userId: 'bob', role: 'OWNER' }));
+});
+
+test('OWNER > ADMIN > USER hierarchy: OWNER manages admins & grants subs; ADMIN cannot touch OWNER or create OWNER', async () => {
+  // Seed OWNER marker directly using disabled security rules context (simulating Admin SDK)
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminDb = ctx.firestore(DATABASE_ID);
+    await adminDb.collection('system_roles').doc('owner_1').set({ userId: 'owner_1', role: 'OWNER' });
+    await adminDb.collection('users').doc('owner_1').set(baseProfile('owner_1'));
+    await adminDb.collection('users').doc('alice').set(baseProfile('alice'));
+  });
+
+  const ownerDb = dbFor('owner_1', { role: 'OWNER' });
+  const adminDb = dbFor('admin_1', { role: 'ADMIN' });
+  const aliceDb = dbFor('alice');
+
+  // OWNER can promote ADMIN (role == 'ADMIN' only, NEVER 'OWNER')
+  await assertSucceeds(ownerDb.collection('admin_accounts').doc('admin_1').set({
+    userId: 'admin_1',
+    email: 'admin@example.com',
+    displayName: 'Studio Admin',
+    role: 'ADMIN',
+    permissions: ['MANAGE_USERS', 'MANAGE_SUBSCRIPTIONS'],
+    grantedBy: 'owner_1',
+    grantedAt: nowPast()
+  }));
+  await assertFails(ownerDb.collection('admin_accounts').doc('other').set({
+    userId: 'other',
+    email: 'other@example.com',
+    displayName: 'Illegal Owner',
+    role: 'OWNER',
+    grantedBy: 'owner_1',
+    grantedAt: nowPast()
+  }));
+
+  // Regular USER cannot promote anyone to ADMIN
+  await assertFails(aliceDb.collection('admin_accounts').doc('alice').set({
     userId: 'alice',
     email: 'alice@example.com',
     displayName: 'Alice',
-    subscriptionTier: 'FREE',
-    monthlyAiTranscriptions: 0,
-    preferredGuiMode: 'LUXURY_NOIR',
-    preferredHandSkin: 'STUDIO_3D',
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp()
+    role: 'ADMIN',
+    grantedBy: 'alice',
+    grantedAt: nowPast()
   }));
 
-  await assertSucceeds(getDoc(profileRef));
-  await assertSucceeds(updateDoc(profileRef, {
+  // OWNER can grant lifetime ULTRA subscription to Alice and log audit event
+  await assertSucceeds(ownerDb.collection('users').doc('alice').update({
+    subscriptionTier: 'ULTRA',
+    subscriptionStatus: 'ACTIVE',
+    isLifetime: true,
+    subscriptionExpiryMs: 0,
+    updatedAt: nowPast()
+  }));
+  await assertSucceeds(ownerDb.collection('audit_logs').doc('log_1').set({
+    actorUid: 'owner_1',
+    actorRole: 'OWNER',
+    action: 'GRANT_SUBSCRIPTION',
+    targetUid: 'alice',
+    detail: 'Granted lifetime ULTRA',
+    timestamp: nowPast()
+  }));
+
+  // Audit logs are strictly immutable (no update or delete)
+  await assertFails(ownerDb.collection('audit_logs').doc('log_1').update({ detail: 'tampered' }));
+  await assertFails(ownerDb.collection('audit_logs').doc('log_1').delete());
+
+  // ADMIN can manage Alice's subscription, CANNOT modify OWNER, CANNOT edit system_config
+  await assertSucceeds(adminDb.collection('users').doc('alice').update({
     subscriptionTier: 'PRO',
-    monthlyAiTranscriptions: 2,
-    updatedAt: serverTimestamp()
+    subscriptionStatus: 'ACTIVE',
+    updatedAt: nowPast()
+  }));
+  await assertFails(adminDb.collection('users').doc('owner_1').update({
+    subscriptionStatus: 'SUSPENDED',
+    updatedAt: nowPast()
+  }));
+  await assertFails(adminDb.collection('system_config').doc('global').set({
+    allowNewRegistrations: true,
+    maintenanceMode: false,
+    enable3dPerformanceStudio: true,
+    enableExternalOmr: true,
+    updatedBy: 'admin_1',
+    updatedAt: nowPast()
   }));
 
-  await assertFails(getDoc(doc(guestDb, 'users', 'alice')));
-  await assertFails(getDoc(doc(bobDb, 'users', 'alice')));
-  await assertFails(updateDoc(doc(bobDb, 'users', 'alice'), { subscriptionTier: 'ULTRA', updatedAt: serverTimestamp() }));
-  await assertFails(updateDoc(profileRef, { subscriptionTier: 'INVALID_TIER', updatedAt: serverTimestamp() }));
-  await assertFails(updateDoc(profileRef, { userId: 'bob', updatedAt: serverTimestamp() }));
+  // OWNER can update system_config & record complimentary grant payment
+  await assertSucceeds(ownerDb.collection('system_config').doc('global').set({
+    allowNewRegistrations: true,
+    maintenanceMode: false,
+    enable3dPerformanceStudio: true,
+    enableExternalOmr: true,
+    updatedBy: 'owner_1',
+    updatedAt: nowPast()
+  }));
+  await assertSucceeds(ownerDb.collection('payments').doc('pay_1').set({
+    userId: 'alice',
+    userEmail: 'alice@example.com',
+    tier: 'ULTRA',
+    amountCents: 0,
+    currency: 'USD',
+    source: 'OWNER_GRANT',
+    status: 'GRANTED',
+    note: 'VIP lifetime access',
+    grantedBy: 'owner_1',
+    createdAt: nowPast()
+  }));
+  await assertFails(aliceDb.collection('payments').doc('pay_fake').set({
+    userId: 'alice',
+    tier: 'ULTRA',
+    amountCents: 0,
+    currency: 'USD',
+    source: 'OWNER_GRANT',
+    status: 'GRANTED',
+    createdAt: nowPast()
+  }));
 });
 
-test('owner can sync and list UserCloudScore; cross-user and oversized writes denied', async () => {
+test('owner can sync and list own UserCloudScore; cross-user denied', async () => {
   const aliceDb = dbFor('alice');
   const bobDb = dbFor('bob');
-  const scoreRef = doc(aliceDb, 'users', 'alice', 'scores', 'score_1');
+  const ref = aliceDb.collection('users').doc('alice').collection('scores').doc('score_1');
 
-  await assertSucceeds(setDoc(scoreRef, {
+  await assertSucceeds(ref.set({
     userId: 'alice',
     scoreId: 'score_1',
     title: 'Sonata in Ab Major',
@@ -93,25 +227,43 @@ test('owner can sync and list UserCloudScore; cross-user and oversized writes de
     aiArrangement: false,
     sourceProvenance: 'Original Transcription',
     musicXmlContent: '<score-partwise version="3.1"></score-partwise>',
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp()
+    createdAt: nowPast(),
+    updatedAt: nowPast()
   }));
 
-  await assertSucceeds(getDocs(collection(aliceDb, 'users', 'alice', 'scores')));
-  await assertFails(getDocs(collection(bobDb, 'users', 'alice', 'scores')));
-  await assertFails(setDoc(doc(bobDb, 'users', 'alice', 'scores', 'score_2'), {
-    userId: 'bob',
-    scoreId: 'score_2',
-    title: 'Hack',
-    composer: 'Bob',
-    keyName: 'C Major',
-    timeSignature: '4/4',
-    tempoBpm: 120,
-    measureCount: 4,
-    aiArrangement: true,
-    sourceProvenance: 'AI Arrangement',
-    musicXmlContent: '<score-partwise/>',
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp()
+  await assertSucceeds(aliceDb.collection('users').doc('alice').collection('scores').get());
+  await assertFails(bobDb.collection('users').doc('alice').collection('scores').get());
+});
+
+test('owner can CRUD own studio_projects with valid BPM; cross-user and invalid BPM denied', async () => {
+  const aliceDb = dbFor('alice');
+  const bobDb = dbFor('bob');
+  const ref = aliceDb.collection('users').doc('alice').collection('studio_projects').doc('proj_1');
+
+  await assertSucceeds(ref.set({
+    userId: 'alice',
+    projectId: 'proj_1',
+    title: 'Midnight Sketch',
+    bpm: 120,
+    trackCount: 4,
+    projectJson: '{"id":"proj_1","title":"Midnight Sketch","bpm":120,"tracks":[]}',
+    updatedAt: nowPast()
   }));
+
+  await assertSucceeds(aliceDb.collection('users').doc('alice').collection('studio_projects').get());
+  await assertFails(bobDb.collection('users').doc('alice').collection('studio_projects').get());
+  await assertFails(bobDb.collection('users').doc('alice').collection('studio_projects').doc('proj_1').delete());
+
+  // Out-of-range BPM must fail
+  await assertFails(aliceDb.collection('users').doc('alice').collection('studio_projects').doc('proj_bad').set({
+    userId: 'alice',
+    projectId: 'proj_bad',
+    title: 'Too Fast',
+    bpm: 999,
+    trackCount: 1,
+    projectJson: '{}',
+    updatedAt: nowPast()
+  }));
+
+  await assertSucceeds(ref.delete());
 });

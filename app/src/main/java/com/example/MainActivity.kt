@@ -55,16 +55,20 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.account.AccountAndPlansSheet
 import com.example.account.AuthSessionState
+import com.example.account.OwnerDashboardScreen
 import com.example.account.SubscriptionTier
 import com.example.audio.PlaybackState
 import com.example.audio.SampleLoadState
 import com.example.data.repository.LoadedScoreContent
+import com.example.studio.StudioWorkspaceScreen
 import com.example.ui.components.CompactPedalStatusStrip
+import com.example.ui.components.FocusModeRestorePill
 import com.example.ui.components.GuiAndHandAppearanceSection
 import com.example.ui.components.StageBackdropLayer
 import com.example.ui.components.StageBackgroundPreset
 import com.example.ui.screens.*
 import com.example.ui.theme.*
+import com.example.ui.viewmodel.OWNER_DASHBOARD_ROUTE
 import com.example.ui.viewmodel.PianoStudioViewModel
 import com.example.ui.viewmodel.StudioDestination
 
@@ -174,6 +178,11 @@ fun PianoStudioAppShell(
     val lastConsensusResult by viewModel.lastConsensusResult.collectAsStateWithLifecycle()
 
     var studioFullscreen by remember { mutableStateOf(false) }
+    var playerFocusMode by remember { mutableStateOf(false) }
+    var handsFocusMode by remember { mutableStateOf(false) }
+    var perf3dFocusMode by remember { mutableStateOf(false) }
+    var dawFocusMode by remember { mutableStateOf(false) }
+    var showMoreNavSheet by remember { mutableStateOf(false) }
     var showGlobalLoopDialog by remember { mutableStateOf(false) }
     var showGlobalAppearanceSheet by remember { mutableStateOf(false) }
     var showAccountSheet by remember { mutableStateOf(false) }
@@ -211,6 +220,10 @@ fun PianoStudioAppShell(
 
     fun navigateTo(dest: StudioDestination) {
         if (dest != StudioDestination.STUDIO) studioFullscreen = false
+        if (dest != StudioDestination.PLAYER) playerFocusMode = false
+        if (dest != StudioDestination.HANDS) handsFocusMode = false
+        if (dest != StudioDestination.PERFORMANCE_3D) perf3dFocusMode = false
+        if (dest != StudioDestination.DAW_STUDIO) dawFocusMode = false
         navController.navigate(dest.route) {
             popUpTo(navController.graph.findStartDestination().id) {
                 saveState = true
@@ -222,6 +235,10 @@ fun PianoStudioAppShell(
 
     fun navigateBack() {
         studioFullscreen = false
+        playerFocusMode = false
+        handsFocusMode = false
+        perf3dFocusMode = false
+        dawFocusMode = false
         if (!navController.popBackStack()) {
             navigateTo(StudioDestination.LIBRARY)
         }
@@ -338,6 +355,25 @@ fun PianoStudioAppShell(
             .fillMaxSize()
             .background(c.bg)
             .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.key == Key.Escape && keyEvent.type == KeyEventType.KeyDown) {
+                    when {
+                        currentRoute == StudioDestination.STUDIO.route && studioFullscreen -> {
+                            studioFullscreen = false; return@onPreviewKeyEvent true
+                        }
+                        currentRoute == StudioDestination.PLAYER.route && playerFocusMode -> {
+                            playerFocusMode = false; return@onPreviewKeyEvent true
+                        }
+                        currentRoute == StudioDestination.HANDS.route && handsFocusMode -> {
+                            handsFocusMode = false; return@onPreviewKeyEvent true
+                        }
+                        currentRoute == StudioDestination.PERFORMANCE_3D.route && perf3dFocusMode -> {
+                            perf3dFocusMode = false; return@onPreviewKeyEvent true
+                        }
+                        currentRoute == StudioDestination.DAW_STUDIO.route && dawFocusMode -> {
+                            dawFocusMode = false; return@onPreviewKeyEvent true
+                        }
+                    }
+                }
                 if (keyEvent.key == Key.ShiftLeft || keyEvent.key == Key.ShiftRight) {
                     if (currentRoute == StudioDestination.PLAYER.route || currentRoute == StudioDestination.HANDS.route) {
                         when (keyEvent.type) {
@@ -386,13 +422,18 @@ fun PianoStudioAppShell(
         val isCompactHeight = maxHeight < 500.dp
         val useNavigationRail = isWideScreen || isCompactHeight
         val isStageRoute = currentRoute == StudioDestination.PLAYER.route ||
-            currentRoute == StudioDestination.HANDS.route
-        val showChrome = !(studioFullscreen && currentRoute == StudioDestination.STUDIO.route)
-        val showGlobalTopBar = showChrome && !isStageRoute && (
-            (isWideScreen && !isCompactHeight) ||
-                currentRoute == StudioDestination.LIBRARY.route ||
-                currentRoute == StudioDestination.AI_LAB.route
-            )
+            currentRoute == StudioDestination.HANDS.route ||
+            currentRoute == StudioDestination.PERFORMANCE_3D.route ||
+            currentRoute == StudioDestination.DAW_STUDIO.route ||
+            currentRoute == OWNER_DASHBOARD_ROUTE
+        val showChrome = !(studioFullscreen && currentRoute == StudioDestination.STUDIO.route) &&
+            !(playerFocusMode && currentRoute == StudioDestination.PLAYER.route) &&
+            !(handsFocusMode && currentRoute == StudioDestination.HANDS.route) &&
+            !(perf3dFocusMode && currentRoute == StudioDestination.PERFORMANCE_3D.route) &&
+            !(dawFocusMode && currentRoute == StudioDestination.DAW_STUDIO.route) &&
+            currentRoute != OWNER_DASHBOARD_ROUTE
+        // Only show global workspace bar on wide screens where header isn't duplicated on compact mobile
+        val showGlobalTopBar = showChrome && !isStageRoute && isWideScreen && !isCompactHeight
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -436,11 +477,14 @@ fun PianoStudioAppShell(
                                 windowInsets = WindowInsets(0, 0, 0, 0),
                                 modifier = Modifier.heightIn(min = 64.dp)
                             ) {
-                                StudioDestination.entries.forEach { dest ->
+                                val primaryMobileDests = listOf(
+                                    StudioDestination.LIBRARY to "Home",
+                                    StudioDestination.STUDIO to "Score",
+                                    StudioDestination.PLAYER to "Play",
+                                    StudioDestination.DAW_STUDIO to "Studio"
+                                )
+                                primaryMobileDests.forEach { (dest, shortLabel) ->
                                     val selected = currentRoute == dest.route
-                                    val isAiDest = dest == StudioDestination.AI_LAB
-                                    val activeTint = if (isAiDest) c.secondary else c.primary
-                                    val activeBg = if (isAiDest) c.secondaryContainer else c.primaryContainer
                                     NavigationBarItem(
                                         selected = selected,
                                         onClick = { navigateTo(dest) },
@@ -453,28 +497,54 @@ fun PianoStudioAppShell(
                                         },
                                         label = {
                                             Text(
-                                                text = when (dest) {
-                                                    StudioDestination.LIBRARY -> "Home"
-                                                    StudioDestination.STUDIO -> "Score"
-                                                    StudioDestination.PLAYER -> "Player"
-                                                    StudioDestination.HANDS -> "Hands"
-                                                    StudioDestination.AI_LAB -> "AI Lab"
-                                                },
+                                                text = shortLabel,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 maxLines = 1,
+                                                softWrap = false,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         },
                                         colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = activeTint,
-                                            selectedTextColor = activeTint,
-                                            indicatorColor = activeBg,
+                                            selectedIconColor = c.primary,
+                                            selectedTextColor = c.primary,
+                                            indicatorColor = c.primaryContainer,
                                             unselectedIconColor = c.textMuted,
                                             unselectedTextColor = c.textMuted
                                         ),
                                         modifier = Modifier.testTag("nav_${dest.route}")
                                     )
                                 }
+                                val isMoreActive = currentRoute == StudioDestination.HANDS.route ||
+                                    currentRoute == StudioDestination.PERFORMANCE_3D.route ||
+                                    currentRoute == StudioDestination.AI_LAB.route
+                                NavigationBarItem(
+                                    selected = isMoreActive || showMoreNavSheet,
+                                    onClick = { showMoreNavSheet = true },
+                                    icon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Apps,
+                                            contentDescription = "More tools",
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = "More",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = c.secondary,
+                                        selectedTextColor = c.secondary,
+                                        indicatorColor = c.secondaryContainer,
+                                        unselectedIconColor = c.textMuted,
+                                        unselectedTextColor = c.textMuted
+                                    ),
+                                    modifier = Modifier.testTag("nav_more")
+                                )
                             }
                         }
                     }
@@ -501,8 +571,10 @@ fun PianoStudioAppShell(
                             val tabLabel = when (dest) {
                                 StudioDestination.LIBRARY -> "Home"
                                 StudioDestination.STUDIO -> "Score"
-                                StudioDestination.PLAYER -> "Player"
+                                StudioDestination.PLAYER -> "Play"
                                 StudioDestination.HANDS -> "Hands"
+                                StudioDestination.PERFORMANCE_3D -> "3D"
+                                StudioDestination.DAW_STUDIO -> "Studio"
                                 StudioDestination.AI_LAB -> "AI Lab"
                             }
                             NavigationRailItem(
@@ -681,7 +753,9 @@ fun PianoStudioAppShell(
                                 onOpenLoopDialog = { showGlobalLoopDialog = true },
                                 onBack = ::navigateBack,
                                 onConvertActiveReference = viewModel::convertActiveReferenceToNotation,
-                                onNavigateToScore = { navigateTo(StudioDestination.STUDIO) }
+                                onNavigateToScore = { navigateTo(StudioDestination.STUDIO) },
+                                focusMode = playerFocusMode,
+                                onToggleFocusMode = { playerFocusMode = it }
                             )
                         }
 
@@ -703,7 +777,65 @@ fun PianoStudioAppShell(
                                 },
                                 sheetConversionState = sheetConversionState,
                                 onBack = ::navigateBack,
-                                onConvertActiveReference = viewModel::convertActiveReferenceToNotation
+                                onConvertActiveReference = viewModel::convertActiveReferenceToNotation,
+                                focusMode = handsFocusMode,
+                                onToggleFocusMode = { handsFocusMode = it }
+                            )
+                        }
+
+                        composable(StudioDestination.PERFORMANCE_3D.route) {
+                            PerformanceStudioScreen(
+                                activeContent = activeContent,
+                                playbackState = playbackState,
+                                playbackEngine = viewModel.playbackEngine,
+                                focusMode = perf3dFocusMode,
+                                onToggleFocusMode = { perf3dFocusMode = it },
+                                onOpenLoopDialog = { showGlobalLoopDialog = true },
+                                onImportMidiClick = {
+                                    midiToSheetPicker.launch(
+                                        arrayOf("audio/midi", "audio/x-midi", "application/x-midi", "*/*")
+                                    )
+                                },
+                                onBack = ::navigateBack
+                            )
+                        }
+
+                        composable(StudioDestination.DAW_STUDIO.route) {
+                            StudioWorkspaceScreen(
+                                pianoAudioEngine = viewModel.audioEngine,
+                                activeScoreDocument = (activeContent as? LoadedScoreContent.Notation)?.score,
+                                focusMode = dawFocusMode,
+                                onToggleFocusMode = { dawFocusMode = it },
+                                onSendScoreToDestination = { scoreDoc, target ->
+                                    val dest = when (target) {
+                                        "score" -> StudioDestination.STUDIO
+                                        "play" -> StudioDestination.PLAYER
+                                        "hands" -> StudioDestination.HANDS
+                                        "3d" -> StudioDestination.PERFORMANCE_3D
+                                        else -> StudioDestination.STUDIO
+                                    }
+                                    viewModel.openStudioScoreDocument(scoreDoc) {
+                                        navigateTo(dest)
+                                    }
+                                },
+                                onImportMidiIntoStudio = {
+                                    midiToSheetPicker.launch(
+                                        arrayOf("audio/midi", "audio/x-midi", "application/x-midi", "*/*")
+                                    )
+                                },
+                                onNotify = { msg ->
+                                    // Lightweight snackbar message
+                                    viewModel.clearStatusMessage()
+                                    snackbarHostState.currentSnackbarData?.dismiss()
+                                    // Reuse viewModel status channel isn't exposed as setter; show via toast/log fallback
+                                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            )
+                        }
+
+                        composable(OWNER_DASHBOARD_ROUTE) {
+                            OwnerDashboardScreen(
+                                onBack = ::navigateBack
                             )
                         }
 
@@ -776,6 +908,7 @@ fun PianoStudioAppShell(
                                 onOpenTranscribedInScore = { navigateTo(StudioDestination.STUDIO) },
                                 onOpenTranscribedInWaterfall = { navigateTo(StudioDestination.PLAYER) },
                                 onOpenTranscribedInHands = { navigateTo(StudioDestination.HANDS) },
+                                onSendActiveToStudio = { navigateTo(StudioDestination.DAW_STUDIO) },
                                 onImportAudioClick = {
                                     audioFileImporter.launch(arrayOf("audio/*", "video/*"))
                                 },
@@ -854,8 +987,138 @@ fun PianoStudioAppShell(
             onSignOut = { viewModel.signOut(context) },
             onSelectTier = viewModel::selectSubscriptionTier,
             onSyncActiveScoreToCloud = viewModel::syncActiveScoreToCloud,
+            onOpenOwnerDashboard = {
+                showAccountSheet = false
+                navController.navigate(OWNER_DASHBOARD_ROUTE) {
+                    launchSingleTop = true
+                }
+            },
             onDismiss = { showAccountSheet = false }
         )
+    }
+
+    if (showMoreNavSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showMoreNavSheet = false },
+            containerColor = c.surface,
+            contentColor = c.textPrimary,
+            shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
+            dragHandle = { BottomSheetDefaults.DragHandle(color = c.border) }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Workspaces & Account",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = c.textPrimary,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                )
+                listOf(
+                    Triple(StudioDestination.HANDS, "Waterfall Hands", "Practice with animated LH/RH fingers"),
+                    Triple(StudioDestination.PERFORMANCE_3D, "3D Performance Studio", "Grand & Upright pianist stage"),
+                    Triple(StudioDestination.AI_LAB, "AI Music Lab", "PDF / MIDI transcription & OMR")
+                ).forEach { (dest, title, subtitle) ->
+                    val selected = currentRoute == dest.route
+                    Surface(
+                        color = if (selected) c.secondaryContainer else c.surfaceElevated,
+                        border = BorderStroke(
+                            0.8.dp,
+                            if (selected) c.secondary else c.border.copy(alpha = 0.7f)
+                        ),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                showMoreNavSheet = false
+                                navigateTo(dest)
+                            }
+                            .testTag("more_nav_${dest.route}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 56.dp)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = iconForDestination(dest, selected),
+                                contentDescription = title,
+                                tint = if (selected) c.secondary else c.textSecondary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = c.textPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = c.textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                Icons.Outlined.ChevronRight,
+                                contentDescription = null,
+                                tint = c.textMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = c.border.copy(alpha = 0.6f), modifier = Modifier.padding(vertical = 4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            showMoreNavSheet = false
+                            showAccountSheet = true
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("more_open_account")
+                    ) {
+                        Icon(Icons.Outlined.PersonOutline, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Account", maxLines = 1, softWrap = false)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showMoreNavSheet = false
+                            showGlobalAppearanceSheet = true
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("more_open_appearance")
+                    ) {
+                        Icon(Icons.Outlined.Tune, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Theme", maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1087,5 +1350,7 @@ private fun iconForDestination(dest: StudioDestination, selected: Boolean) = whe
     StudioDestination.STUDIO -> if (selected) Icons.Filled.MusicNote else Icons.Outlined.MusicNote
     StudioDestination.PLAYER -> if (selected) Icons.Filled.Piano else Icons.Outlined.Piano
     StudioDestination.HANDS -> if (selected) Icons.Filled.PanTool else Icons.Outlined.PanTool
+    StudioDestination.PERFORMANCE_3D -> if (selected) Icons.Filled.ViewInAr else Icons.Outlined.ViewInAr
+    StudioDestination.DAW_STUDIO -> if (selected) Icons.Filled.GraphicEq else Icons.Outlined.Tune
     StudioDestination.AI_LAB -> Icons.Filled.AutoAwesome
 }

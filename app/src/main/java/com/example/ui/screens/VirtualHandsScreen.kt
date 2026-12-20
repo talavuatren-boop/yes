@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
@@ -42,6 +43,7 @@ import com.example.data.repository.LoadedScoreContent
 import com.example.music.model.Hand
 import com.example.music.model.midiNoteName
 import com.example.ui.components.ConcertPedalConsole
+import com.example.ui.components.FocusModeRestorePill
 import com.example.ui.components.GuiAndHandAppearanceSection
 import com.example.ui.components.StageAppearanceSettings
 import com.example.ui.hands.GlHandsRenderState
@@ -80,7 +82,9 @@ fun VirtualHandsScreen(
     onPickCustomBackground: () -> Unit = {},
     sheetConversionState: SheetConversionUiState = SheetConversionUiState.Idle,
     onBack: () -> Unit = {},
-    onConvertActiveReference: () -> Unit = {}
+    onConvertActiveReference: () -> Unit = {},
+    focusMode: Boolean = false,
+    onToggleFocusMode: (Boolean) -> Unit = {}
 ) {
     val c = StudioTheme.colors
     val context = LocalContext.current
@@ -323,6 +327,7 @@ fun VirtualHandsScreen(
         val isLand = stageSettings.waterfallRequireLandscape
         Column(modifier = Modifier.fillMaxSize()) {
         // Commercial Workstation Header: Live LH / RH Pitch Readout + Hand Skin & Camera Settings
+        if (!focusMode) {
         Surface(
             color = c.surface,
             modifier = Modifier.fillMaxWidth()
@@ -426,9 +431,23 @@ fun VirtualHandsScreen(
                             )
                         }
                     }
+                    IconButton(
+                        onClick = { onToggleFocusMode(true) },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("hands_focus_mode_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Fullscreen,
+                            contentDescription = "Hide UI",
+                            tint = c.textSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
                 HorizontalDivider(thickness = 0.7.dp, color = c.border.copy(alpha = 0.75f))
             }
+        }
         }
 
         if (score == null && (activeContent is LoadedScoreContent.PdfReference || activeContent is LoadedScoreContent.ImageReference)) {
@@ -683,6 +702,14 @@ fun VirtualHandsScreen(
                 }
             }
         }
+        }
+        if (focusMode) {
+            FocusModeRestorePill(
+                onRestore = { onToggleFocusMode(false) },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(12.dp)
+            )
         }
     }
 

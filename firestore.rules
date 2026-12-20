@@ -10,6 +10,35 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    // Trusted server-side OWNER verification (Custom Claim OR Admin-SDK-only /system_roles doc)
+    function isOwnerRole() {
+      return isSignedIn() && (
+        request.auth.token.get('role', '') == 'OWNER' ||
+        (
+          exists(/databases/$(database)/documents/system_roles/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/system_roles/$(request.auth.uid)).data.role == 'OWNER'
+        )
+      );
+    }
+
+    // Trusted ADMIN verification (OWNER inherits all ADMIN capabilities)
+    function isAdminRole() {
+      return isOwnerRole() || (
+        isSignedIn() && (
+          request.auth.token.get('role', '') == 'ADMIN' ||
+          (
+            exists(/databases/$(database)/documents/admin_accounts/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/admin_accounts/$(request.auth.uid)).data.role == 'ADMIN'
+          )
+        )
+      );
+    }
+
+    function targetIsOwner(userId) {
+      return exists(/databases/$(database)/documents/system_roles/$(userId)) &&
+             get(/databases/$(database)/documents/system_roles/$(userId)).data.role == 'OWNER';
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && !id.matches('.*[/\\\\].*');
     }
@@ -22,6 +51,10 @@ service cloud.firestore {
       return tier in ['FREE', 'BASIC', 'PRO', 'ULTRA'];
     }
 
+    function isValidSubStatus(st) {
+      return st in ['ACTIVE', 'SUSPENDED', 'REVOKED', 'EXPIRED'];
+    }
+
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll([
                'userId', 'email', 'displayName', 'subscriptionTier',
@@ -30,6 +63,7 @@ service cloud.firestore {
              ])
           && data.keys().hasOnly([
                'userId', 'email', 'displayName', 'subscriptionTier',
+               'subscriptionStatus', 'subscriptionExpiryMs', 'isLifetime',
                'monthlyAiTranscriptions', 'preferredGuiMode', 'preferredHandSkin',
                'createdAt', 'updatedAt'
              ])
@@ -37,6 +71,9 @@ service cloud.firestore {
           && isValidString(data.email, 0, 160)
           && isValidString(data.displayName, 1, 80)
           && isValidTier(data.subscriptionTier)
+          && (!('subscriptionStatus' in data) || isValidSubStatus(data.subscriptionStatus))
+          && (!('subscriptionExpiryMs' in data) || (data.subscriptionExpiryMs is int && data.subscriptionExpiryMs >= 0))
+          && (!('isLifetime' in data) || data.isLifetime is bool)
           && data.monthlyAiTranscriptions is int
           && data.monthlyAiTranscriptions >= 0
           && data.monthlyAiTranscriptions <= 10000
@@ -76,25 +113,110 @@ service cloud.firestore {
           && data.updatedAt <= request.time;
     }
 
+    function isValidAdminAccount(data, uid) {
+      return data.keys().hasAll(['userId', 'email', 'displayName', 'role', 'grantedBy', 'grantedAt'])
+          && data.keys().hasOnly(['userId', 'email', 'displayName', 'role', 'permissions', 'grantedBy', 'grantedAt'])
+          && data.userId == uid
+          && data.role == 'ADMIN'
+          && isValidString(data.email, 0, 160)
+          && isValidString(data.displayName, 1, 80)
+          && isValidString(data.grantedBy, 1, 128)
+          && (!('permissions' in data) || data.permissions is list)
+          && data.grantedAt is timestamp
+          && data.grantedAt <= request.time;
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll(['userId', 'tier', 'amountCents', 'currency', 'source', 'status', 'createdAt'])
+          && data.keys().hasOnly(['userId', 'userEmail', 'tier', 'amountCents', 'currency', 'source', 'status', 'note', 'grantedBy', 'createdAt'])
+          && isValidString(data.userId, 1, 128)
+          && isValidTier(data.tier)
+          && data.amountCents is int && data.amountCents >= 0
+          && isValidString(data.currency, 3, 8)
+          && data.source in ['OWNER_GRANT', 'STRIPE', 'PLAY_BILLING', 'PROMO']
+          && data.status in ['SUCCEEDED', 'GRANTED', 'REFUNDED', 'VOIDED']
+          && data.createdAt is timestamp
+          && data.createdAt <= request.time;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorUid', 'actorRole', 'action', 'targetUid', 'detail', 'timestamp'])
+          && data.keys().hasOnly(['actorUid', 'actorRole', 'action', 'targetUid', 'detail', 'timestamp'])
+          && data.actorUid == request.auth.uid
+          && data.actorRole in ['OWNER', 'ADMIN']
+          && isValidString(data.action, 2, 80)
+          && isValidString(data.targetUid, 0, 128)
+          && isValidString(data.detail, 0, 500)
+          && data.timestamp is timestamp
+          && data.timestamp <= request.time;
+    }
+
+    function isValidSystemConfig(data) {
+      return data.keys().hasAll(['allowNewRegistrations', 'maintenanceMode', 'enable3dPerformanceStudio', 'enableExternalOmr', 'updatedBy', 'updatedAt'])
+          && data.keys().hasOnly(['allowNewRegistrations', 'maintenanceMode', 'maintenanceMessage', 'enable3dPerformanceStudio', 'enableExternalOmr', 'updatedBy', 'updatedAt'])
+          && data.allowNewRegistrations is bool
+          && data.maintenanceMode is bool
+          && data.enable3dPerformanceStudio is bool
+          && data.enableExternalOmr is bool
+          && (!('maintenanceMessage' in data) || isValidString(data.maintenanceMessage, 0, 240))
+          && data.updatedBy == request.auth.uid
+          && data.updatedAt is timestamp
+          && data.updatedAt <= request.time;
+    }
+
+    // Server-side OWNER authority (strictly Admin SDK writable; zero client write allowed!)
+    match /system_roles/{uid} {
+      allow get: if isSignedIn() && (request.auth.uid == uid || isAdminRole());
+      allow list: if isAdminRole();
+      allow create, update, delete: if false;
+    }
+
+    // OWNER-managed ADMIN accounts (never allowed to grant OWNER role!)
+    match /admin_accounts/{uid} {
+      allow get: if isSignedIn() && (request.auth.uid == uid || isAdminRole());
+      allow list: if isAdminRole();
+      allow create, update: if isOwnerRole() && isValidId(uid) && isValidAdminAccount(request.resource.data, uid);
+      allow delete: if isOwnerRole();
+    }
+
+    // Users: ordinary users cannot self-upgrade subscriptions or read/list others
     match /users/{userId} {
-      allow get: if isOwner(userId);
-      allow list: if false;
+      allow get: if isOwner(userId) || isAdminRole();
+      allow list: if isAdminRole();
       allow create: if isOwner(userId)
                     && isValidId(userId)
-                    && isValidUserProfile(request.resource.data, userId);
-      allow update: if isOwner(userId)
                     && isValidUserProfile(request.resource.data, userId)
+                    && request.resource.data.subscriptionTier == 'FREE'
+                    && (!('subscriptionStatus' in request.resource.data) || request.resource.data.subscriptionStatus == 'ACTIVE')
+                    && (!('isLifetime' in request.resource.data) || request.resource.data.isLifetime == false)
+                    && (!('subscriptionExpiryMs' in request.resource.data) || request.resource.data.subscriptionExpiryMs == 0);
+      allow update: if isValidUserProfile(request.resource.data, userId)
                     && request.resource.data.userId == resource.data.userId
                     && request.resource.data.createdAt == resource.data.createdAt
-                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-                         'email', 'displayName', 'subscriptionTier',
-                         'monthlyAiTranscriptions', 'preferredGuiMode', 'preferredHandSkin',
-                         'updatedAt'
-                       ]);
-      allow delete: if isOwner(userId);
+                    && (
+                      (
+                        isOwner(userId)
+                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                             'email', 'displayName', 'monthlyAiTranscriptions',
+                             'preferredGuiMode', 'preferredHandSkin', 'updatedAt'
+                           ])
+                        && request.resource.data.monthlyAiTranscriptions >= resource.data.monthlyAiTranscriptions
+                        && request.resource.data.monthlyAiTranscriptions <= resource.data.monthlyAiTranscriptions + 1
+                      )
+                      ||
+                      (
+                        isAdminRole()
+                        && (isOwnerRole() || !targetIsOwner(userId))
+                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                             'subscriptionTier', 'subscriptionStatus',
+                             'subscriptionExpiryMs', 'isLifetime', 'updatedAt'
+                           ])
+                      )
+                    );
+      allow delete: if isOwner(userId) || (isOwnerRole());
 
       match /scores/{scoreId} {
-        allow get, list: if isOwner(userId);
+        allow get, list: if isOwner(userId) || isOwnerRole();
         allow create: if isOwner(userId)
                       && isValidId(scoreId)
                       && isValidUserCloudScore(request.resource.data, userId, scoreId);
@@ -103,8 +225,46 @@ service cloud.firestore {
                       && request.resource.data.userId == resource.data.userId
                       && request.resource.data.scoreId == resource.data.scoreId
                       && request.resource.data.createdAt == resource.data.createdAt;
-        allow delete: if isOwner(userId);
+        allow delete: if isOwner(userId) || isOwnerRole();
       }
+
+      match /studio_projects/{projectId} {
+        allow get, list: if isOwner(userId) || isOwnerRole();
+        allow create, update: if isOwner(userId)
+                              && isValidId(projectId)
+                              && request.resource.data.userId == userId
+                              && request.resource.data.projectId == projectId
+                              && request.resource.data.title is string
+                              && request.resource.data.title.size() <= 140
+                              && request.resource.data.bpm is int
+                              && request.resource.data.bpm >= 20
+                              && request.resource.data.bpm <= 300
+                              && request.resource.data.projectJson is string
+                              && request.resource.data.projectJson.size() <= 450000;
+        allow delete: if isOwner(userId) || isOwnerRole();
+      }
+    }
+
+    // Payments / subscription grant ledger
+    match /payments/{paymentId} {
+      allow get, list: if isAdminRole() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create, update: if isOwnerRole() && isValidId(paymentId) && isValidPayment(request.resource.data);
+      allow delete: if false;
+    }
+
+    // Immutable append-only administrative audit log
+    match /audit_logs/{logId} {
+      allow get, list: if isAdminRole();
+      allow create: if isAdminRole() && isValidId(logId) && isValidAuditLog(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // Global application configuration & feature flags
+    match /system_config/{docId} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create, update: if isOwnerRole() && isValidSystemConfig(request.resource.data);
+      allow delete: if false;
     }
 
     match /{document=**} {
