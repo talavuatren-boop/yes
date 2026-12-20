@@ -186,10 +186,14 @@ class StudioSynthEngine(private val sampleRate: Int = 44100) {
             }
             localPeaks[v.trackId] = peak
             val maxRel = when (v.instrument) {
-                StudioInstrumentType.STRINGS, StudioInstrumentType.VIOLIN, StudioInstrumentType.CELLO -> 0.65
-                StudioInstrumentType.ELECTRIC_PIANO -> 0.45
-                StudioInstrumentType.DRUM_KIT -> 0.35
-                else -> 0.25
+                StudioInstrumentType.STRINGS, StudioInstrumentType.VIOLIN, StudioInstrumentType.VIOLA,
+                StudioInstrumentType.CELLO, StudioInstrumentType.SYNTH_PAD -> 0.72
+                StudioInstrumentType.VOCAL_BASS, StudioInstrumentType.VOCAL_TENOR,
+                StudioInstrumentType.VOCAL_ALTO, StudioInstrumentType.VOCAL_SOPRANO -> 0.55
+                StudioInstrumentType.ELECTRIC_PIANO, StudioInstrumentType.ACOUSTIC_GUITAR,
+                StudioInstrumentType.ELECTRIC_GUITAR_CLEAN -> 0.48
+                StudioInstrumentType.DRUM_KIT -> 0.38
+                else -> 0.28
             }
             if ((v.releasing && v.releaseSec > maxRel) || (v.instrument == StudioInstrumentType.DRUM_KIT && v.ageSec > 0.45)) {
                 removeIds.add(v.id)
@@ -274,22 +278,51 @@ class StudioSynthEngine(private val sampleRate: Int = 44100) {
         val twopi = 2.0 * PI
         val env = when (v.instrument) {
             StudioInstrumentType.DRUM_KIT -> exp(-v.ageSec * 14.0).toFloat()
-            StudioInstrumentType.ELECTRIC_PIANO -> {
-                val atk = (v.ageSec / 0.008).coerceIn(0.0, 1.0)
-                val dec = exp(-v.ageSec * 1.35)
+            StudioInstrumentType.ELECTRIC_PIANO, StudioInstrumentType.CLAVINET -> {
+                val atk = (v.ageSec / 0.006).coerceIn(0.0, 1.0)
+                val dec = exp(-v.ageSec * (if (v.instrument == StudioInstrumentType.CLAVINET) 3.2 else 1.35))
                 val rel = if (v.releasing) exp(-v.releaseSec * 9.0) else 1.0
                 (atk * dec * rel).toFloat()
             }
-            StudioInstrumentType.STRINGS, StudioInstrumentType.VIOLIN, StudioInstrumentType.CELLO -> {
-                val atk = (v.ageSec / 0.16).coerceIn(0.0, 1.0)
-                val rel = if (v.releasing) exp(-v.releaseSec * 3.8) else 1.0
+            StudioInstrumentType.ACOUSTIC_GUITAR, StudioInstrumentType.ELECTRIC_GUITAR_CLEAN -> {
+                val atk = (v.ageSec / 0.005).coerceIn(0.0, 1.0)
+                val dec = exp(-v.ageSec * (if (v.instrument == StudioInstrumentType.ACOUSTIC_GUITAR) 1.55 else 1.25))
+                val rel = if (v.releasing) exp(-v.releaseSec * 8.5) else 1.0
+                (atk * dec * rel).toFloat()
+            }
+            StudioInstrumentType.ELECTRIC_GUITAR_DRIVE -> {
+                val atk = (v.ageSec / 0.006).coerceIn(0.0, 1.0)
+                val dec = exp(-v.ageSec * 0.72)
+                val rel = if (v.releasing) exp(-v.releaseSec * 10.5) else 1.0
+                (atk * dec * rel).toFloat()
+            }
+            StudioInstrumentType.STRINGS, StudioInstrumentType.VIOLIN,
+            StudioInstrumentType.VIOLA, StudioInstrumentType.CELLO, StudioInstrumentType.SYNTH_PAD -> {
+                val atk = (v.ageSec / (if (v.instrument == StudioInstrumentType.SYNTH_PAD) 0.28 else 0.14)).coerceIn(0.0, 1.0)
+                val rel = if (v.releasing) exp(-v.releaseSec * 3.6) else 1.0
                 (atk * rel).toFloat()
             }
-            StudioInstrumentType.BASS -> {
-                val atk = (v.ageSec / 0.012).coerceIn(0.0, 1.0)
-                val dec = exp(-v.ageSec * 2.1)
+            StudioInstrumentType.VOCAL_BASS, StudioInstrumentType.VOCAL_TENOR,
+            StudioInstrumentType.VOCAL_ALTO, StudioInstrumentType.VOCAL_SOPRANO -> {
+                val atk = (v.ageSec / 0.09).coerceIn(0.0, 1.0)
+                val rel = if (v.releasing) exp(-v.releaseSec * 4.5) else 1.0
+                (atk * rel).toFloat()
+            }
+            StudioInstrumentType.BASS, StudioInstrumentType.SLAP_BASS, StudioInstrumentType.UPRIGHT_BASS -> {
+                val atk = (v.ageSec / 0.009).coerceIn(0.0, 1.0)
+                val decRate = when (v.instrument) {
+                    StudioInstrumentType.SLAP_BASS -> 3.6
+                    StudioInstrumentType.UPRIGHT_BASS -> 2.8
+                    else -> 2.0
+                }
+                val dec = exp(-v.ageSec * decRate)
                 val rel = if (v.releasing) exp(-v.releaseSec * 11.0) else 1.0
                 (atk * dec * rel).toFloat()
+            }
+            StudioInstrumentType.TENOR_SAX, StudioInstrumentType.TRUMPET -> {
+                val atk = (v.ageSec / 0.032).coerceIn(0.0, 1.0)
+                val rel = if (v.releasing) exp(-v.releaseSec * 9.0) else 1.0
+                (atk * rel).toFloat()
             }
             else -> {
                 val atk = (v.ageSec / 0.02).coerceIn(0.0, 1.0)
@@ -304,29 +337,76 @@ class StudioSynthEngine(private val sampleRate: Int = 44100) {
             StudioInstrumentType.DRUM_KIT -> {
                 when (v.midi) {
                     35, 36 -> { // Kick
-                        val f = 52.0 + 115.0 * exp(-v.ageSec * 28.0)
+                        val f = 50.0 + 120.0 * exp(-v.ageSec * 28.0)
                         v.phase += f * dt
-                        sin(twopi * v.phase).toFloat() * exp(-v.ageSec * 9.0).toFloat() * 1.35f
+                        sin(twopi * v.phase).toFloat() * exp(-v.ageSec * 8.8).toFloat() * 1.38f
                     }
                     38, 40 -> { // Snare
-                        v.phase += 185.0 * dt
+                        v.phase += 190.0 * dt
                         val body = sin(twopi * v.phase).toFloat() * exp(-v.ageSec * 18.0).toFloat() * 0.55f
-                        val noise = (Random.nextFloat() * 2f - 1f) * exp(-v.ageSec * 15.0).toFloat() * 0.72f
+                        val noise = (Random.nextFloat() * 2f - 1f) * exp(-v.ageSec * 14.0).toFloat() * 0.72f
                         body + noise
                     }
-                    else -> { // Hi-hat / percussion
+                    39 -> { // Clap
+                        val burst = if (v.ageSec < 0.04) 1f else 0.7f
+                        (Random.nextFloat() * 2f - 1f) * exp(-v.ageSec * 22.0).toFloat() * burst * 0.8f
+                    }
+                    41, 43, 45, 47, 48 -> { // Toms
+                        val base = 90.0 + (v.midi - 41) * 18.0
+                        v.phase += (base + 45.0 * exp(-v.ageSec * 18.0)) * dt
+                        sin(twopi * v.phase).toFloat() * exp(-v.ageSec * 10.0).toFloat()
+                    }
+                    else -> { // Hi-hat / Crash
                         val n = (Random.nextFloat() * 2f - 1f)
                         val hp = n - v.filterState
                         v.filterState = n * 0.65f + v.filterState * 0.35f
-                        hp * exp(-v.ageSec * 36.0).toFloat() * 0.62f
+                        val decay = if (v.midi == 49 || v.midi == 51) 7.5 else 36.0
+                        hp * exp(-v.ageSec * decay).toFloat() * 0.62f
                     }
                 }
             }
             StudioInstrumentType.ELECTRIC_PIANO -> {
                 v.phase += freq * dt
                 v.phase2 += freq * 2.0 * dt
-                val mod = sin(twopi * v.phase2) * (1.2 * exp(-v.ageSec * 4.2))
-                (sin(twopi * v.phase + mod) * 0.85 + sin(twopi * v.phase2) * 0.15).toFloat()
+                val mod = sin(twopi * v.phase2) * (1.25 * exp(-v.ageSec * 4.2))
+                (sin(twopi * v.phase + mod) * 0.84 + sin(twopi * v.phase2) * 0.16).toFloat()
+            }
+            StudioInstrumentType.CLAVINET -> {
+                v.phase = (v.phase + freq * dt) % 1.0
+                val bright = ((v.phase * 2.0 - 1.0) * 0.55 + sin(twopi * v.phase * 3.0) * 0.32 + sin(twopi * v.phase * 5.0) * 0.18).toFloat()
+                val cut = (0.14f + 0.55f * exp(-v.ageSec * 6.5).toFloat()).coerceIn(0.08f, 0.8f)
+                v.filterState += (bright - v.filterState) * cut
+                v.filterState * 0.95f
+            }
+            StudioInstrumentType.ACOUSTIC_GUITAR -> {
+                // Bright woody plucked string harmonics + gentle pick transient
+                v.phase = (v.phase + freq * dt) % 1.0
+                val h = sin(twopi * v.phase) * 0.52 +
+                    sin(twopi * v.phase * 2.0) * 0.28 * exp(-v.ageSec * 1.4) +
+                    sin(twopi * v.phase * 3.0) * 0.18 * exp(-v.ageSec * 2.6) +
+                    sin(twopi * v.phase * 4.0) * 0.12 * exp(-v.ageSec * 4.0) +
+                    sin(twopi * v.phase * 5.0) * 0.08 * exp(-v.ageSec * 5.5)
+                val pick = if (v.ageSec < 0.015) (Random.nextFloat() * 2f - 1f) * 0.22f * exp(-v.ageSec * 180.0).toFloat() else 0f
+                h.toFloat() * 0.95f + pick
+            }
+            StudioInstrumentType.ELECTRIC_GUITAR_CLEAN -> {
+                // Slight chorus detune + bell-like neck pickup tone
+                v.phase = (v.phase + freq * dt) % 1.0
+                v.phase2 = (v.phase2 + freq * 1.003 * dt) % 1.0
+                val sig = (sin(twopi * v.phase) * 0.48 + sin(twopi * v.phase * 2.0) * 0.24 +
+                    sin(twopi * v.phase * 3.0) * 0.12 + sin(twopi * v.phase2) * 0.28).toFloat()
+                val cut = (0.20f + 0.42f * exp(-v.ageSec * 3.5).toFloat()).coerceIn(0.12f, 0.7f)
+                v.filterState += (sig - v.filterState) * cut
+                v.filterState
+            }
+            StudioInstrumentType.ELECTRIC_GUITAR_DRIVE -> {
+                // Warm rock/metal tube overdrive via soft tanh waveshaping
+                v.phase = (v.phase + freq * dt) % 1.0
+                v.phase2 = (v.phase2 + freq * 1.498 * dt) % 1.0 // Subtle fifth power-chord body!
+                val pre = ((v.phase * 2.0 - 1.0) * 0.65 + (v.phase2 * 2.0 - 1.0) * 0.35 + sin(twopi * v.phase * 2.0) * 0.28).toFloat()
+                val driven = tanh(pre * 3.8f) * 0.72f
+                v.filterState += (driven - v.filterState) * 0.34f // Cabinet speaker roll-off
+                v.filterState
             }
             StudioInstrumentType.ORGAN -> {
                 v.phase += freq * dt
@@ -337,15 +417,79 @@ class StudioSynthEngine(private val sampleRate: Int = 44100) {
                 v.phase += freq * dt
                 val vib = sin(twopi * 5.2 * v.ageSec) * 0.004
                 val pure = sin(twopi * (v.phase + vib)).toFloat()
-                val breath = (Random.nextFloat() * 2f - 1f) * 0.05f
-                pure * 0.85f + breath
+                val breath = (Random.nextFloat() * 2f - 1f) * 0.045f
+                pure * 0.86f + breath
             }
-            StudioInstrumentType.STRINGS, StudioInstrumentType.VIOLIN, StudioInstrumentType.CELLO -> {
-                val detune = if (v.instrument == StudioInstrumentType.STRINGS) 1.006 else 1.0025
+            StudioInstrumentType.TENOR_SAX -> {
+                v.phase = (v.phase + freq * dt) % 1.0
+                val vib = sin(twopi * 5.0 * v.ageSec) * 0.005 * (v.ageSec / 0.25).coerceIn(0.0, 1.0)
+                val reed = sin(twopi * (v.phase + vib)) * 0.50 +
+                    sin(twopi * (v.phase + vib) * 2.0) * 0.30 +
+                    sin(twopi * (v.phase + vib) * 3.0) * 0.18 +
+                    sin(twopi * (v.phase + vib) * 5.0) * 0.08
+                val breath = (Random.nextFloat() * 2f - 1f) * 0.03f
+                val s = (reed.toFloat() + breath)
+                v.filterState += (s - v.filterState) * 0.28f
+                v.filterState
+            }
+            StudioInstrumentType.TRUMPET -> {
+                v.phase = (v.phase + freq * dt) % 1.0
+                val saw = (v.phase * 2.0 - 1.0).toFloat()
+                val bright = (0.14f + 0.44f * (v.ageSec / 0.06).coerceIn(0.0, 1.0).toFloat()).coerceIn(0.1f, 0.72f)
+                v.filterState += ((saw * 0.82f + sin(twopi * v.phase).toFloat() * 0.22f) - v.filterState) * bright
+                v.filterState * 0.92f
+            }
+            StudioInstrumentType.VOCAL_BASS, StudioInstrumentType.VOCAL_TENOR,
+            StudioInstrumentType.VOCAL_ALTO, StudioInstrumentType.VOCAL_SOPRANO -> {
+                // Smooth choir formant synthesis with gentle vibrato per SATB range
+                val vibRate = when (v.instrument) {
+                    StudioInstrumentType.VOCAL_BASS -> 4.2
+                    StudioInstrumentType.VOCAL_TENOR -> 5.0
+                    StudioInstrumentType.VOCAL_ALTO -> 5.3
+                    else -> 5.8
+                }
+                val vib = sin(twopi * vibRate * v.ageSec) * 0.0045 * (v.ageSec / 0.22).coerceIn(0.0, 1.0)
+                v.phase = (v.phase + freq * dt) % 1.0
+                v.phase2 = (v.phase2 + freq * 1.004 * dt) % 1.0
+                val f2 = when (v.instrument) {
+                    StudioInstrumentType.VOCAL_BASS -> 2.0
+                    StudioInstrumentType.VOCAL_TENOR -> 2.8
+                    StudioInstrumentType.VOCAL_ALTO -> 3.2
+                    else -> 3.8
+                }
+                val p1 = twopi * (v.phase + vib)
+                val p2 = twopi * (v.phase2 + vib)
+                val vox = sin(p1) * 0.46 + sin(p2) * 0.26 + sin(p1 * 2.0) * 0.20 + sin(p1 * f2) * 0.14
+                val air = (Random.nextFloat() * 2f - 1f) * 0.025f
+                val cutoff = when (v.instrument) {
+                    StudioInstrumentType.VOCAL_BASS -> 0.12f
+                    StudioInstrumentType.VOCAL_TENOR -> 0.20f
+                    StudioInstrumentType.VOCAL_ALTO -> 0.26f
+                    else -> 0.34f
+                }
+                v.filterState += ((vox.toFloat() + air) - v.filterState) * cutoff
+                v.filterState
+            }
+            StudioInstrumentType.STRINGS, StudioInstrumentType.VIOLIN,
+            StudioInstrumentType.VIOLA, StudioInstrumentType.CELLO, StudioInstrumentType.SYNTH_PAD -> {
+                val detune = when (v.instrument) {
+                    StudioInstrumentType.STRINGS, StudioInstrumentType.SYNTH_PAD -> 1.007
+                    StudioInstrumentType.VIOLIN -> 1.003
+                    else -> 1.002
+                }
+                val vib = if (v.instrument == StudioInstrumentType.VIOLIN || v.instrument == StudioInstrumentType.VIOLA) {
+                    sin(twopi * 5.4 * v.ageSec) * 0.004
+                } else 0.0
                 v.phase = (v.phase + freq * dt) % 1.0
                 v.phase2 = (v.phase2 + freq * detune * dt) % 1.0
-                val saw = ((v.phase * 2.0 - 1.0) + (v.phase2 * 2.0 - 1.0)) * 0.42
-                v.filterState += ((saw.toFloat()) - v.filterState) * (if (v.instrument == StudioInstrumentType.CELLO) 0.12f else 0.22f)
+                val saw = (((v.phase + vib) * 2.0 - 1.0) + (v.phase2 * 2.0 - 1.0)) * 0.40
+                val cut = when (v.instrument) {
+                    StudioInstrumentType.CELLO -> 0.11f
+                    StudioInstrumentType.VIOLA -> 0.16f
+                    StudioInstrumentType.SYNTH_PAD -> 0.09f
+                    else -> 0.22f
+                }
+                v.filterState += (saw.toFloat() - v.filterState) * cut
                 v.filterState
             }
             StudioInstrumentType.BASS -> {
@@ -353,6 +497,20 @@ class StudioSynthEngine(private val sampleRate: Int = 44100) {
                 val sub = sin(twopi * v.phase).toFloat() * 0.72f
                 val tri = (1f - 4f * abs(v.phase.toFloat() - 0.5f)) * 0.28f
                 sub + tri
+            }
+            StudioInstrumentType.SLAP_BASS -> {
+                v.phase = (v.phase + freq * dt) % 1.0
+                val saw = (v.phase * 2.0 - 1.0).toFloat()
+                val sub = sin(twopi * v.phase).toFloat() * 0.48f
+                val envCut = (0.12f + 0.65f * exp(-v.ageSec * 12.0).toFloat()).coerceIn(0.08f, 0.8f)
+                v.filterState += ((saw * 0.62f + sub) - v.filterState) * envCut
+                v.filterState * 1.15f
+            }
+            StudioInstrumentType.UPRIGHT_BASS -> {
+                v.phase = (v.phase + freq * dt) % 1.0
+                val body = sin(twopi * v.phase).toFloat() * 0.80f + sin(twopi * v.phase * 2.0).toFloat() * 0.20f * exp(-v.ageSec * 4.5).toFloat()
+                v.filterState += (body - v.filterState) * 0.18f
+                v.filterState * 1.1f
             }
             else -> { // SYNTH / Piano fallback for offline render
                 v.phase = (v.phase + freq * dt) % 1.0

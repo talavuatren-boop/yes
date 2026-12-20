@@ -27,6 +27,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -105,10 +113,23 @@ fun PerformanceStudioScreen(
     val curSec = (playbackState.currentBeat * 60.0 / effBpm).coerceAtLeast(0.0)
     val totSec = (totalBeats * 60.0 / effBpm).coerceAtLeast(0.0)
 
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(c.bg)
+            .focusRequester(focusRequester)
+            .focusable()
+            .onPreviewKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown && ev.key == Key.Escape && focusMode) {
+                    onToggleFocusMode(false)
+                    true
+                } else {
+                    false
+                }
+            }
     ) {
         // Primary Full-Viewport OpenGL ES 3.0 Stage
         PerformanceStudioGlView(
@@ -409,6 +430,64 @@ fun PerformanceStudioScreen(
                         )
                     }
                     FilterChip(
+                        selected = settings.showFallingNotes,
+                        onClick = { settings = settings.copy(showFallingNotes = !settings.showFallingNotes) },
+                        leadingIcon = {
+                            Icon(Icons.Outlined.GraphicEq, contentDescription = null, modifier = Modifier.size(14.dp))
+                        },
+                        label = { Text("Falling Notes", style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = c.secondaryContainer,
+                            selectedLabelColor = c.secondary,
+                            containerColor = Color.Black.copy(alpha = 0.45f),
+                            labelColor = Color.White.copy(alpha = 0.85f)
+                        ),
+                        modifier = Modifier.testTag("perf3d_toggle_falling_notes")
+                    )
+                    FilterChip(
+                        selected = settings.showKeyGlowRibbons,
+                        onClick = { settings = settings.copy(showKeyGlowRibbons = !settings.showKeyGlowRibbons) },
+                        leadingIcon = {
+                            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(14.dp))
+                        },
+                        label = { Text("Key Glow", style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = c.secondaryContainer,
+                            selectedLabelColor = c.secondary,
+                            containerColor = Color.Black.copy(alpha = 0.45f),
+                            labelColor = Color.White.copy(alpha = 0.85f)
+                        ),
+                        modifier = Modifier.testTag("perf3d_toggle_key_glow")
+                    )
+                    FilterChip(
+                        selected = settings.fallingNoteColorMode == FallingNoteColorMode.PITCH_RAINBOW,
+                        onClick = {
+                            val next = if (settings.fallingNoteColorMode == FallingNoteColorMode.HAND_SPLIT) {
+                                FallingNoteColorMode.PITCH_RAINBOW
+                            } else {
+                                FallingNoteColorMode.HAND_SPLIT
+                            }
+                            settings = settings.copy(fallingNoteColorMode = next)
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Outlined.Palette, contentDescription = null, modifier = Modifier.size(14.dp))
+                        },
+                        label = {
+                            Text(
+                                "Color: ${settings.fallingNoteColorMode.label}",
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = c.primaryContainer,
+                            selectedLabelColor = c.primary,
+                            containerColor = Color.Black.copy(alpha = 0.45f),
+                            labelColor = Color.White.copy(alpha = 0.85f)
+                        ),
+                        modifier = Modifier.testTag("perf3d_toggle_note_colors")
+                    )
+                    FilterChip(
                         selected = settings.autoCameraEnabled,
                         onClick = { settings = settings.copy(autoCameraEnabled = !settings.autoCameraEnabled) },
                         leadingIcon = {
@@ -643,6 +722,14 @@ fun PerformanceStudioScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = c.textMuted
                             )
+                            Text("Verified External GLB Sources (Not Bundled)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            ProceduralRigAssetProvider.verifiedExternalSources.forEach { entry ->
+                                Text(
+                                    text = "• ${entry.category}: ${entry.source} (${entry.license}, ${entry.formatNote})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = c.textMuted
+                                )
+                            }
                         }
                     }
 
@@ -708,7 +795,10 @@ fun PerformanceStudioScreen(
                     }
 
                     Studio3dPanelTab.STAGE -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(
+                            modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             Text("Environment Preset", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 PerformanceEnvironmentPreset.entries.forEach { env ->
@@ -731,6 +821,75 @@ fun PerformanceStudioScreen(
                                 onValueChange = { settings = settings.copy(backgroundBrightness = it) },
                                 valueRange = 0.4f..1.4f
                             )
+                            Text("Note Ribbons & Key Glow", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Falling MIDI Note Bars", style = MaterialTheme.typography.labelMedium)
+                                Switch(
+                                    checked = settings.showFallingNotes,
+                                    onCheckedChange = { settings = settings.copy(showFallingNotes = it) }
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Pressed Key Color Ribbons", style = MaterialTheme.typography.labelMedium)
+                                Switch(
+                                    checked = settings.showKeyGlowRibbons,
+                                    onCheckedChange = { settings = settings.copy(showKeyGlowRibbons = it) }
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FallingNoteColorMode.entries.forEach { mode ->
+                                    FilterChip(
+                                        selected = settings.fallingNoteColorMode == mode,
+                                        onClick = { settings = settings.copy(fallingNoteColorMode = mode) },
+                                        label = { Text("By ${mode.label}") }
+                                    )
+                                }
+                            }
+                            Text("Audience (Lightweight Seated)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Show Audience", style = MaterialTheme.typography.labelMedium)
+                                Switch(
+                                    checked = settings.showAudience,
+                                    onCheckedChange = { settings = settings.copy(showAudience = it) }
+                                )
+                            }
+                            if (settings.showAudience) {
+                                Text("Audience Density (${(settings.audienceDensity * 100).roundToInt()}%)", style = MaterialTheme.typography.labelSmall)
+                                Slider(
+                                    value = settings.audienceDensity,
+                                    onValueChange = { settings = settings.copy(audienceDensity = it) },
+                                    valueRange = 0f..1f
+                                )
+                                Text("Audience Visibility (${(settings.audienceVisibility * 100).roundToInt()}%)", style = MaterialTheme.typography.labelSmall)
+                                Slider(
+                                    value = settings.audienceVisibility,
+                                    onValueChange = { settings = settings.copy(audienceVisibility = it) },
+                                    valueRange = 0.2f..1f
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Gentle Post-Performance Applause", style = MaterialTheme.typography.labelMedium)
+                                    Switch(
+                                        checked = settings.audienceApplauseEnabled,
+                                        onCheckedChange = { settings = settings.copy(audienceApplauseEnabled = it) }
+                                    )
+                                }
+                            }
                             Text("Rendering Quality", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 RenderQualityTier.entries.forEach { tier ->

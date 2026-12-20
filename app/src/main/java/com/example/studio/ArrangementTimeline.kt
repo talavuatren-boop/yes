@@ -199,6 +199,40 @@ fun ArrangementTimeline(
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
         ) {
+            if (project.tracks.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 48.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.MusicNote,
+                            contentDescription = null,
+                            tint = c.textMuted,
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Text(
+                            text = "No Tracks Yet",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = c.textPrimary
+                        )
+                        Text(
+                            text = "Tap + Track to add guitar, piano, violin, bass, vocals, or drums.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = c.textSecondary
+                        )
+                        StudioPrimaryButton(
+                            text = "+ Add First Track",
+                            onClick = { showAddTrackDialog = true },
+                            modifier = Modifier.testTag("studio_empty_add_track")
+                        )
+                    }
+                }
+            }
             project.tracks.forEach { track ->
                 val isSelectedTrack = track.id == selectedTrackId
                 val trackCol = Color(track.colorArgb)
@@ -408,10 +442,8 @@ fun ArrangementTimeline(
                             ) {}
                         }
                     }
-                    if (project.tracks.size > 1) {
-                        TextButton(onClick = { onDeleteTrack(target.id); renameTarget = null }) {
-                            Text("Delete Track", color = c.error)
-                        }
+                    TextButton(onClick = { onDeleteTrack(target.id); renameTarget = null }) {
+                        Text("Delete Track", color = c.error)
                     }
                 }
             },

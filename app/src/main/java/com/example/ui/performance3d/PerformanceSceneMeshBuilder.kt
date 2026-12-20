@@ -265,4 +265,361 @@ internal object PerformanceSceneMeshBuilder {
         }
         return SimpleMeshData(verts.toFloatArray(), idxs.toShortArray())
     }
+
+    /**
+     * Anatomically sculpted human head mesh (rounded cranium, brow ridge, nose bridge,
+     * defined cheekbones, tapered jawline & chin) with strictly outward CCW winding.
+     * Local forward faces -Z (toward the piano keyboard!).
+     */
+    fun buildSculptedHead(stacks: Int = 24, slices: Int = 32): SimpleMeshData {
+        val rawPts = Array(stacks + 1) { FloatArray((slices + 1) * 3) }
+        for (st in 0..stacks) {
+            val phi = (st.toFloat() / stacks) * PI.toFloat()
+            val y0 = cos(phi)
+            val r0 = sin(phi)
+            for (sl in 0..slices) {
+                val theta = (sl.toFloat() / slices) * 2f * PI.toFloat()
+                val dirX = r0 * cos(theta)
+                val dirZ = r0 * sin(theta) // -1 = face front toward piano (-Z)
+
+                // Base oval proportions (height > depth > width)
+                var x = dirX * 0.88f
+                var y = y0 * 1.12f
+                var z = dirZ * 0.96f
+
+                // Taper lower jaw & chin gracefully
+                if (y0 < -0.1f) {
+                    val jawT = ((-y0 - 0.1f) / 0.9f).coerceIn(0f, 1f)
+                    val frontness = (-dirZ).coerceIn(0f, 1f)
+                    x *= (1f - jawT * 0.34f)
+                    z -= frontness * jawT * 0.10f * (1f - jawT * 0.4f)
+                    if (dirZ > 0f) z *= (1f - jawT * 0.25f)
+                }
+                // Subtle cranium widening at back/top
+                if (y0 > 0.15f) {
+                    val topT = ((y0 - 0.15f) / 0.85f).coerceIn(0f, 1f)
+                    z += dirZ.coerceAtLeast(0f) * topT * 0.08f
+                }
+                // Brow ridge & subtle eye socket concavity facing -Z
+                val faceMask = (-dirZ).coerceIn(0f, 1f)
+                if (faceMask > 0.45f) {
+                    val fx = kotlin.math.abs(dirX)
+                    if (y0 in 0.10f..0.28f && fx < 0.55f) {
+                        z -= 0.055f * faceMask * (1f - fx / 0.65f)
+                    }
+                    if (y0 in -0.05f..0.12f && fx in 0.14f..0.42f) {
+                        val sock = sin(((fx - 0.14f) / 0.28f) * PI.toFloat())
+                        z += 0.045f * faceMask * sock
+                    }
+                    // Nose bridge & tip
+                    if (fx < 0.16f && y0 in -0.24f..0.16f) {
+                        val nx = cos((fx / 0.16f) * PI.toFloat() * 0.5f)
+                        val ny = sin(((y0 + 0.24f) / 0.40f) * PI.toFloat())
+                        z -= (0.14f * (1f - (y0 + 0.24f) / 0.55f).coerceAtLeast(0.35f)) * nx * ny
+                    }
+                    // Subtle cheekbones
+                    if (y0 in -0.24f..0.0f && fx in 0.28f..0.62f) {
+                        val ch = sin(((fx - 0.28f) / 0.34f) * PI.toFloat())
+                        x += kotlin.math.sign(dirX) * 0.03f * ch * faceMask
+                        z -= 0.04f * ch * faceMask
+                    }
+                    // Soft lips fullness
+                    if (y0 in -0.52f..-0.34f && fx < 0.28f) {
+                        val lx = cos((fx / 0.28f) * PI.toFloat() * 0.5f)
+                        val ly = sin(((y0 + 0.52f) / 0.18f) * PI.toFloat())
+                        z -= 0.042f * lx * ly
+                    }
+                }
+                rawPts[st][sl * 3] = x
+                rawPts[st][sl * 3 + 1] = y
+                rawPts[st][sl * 3 + 2] = z
+            }
+        }
+        return buildLatheGridWithNormals(rawPts, stacks, slices)
+    }
+
+    /**
+     * Sculpted human torso mesh (pelvis/hips -> tapered waist -> broad chest -> sloping shoulders)
+     * with strictly outward CCW winding. Local Y goes from -0.5 (pelvis) to +0.5 (collar).
+     */
+    fun buildTailoredTorso(stacks: Int = 20, slices: Int = 28): SimpleMeshData {
+        val rawPts = Array(stacks + 1) { FloatArray((slices + 1) * 3) }
+        for (st in 0..stacks) {
+            val t = st.toFloat() / stacks // 0 = top (collar), 1 = bottom (hip hem)
+            val y = 0.5f - t
+            // Natural anatomical V-taper + subtle waist cinch + gently flared coat hem
+            val width = when {
+                t < 0.14f -> 0.34f + (t / 0.14f) * 0.66f
+                t < 0.58f -> 1.00f - ((t - 0.14f) / 0.44f) * 0.24f
+                t < 0.78f -> 0.76f + ((t - 0.58f) / 0.20f) * 0.12f
+                else -> 0.88f + ((t - 0.78f) / 0.22f) * 0.10f
+            }
+            val depth = when {
+                t < 0.14f -> 0.30f + (t / 0.14f) * 0.26f
+                t < 0.52f -> 0.56f - ((t - 0.14f) / 0.38f) * 0.08f
+                else -> 0.48f + ((t - 0.52f) / 0.48f) * 0.08f
+            }
+            for (sl in 0..slices) {
+                val theta = (sl.toFloat() / slices) * 2f * PI.toFloat()
+                val c = cos(theta)
+                val s = sin(theta)
+                // Slightly fuller chest on -Z (front) and flatter shoulder blades on +Z
+                val chestBoost = if (s < 0f && t in 0.16f..0.48f) 1.08f else 1.0f
+                rawPts[st][sl * 3] = c * width
+                rawPts[st][sl * 3 + 1] = y
+                rawPts[st][sl * 3 + 2] = s * depth * chestBoost
+            }
+        }
+        return buildLatheGridWithNormals(rawPts, stacks, slices, capTop = true, capBottom = true)
+    }
+
+    /**
+     * Sculpted human limb segment (wide top tapering through muscle belly to slim joint)
+     * with strictly outward CCW winding. Local Y goes from -0.5 to +0.5.
+     */
+    fun buildSculptedLimb(topScale: Float, midScale: Float, botScale: Float, stacks: Int = 14, slices: Int = 20): SimpleMeshData {
+        val rawPts = Array(stacks + 1) { FloatArray((slices + 1) * 3) }
+        for (st in 0..stacks) {
+            val t = st.toFloat() / stacks // 0 = top, 1 = bottom
+            val y = 0.5f - t
+            val r = if (t < 0.4f) {
+                val u = t / 0.4f
+                topScale + (midScale - topScale) * sin(u * PI.toFloat() * 0.5f)
+            } else {
+                val u = (t - 0.4f) / 0.6f
+                midScale + (botScale - midScale) * (u * u * (3f - 2f * u))
+            }
+            for (sl in 0..slices) {
+                val theta = (sl.toFloat() / slices) * 2f * PI.toFloat()
+                rawPts[st][sl * 3] = cos(theta) * r
+                rawPts[st][sl * 3 + 1] = y
+                rawPts[st][sl * 3 + 2] = sin(theta) * r
+            }
+        }
+        return buildLatheGridWithNormals(rawPts, stacks, slices, capTop = true, capBottom = true)
+    }
+
+    /**
+     * Builds a sleek concert dress shoe (rounded toe box toward -Z, raised instep, flat sole).
+     */
+    fun buildDressShoe(stacks: Int = 14, slices: Int = 20): SimpleMeshData {
+        val rawPts = Array(stacks + 1) { FloatArray((slices + 1) * 3) }
+        for (st in 0..stacks) {
+            val t = st.toFloat() / stacks // 0 = toe (-Z), 1 = heel (+Z)
+            val z = -0.52f + t * 1.04f
+            val width = when {
+                t < 0.25f -> 0.14f + sin((t / 0.25f) * PI.toFloat() * 0.5f) * 0.28f
+                t < 0.62f -> 0.42f - ((t - 0.25f) / 0.37f) * 0.08f
+                else -> 0.34f * (1f - ((t - 0.62f) / 0.38f).let { it * it } * 0.62f)
+            }.coerceAtLeast(0.06f)
+            val topH = when {
+                t < 0.28f -> 0.10f + (t / 0.28f) * 0.14f
+                t < 0.62f -> 0.24f + ((t - 0.28f) / 0.34f) * 0.24f
+                else -> 0.48f * (1f - ((t - 0.62f) / 0.38f).let { it * it } * 0.35f)
+            }.coerceAtLeast(0.08f)
+            for (sl in 0..slices) {
+                val theta = (sl.toFloat() / slices) * 2f * PI.toFloat()
+                val c = cos(theta)
+                val s = sin(theta)
+                val y = if (s > 0f) s * topH else s * 0.06f
+                rawPts[st][sl * 3] = c * width
+                rawPts[st][sl * 3 + 1] = y
+                rawPts[st][sl * 3 + 2] = z
+            }
+        }
+        // Orient seam winding outward along +Z axis
+        val verts = ArrayList<Float>((stacks + 1) * (slices + 1) * 6)
+        val idxs = ArrayList<Short>(stacks * slices * 6)
+        for (st in 0..stacks) {
+            for (sl in 0..slices) {
+                val px = rawPts[st][sl * 3]
+                val py = rawPts[st][sl * 3 + 1]
+                val pz = rawPts[st][sl * 3 + 2]
+                val len = sqrt(px * px + py * py + (pz * 0.35f) * (pz * 0.35f)).coerceAtLeast(1e-5f)
+                verts.add(px); verts.add(py); verts.add(pz)
+                verts.add(px / len); verts.add(py / len); verts.add((pz * 0.35f) / len)
+            }
+        }
+        val stride = slices + 1
+        // (a+1 - a) x (b - a) = (-sin, cos, 0) x (0, 0, +1) = (cos, sin, 0) OUTWARD.
+        for (st in 0 until stacks) {
+            for (sl in 0 until slices) {
+                val a = st * stride + sl
+                val b = a + stride
+                idxs.add(a.toShort()); idxs.add((a + 1).toShort()); idxs.add(b.toShort())
+                idxs.add((a + 1).toShort()); idxs.add((b + 1).toShort()); idxs.add(b.toShort())
+            }
+        }
+        // Toe cap (-Z normal) & heel cap (+Z normal) so shoe is watertight and outward CCW
+        val toeCenter = verts.size / 6
+        verts.add(0f); verts.add(0.02f); verts.add(-0.54f); verts.add(0f); verts.add(0f); verts.add(-1f)
+        for (sl in 0 until slices) {
+            idxs.add(toeCenter.toShort()); idxs.add((sl + 1).toShort()); idxs.add(sl.toShort())
+        }
+        val heelCenter = verts.size / 6
+        verts.add(0f); verts.add(0.06f); verts.add(0.54f); verts.add(0f); verts.add(0f); verts.add(1f)
+        val heelRow = stacks * stride
+        for (sl in 0 until slices) {
+            idxs.add(heelCenter.toShort()); idxs.add((heelRow + sl).toShort()); idxs.add((heelRow + sl + 1).toShort())
+        }
+        return SimpleMeshData(verts.toFloatArray(), idxs.toShortArray())
+    }
+
+    /**
+     * Raised curved grand piano rim wall (hollow perimeter shell following grandPianoOutline)
+     * so the spruce soundboard, cast-iron harp, and cross-strung strings sit *inside* a deep curved case!
+     */
+    fun buildHollowRimWall(outline: List<Pair<Float, Float>>, thickness: Float, yBottom: Float, yTop: Float): SimpleMeshData {
+        val n = outline.size
+        val cx = -0.65f
+        val cz = -2.05f
+        val inner = outline.map { (x, z) ->
+            val dx = cx - x
+            val dz = cz - z
+            val len = sqrt(dx * dx + dz * dz).coerceAtLeast(1e-5f)
+            (x + (dx / len) * thickness) to (z + (dz / len) * thickness)
+        }
+        val verts = ArrayList<Float>(n * 16 * 6)
+        val idxs = ArrayList<Short>(n * 24)
+        for (i in 0 until n) {
+            val next = (i + 1) % n
+            val o0 = outline[i]; val o1 = outline[next]
+            val i0 = inner[i]; val i1 = inner[next]
+            val dx = o1.first - o0.first
+            val dz = o1.second - o0.second
+            val len = sqrt(dx * dx + dz * dz).coerceAtLeast(1e-5f)
+            val nx = dz / len
+            val nz = -dx / len
+
+            // Outer wall (+normal)
+            var base = verts.size / 6
+            verts.add(o0.first); verts.add(yBottom); verts.add(o0.second); verts.add(nx); verts.add(0f); verts.add(nz)
+            verts.add(o1.first); verts.add(yBottom); verts.add(o1.second); verts.add(nx); verts.add(0f); verts.add(nz)
+            verts.add(o1.first); verts.add(yTop); verts.add(o1.second); verts.add(nx); verts.add(0f); verts.add(nz)
+            verts.add(o0.first); verts.add(yTop); verts.add(o0.second); verts.add(nx); verts.add(0f); verts.add(nz)
+            idxs.add(base.toShort()); idxs.add((base + 2).toShort()); idxs.add((base + 1).toShort())
+            idxs.add(base.toShort()); idxs.add((base + 3).toShort()); idxs.add((base + 2).toShort())
+
+            // Inner wall (-normal facing inward into soundboard cavity)
+            base = verts.size / 6
+            verts.add(i0.first); verts.add(yBottom); verts.add(i0.second); verts.add(-nx); verts.add(0f); verts.add(-nz)
+            verts.add(i1.first); verts.add(yBottom); verts.add(i1.second); verts.add(-nx); verts.add(0f); verts.add(-nz)
+            verts.add(i1.first); verts.add(yTop); verts.add(i1.second); verts.add(-nx); verts.add(0f); verts.add(-nz)
+            verts.add(i0.first); verts.add(yTop); verts.add(i0.second); verts.add(-nx); verts.add(0f); verts.add(-nz)
+            idxs.add(base.toShort()); idxs.add((base + 1).toShort()); idxs.add((base + 2).toShort())
+            idxs.add(base.toShort()); idxs.add((base + 2).toShort()); idxs.add((base + 3).toShort())
+
+            // Top rim bevel ledge (+Y normal)
+            base = verts.size / 6
+            verts.add(o0.first); verts.add(yTop); verts.add(o0.second); verts.add(0f); verts.add(1f); verts.add(0f)
+            verts.add(o1.first); verts.add(yTop); verts.add(o1.second); verts.add(0f); verts.add(1f); verts.add(0f)
+            verts.add(i1.first); verts.add(yTop); verts.add(i1.second); verts.add(0f); verts.add(1f); verts.add(0f)
+            verts.add(i0.first); verts.add(yTop); verts.add(i0.second); verts.add(0f); verts.add(1f); verts.add(0f)
+            idxs.add(base.toShort()); idxs.add((base + 2).toShort()); idxs.add((base + 1).toShort())
+            idxs.add(base.toShort()); idxs.add((base + 3).toShort()); idxs.add((base + 2).toShort())
+        }
+        return SimpleMeshData(verts.toFloatArray(), idxs.toShortArray())
+    }
+
+    /**
+     * Converts a stacks x slices surface grid (st top->bottom, sl advancing CW in XZ from +Y)
+     * into a strictly outward CCW mesh with averaged smooth normals.
+     */
+    private fun buildLatheGridWithNormals(
+        pts: Array<FloatArray>,
+        stacks: Int,
+        slices: Int,
+        capTop: Boolean = false,
+        capBottom: Boolean = false
+    ): SimpleMeshData {
+        val stride = slices + 1
+        val vCount = (stacks + 1) * stride
+        val norms = FloatArray(vCount * 3)
+
+        fun addFaceNorm(ia: Int, ib: Int, ic: Int) {
+            val ax = pts[ia / stride][(ia % stride) * 3]
+            val ay = pts[ia / stride][(ia % stride) * 3 + 1]
+            val az = pts[ia / stride][(ia % stride) * 3 + 2]
+            val bx = pts[ib / stride][(ib % stride) * 3]
+            val by = pts[ib / stride][(ib % stride) * 3 + 1]
+            val bz = pts[ib / stride][(ib % stride) * 3 + 2]
+            val cx = pts[ic / stride][(ic % stride) * 3]
+            val cy = pts[ic / stride][(ic % stride) * 3 + 1]
+            val cz = pts[ic / stride][(ic % stride) * 3 + 2]
+            val ux = bx - ax; val uy = by - ay; val uz = bz - az
+            val vx = cx - ax; val vy = cy - ay; val vz = cz - az
+            val nx = uy * vz - uz * vy
+            val ny = uz * vx - ux * vz
+            val nz = ux * vy - uy * vx
+            norms[ia * 3] += nx; norms[ia * 3 + 1] += ny; norms[ia * 3 + 2] += nz
+            norms[ib * 3] += nx; norms[ib * 3 + 1] += ny; norms[ib * 3 + 2] += nz
+            norms[ic * 3] += nx; norms[ic * 3 + 1] += ny; norms[ic * 3 + 2] += nz
+        }
+
+        val idxs = ArrayList<Short>(stacks * slices * 6 + (if (capTop) slices * 3 else 0) + (if (capBottom) slices * 3 else 0))
+        for (st in 0 until stacks) {
+            for (sl in 0 until slices) {
+                val a = st * stride + sl
+                val b = a + stride
+                // Outward CCW matching buildSphere: (a, a+1, b) & (a+1, b+1, b)
+                idxs.add(a.toShort()); idxs.add((a + 1).toShort()); idxs.add(b.toShort())
+                addFaceNorm(a, a + 1, b)
+                idxs.add((a + 1).toShort()); idxs.add((b + 1).toShort()); idxs.add(b.toShort())
+                addFaceNorm(a + 1, b + 1, b)
+            }
+        }
+        // Weld seam normals (sl=0 and sl=slices)
+        for (st in 0..stacks) {
+            val i0 = (st * stride) * 3
+            val i1 = (st * stride + slices) * 3
+            val sx = norms[i0] + norms[i1]
+            val sy = norms[i0 + 1] + norms[i1 + 1]
+            val sz = norms[i0 + 2] + norms[i1 + 2]
+            norms[i0] = sx; norms[i0 + 1] = sy; norms[i0 + 2] = sz
+            norms[i1] = sx; norms[i1 + 1] = sy; norms[i1 + 2] = sz
+        }
+
+        val verts = ArrayList<Float>((vCount + slices * 2 + 4) * 6)
+        for (st in 0..stacks) {
+            for (sl in 0..slices) {
+                val id = st * stride + sl
+                val px = pts[st][sl * 3]; val py = pts[st][sl * 3 + 1]; val pz = pts[st][sl * 3 + 2]
+                var nx = norms[id * 3]; var ny = norms[id * 3 + 1]; var nz = norms[id * 3 + 2]
+                val len = sqrt(nx * nx + ny * ny + nz * nz)
+                if (len < 1e-5f) {
+                    val pl = sqrt(px * px + py * py + pz * pz).coerceAtLeast(1e-5f)
+                    nx = px / pl; ny = py / pl; nz = pz / pl
+                } else {
+                    nx /= len; ny /= len; nz /= len
+                }
+                verts.add(px); verts.add(py); verts.add(pz)
+                verts.add(nx); verts.add(ny); verts.add(nz)
+            }
+        }
+        if (capTop) {
+            val center = verts.size / 6
+            verts.add(0f); verts.add(pts[0][1]); verts.add(0f); verts.add(0f); verts.add(1f); verts.add(0f)
+            val ringStart = verts.size / 6
+            for (sl in 0..slices) {
+                verts.add(pts[0][sl * 3]); verts.add(pts[0][sl * 3 + 1]); verts.add(pts[0][sl * 3 + 2])
+                verts.add(0f); verts.add(1f); verts.add(0f)
+            }
+            for (sl in 0 until slices) {
+                idxs.add(center.toShort()); idxs.add((ringStart + sl + 1).toShort()); idxs.add((ringStart + sl).toShort())
+            }
+        }
+        if (capBottom) {
+            val center = verts.size / 6
+            verts.add(0f); verts.add(pts[stacks][1]); verts.add(0f); verts.add(0f); verts.add(-1f); verts.add(0f)
+            val ringStart = verts.size / 6
+            for (sl in 0..slices) {
+                verts.add(pts[stacks][sl * 3]); verts.add(pts[stacks][sl * 3 + 1]); verts.add(pts[stacks][sl * 3 + 2])
+                verts.add(0f); verts.add(-1f); verts.add(0f)
+            }
+            for (sl in 0 until slices) {
+                idxs.add(center.toShort()); idxs.add((ringStart + sl).toShort()); idxs.add((ringStart + sl + 1).toShort())
+            }
+        }
+        return SimpleMeshData(verts.toFloatArray(), idxs.toShortArray())
+    }
 }

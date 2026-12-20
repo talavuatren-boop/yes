@@ -49,7 +49,7 @@ enum class PerformanceEnvironmentPreset(
     val rimLightColor: FloatArray
 ) {
     DARK_STUDIO(
-        displayName = "Dark Studio",
+        displayName = "Luxury Studio",
         skyTop = floatArrayOf(0.05f, 0.04f, 0.08f),
         skyBottom = floatArrayOf(0.09f, 0.07f, 0.13f),
         floorColor = floatArrayOf(0.08f, 0.07f, 0.10f),
@@ -60,7 +60,7 @@ enum class PerformanceEnvironmentPreset(
         rimLightColor = floatArrayOf(0.86f, 0.72f, 0.46f)
     ),
     LUXURY_ROOM(
-        displayName = "Luxury Room",
+        displayName = "Private Room",
         skyTop = floatArrayOf(0.11f, 0.08f, 0.10f),
         skyBottom = floatArrayOf(0.18f, 0.13f, 0.14f),
         floorColor = floatArrayOf(0.16f, 0.11f, 0.08f),
@@ -204,6 +204,44 @@ enum class RenderQualityTier(
     ULTRA("Ultra", 1.0f, true, 1)
 }
 
+/**
+ * Color palette mode for 3D falling note bars, pressed keys, and rising key glow ribbons.
+ */
+enum class FallingNoteColorMode(val label: String) {
+    HAND_SPLIT("Hands"),
+    PITCH_RAINBOW("Notes")
+}
+
+internal object NoteRibbonColors {
+    // 12 pitch classes (C..B) vibrant concert-friendly RGB hues
+    private val PITCH_RGB = arrayOf(
+        floatArrayOf(1.00f, 0.36f, 0.42f), // C  Coral
+        floatArrayOf(1.00f, 0.52f, 0.24f), // C# Tangerine
+        floatArrayOf(1.00f, 0.72f, 0.24f), // D  Amber
+        floatArrayOf(0.95f, 0.90f, 0.28f), // D# Gold
+        floatArrayOf(0.56f, 0.92f, 0.36f), // E  Lime
+        floatArrayOf(0.24f, 0.88f, 0.58f), // F  Emerald
+        floatArrayOf(0.20f, 0.84f, 0.84f), // F# Teal
+        floatArrayOf(0.30f, 0.70f, 1.00f), // G  Sky
+        floatArrayOf(0.46f, 0.52f, 1.00f), // G# Indigo
+        floatArrayOf(0.68f, 0.42f, 1.00f), // A  Violet
+        floatArrayOf(0.88f, 0.40f, 0.92f), // A# Orchid
+        floatArrayOf(1.00f, 0.40f, 0.68f)  // B  Rose
+    )
+
+    fun colorFor(midi: Int, isRightHand: Boolean, mode: FallingNoteColorMode): FloatArray {
+        return if (mode == FallingNoteColorMode.PITCH_RAINBOW) {
+            PITCH_RGB[((midi % 12) + 12) % 12]
+        } else {
+            if (isRightHand) {
+                floatArrayOf(1.00f, 0.78f, 0.30f) // Right hand: Champagne Gold
+            } else {
+                floatArrayOf(0.44f, 0.66f, 1.00f) // Left hand: Luminous Sapphire
+            }
+        }
+    }
+}
+
 data class PerformanceSettings(
     val instrument: PianoInstrumentType = PianoInstrumentType.GRAND_PIANO,
     val finish: PianoFinish = PianoFinish.GLOSSY_EBONY,
@@ -218,7 +256,21 @@ data class PerformanceSettings(
     val animationIntensity: Float = 1.0f,
     val bodyMovementIntensity: Float = 0.75f,
     val qualityTier: RenderQualityTier = RenderQualityTier.HIGH,
-    val showFingerNumbers: Boolean = false
+    val showFingerNumbers: Boolean = false,
+    val showFallingNotes: Boolean = true,
+    val showKeyGlowRibbons: Boolean = true,
+    val fallingNoteColorMode: FallingNoteColorMode = FallingNoteColorMode.HAND_SPLIT,
+    val showAudience: Boolean = true,
+    val audienceDensity: Float = 0.65f,
+    val audienceVisibility: Float = 0.85f,
+    val audienceApplauseEnabled: Boolean = true
+)
+
+data class ExternalAssetAuditEntry(
+    val category: String,
+    val source: String,
+    val license: String,
+    val formatNote: String
 )
 
 /**
@@ -235,5 +287,14 @@ object ProceduralRigAssetProvider : PerformanceAssetProvider {
     override val providerName: String = "Procedural Articulated 3D Rig"
     override val isPhotorealisticExternalAsset: Boolean = false
     override val description: String =
-        "Real-time OpenGL ES 3.0 articulated pianist & piano geometry with 10-finger IK. GLB/glTF slot ready for external scanned assets."
+        "Real-time OpenGL ES 3.0 articulated pianist, 88-key pianos, hall & lightweight audience with 10-finger IK. External GLB/glTF loading requires adding a Filament/glTF runtime."
+
+    val verifiedExternalSources: List<ExternalAssetAuditEntry> = listOf(
+        ExternalAssetAuditEntry("Human Base", "vinish.dev/free-3d-models/base-bodies", "CC BY 4.0 (Credit req.)", "GLB; commercial OK"),
+        ExternalAssetAuditEntry("Character Rig", "marrowrig.com/characters/", "Free auto-rigger", "Rigged GLB export"),
+        ExternalAssetAuditEntry("Grand Piano", "tevy.dev/models/grand-piano", "CC0 1.0 Public Domain", "~30k tris / 1.3 MB GLB"),
+        ExternalAssetAuditEntry("Upright Piano", "mint.gg/free-3d-models/upright-piano", "CC0 Public Domain", "GLB/FBX/OBJ"),
+        ExternalAssetAuditEntry("Concert Hall", "mint.gg/free-3d-models/auditorium-hall-interior", "CC0 Public Domain", "~18.6k tris / 1.6 MB GLB"),
+        ExternalAssetAuditEntry("Music Room", "grab3d.com/models/music/music-room/", "CC0 Public Domain", "GLB/FBX/OBJ")
+    )
 }

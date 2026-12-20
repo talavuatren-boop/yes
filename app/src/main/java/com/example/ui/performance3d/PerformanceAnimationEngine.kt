@@ -44,15 +44,26 @@ data class BodyKinematicsState(
     val torsoLeanZ: Float
 )
 
+data class FallingNoteVisual(
+    val midi: Int,
+    val hand: Hand,
+    val beatsUntilHit: Float,
+    val durationBeats: Float,
+    val velocity: Int
+)
+
 data class PerformanceFrameState(
     val instrument: PianoInstrumentType,
     val keys: List<KeyRect>,
     val keyPressDepths: FloatArray, // indexed by midi 0..127
     val activeMidiHands: Map<Int, Hand>,
+    val fallingNotes: List<FallingNoteVisual>,
     val leftSkeleton: Hand3DSkeleton,
     val rightSkeleton: Hand3DSkeleton,
     val body: BodyKinematicsState,
-    val currentBeat: Double
+    val currentBeat: Double,
+    val audiencePhase: Float = 0f,
+    val applauseIntensity: Float = 0f
 )
 
 /**
@@ -74,6 +85,8 @@ class PerformanceAnimationEngine {
     private var torsoLeanXSmooth = 0f
     private var headYawSmooth = 0f
     private var breathPhase = 0f
+    private var audiencePhase = 0f
+    private var applauseSmooth = 0f
     private var cachedScoreId: String? = null
     private var cachedEvents: List<PlaybackNoteEvent> = emptyList()
     private var cachedFingers: Map<String, Int> = emptyMap()
@@ -105,9 +118,12 @@ class PerformanceAnimationEngine {
         val leftPressedByFinger = HashMap<Int, Int>(5)
         val rightPressedByFinger = HashMap<Int, Int>(5)
         val activeByMidi = BooleanArray(128)
+        val lookaheadBeats = 6.0
+        val fallingNotes = ArrayList<FallingNoteVisual>(48)
 
         for (ev in cachedEvents) {
-            if (currentBeat >= ev.startBeatGlobal && currentBeat < (ev.startBeatGlobal + ev.durationBeats)) {
+            val noteEnd = ev.startBeatGlobal + ev.durationBeats
+            if (currentBeat >= ev.startBeatGlobal && currentBeat < noteEnd) {
                 val soundedMidi = (ev.midiNumber + transposeTotal).coerceIn(21, 108)
                 activeByMidi[soundedMidi] = true
                 activeMidiHands[soundedMidi] = ev.hand
@@ -117,6 +133,18 @@ class PerformanceAnimationEngine {
                 } else {
                     rightPressedByFinger.putIfAbsent(finger, soundedMidi)
                 }
+            }
+            if (noteEnd > currentBeat && ev.startBeatGlobal <= currentBeat + lookaheadBeats) {
+                val soundedMidi = (ev.midiNumber + transposeTotal).coerceIn(21, 108)
+                fallingNotes.add(
+                    FallingNoteVisual(
+                        midi = soundedMidi,
+                        hand = ev.hand,
+                        beatsUntilHit = (ev.startBeatGlobal - currentBeat).toFloat(),
+                        durationBeats = ev.durationBeats.toFloat().coerceAtLeast(0.12f),
+                        velocity = ev.velocity.coerceIn(20, 127)
+                    )
+                )
             }
         }
         // Include live manual key presses (touch / USB MIDI)
@@ -181,6 +209,11 @@ class PerformanceAnimationEngine {
         if (playbackState.isPlaying) {
             breathPhase = (breathPhase + dt * 1.9f) % (2f * PI.toFloat())
         }
+        audiencePhase = (audiencePhase + dt * 1.15f) % (2f * PI.toFloat())
+        val totalBeats = playbackState.totalBeats.coerceAtLeast(0.0)
+        val atPerformanceEnd = totalBeats > 2.0 && currentBeat >= totalBeats - 0.18 && !playbackState.isPlaying
+        val applauseTarget = if (settings.audienceApplauseEnabled && atPerformanceEnd) 1f else 0f
+        applauseSmooth += (applauseTarget - applauseSmooth) * (dt * 3.5f).coerceIn(0f, 1f)
         val phraseSway = if (playbackState.isPlaying) sin(breathPhase * 0.65f) * 0.032f * bodyScale else 0f
         val breathLift = sin(breathPhase) * 0.012f * bodyScale
         val leanForwardZ = (0.14f + (if (playbackState.isPlaying) 0.04f else 0f)) * bodyScale.coerceAtLeast(0.3f)
@@ -228,6 +261,7 @@ class PerformanceAnimationEngine {
             keys = fullKeys,
             keyPressDepths = keyDepths.copyOf(),
             activeMidiHands = activeMidiHands,
+            fallingNotes = fallingNotes,
             leftSkeleton = leftSkel,
             rightSkeleton = rightSkel,
             body = BodyKinematicsState(
@@ -255,7 +289,9 @@ class PerformanceAnimationEngine {
                 torsoLeanX = torsoLeanXSmooth,
                 torsoLeanZ = leanForwardZ
             ),
-            currentBeat = currentBeat
+            currentBeat = currentBeat,
+            audiencePhase = audiencePhase,
+            applauseIntensity = applauseSmooth
         )
     }
 

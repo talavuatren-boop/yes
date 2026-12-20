@@ -22,13 +22,27 @@ enum class StudioInstrumentType(
     UPRIGHT_PIANO("Upright Piano", "Upright", "Keys", 1, "Salamander Sample Bank (Warm EQ)"),
     ELECTRIC_PIANO("Electric Piano", "E-Piano", "Keys", 4, "Built-in FM Synth Engine"),
     ORGAN("Drawbar Organ", "Organ", "Keys", 16, "Built-in Additive Engine"),
+    CLAVINET("Funk Clavinet", "Clav", "Keys", 7, "Built-in Harmonic Pluck"),
+    ACOUSTIC_GUITAR("Acoustic Guitar", "A-Guitar", "Guitar", 25, "Built-in Plucked String DSP"),
+    ELECTRIC_GUITAR_CLEAN("Electric Guitar (Clean)", "E-Guitar", "Guitar", 27, "Built-in Chorus Pluck DSP"),
+    ELECTRIC_GUITAR_DRIVE("Electric Guitar (Overdrive)", "Drive Gtr", "Guitar", 30, "Built-in Tube Drive DSP"),
+    BASS("Warm Finger Bass", "Bass", "Bass", 33, "Built-in Pluck/Sub Engine"),
+    SLAP_BASS("Funk Slap Bass", "Slap Bass", "Bass", 36, "Built-in Punchy Filter Bass"),
+    UPRIGHT_BASS("Acoustic Upright Bass", "Upright B", "Bass", 32, "Built-in Woody Pluck Bass"),
     STRINGS("String Ensemble", "Strings", "Orchestra", 48, "Built-in Bowed Synth (SF2 Ready)"),
-    VIOLIN("Solo Violin", "Violin", "Orchestra", 40, "Built-in Bowed Synth (SF2 Ready)"),
-    CELLO("Solo Cello", "Cello", "Orchestra", 42, "Built-in Bowed Synth (SF2 Ready)"),
-    FLUTE("Concert Flute", "Flute", "Woodwind", 73, "Built-in Breath Synth (SF2 Ready)"),
-    SYNTHESIZER("Analog Synth", "Synth", "Synth", 81, "Built-in Saw/Sub Synth Engine"),
-    BASS("Warm Bass", "Bass", "Bass", 33, "Built-in Pluck/Sub Engine"),
-    DRUM_KIT("Acoustic Drum Kit", "Drums", "Percussion", 0, "Built-in Drum DSP Engine", isDrumKit = true)
+    VIOLIN("Solo Violin", "Violin", "Orchestra", 40, "Built-in Bowed Vibrato Synth"),
+    VIOLA("Solo Viola", "Viola", "Orchestra", 41, "Built-in Warm Bowed Synth"),
+    CELLO("Solo Cello", "Cello", "Orchestra", 42, "Built-in Deep Bowed Synth"),
+    VOCAL_BASS("Bass Voice / Choir", "Bass Vox", "Vocal", 52, "Built-in Formant Choir DSP"),
+    VOCAL_TENOR("Tenor Voice / Choir", "Tenor Vox", "Vocal", 52, "Built-in Formant Choir DSP"),
+    VOCAL_ALTO("Alto Voice / Choir", "Alto Vox", "Vocal", 53, "Built-in Formant Choir DSP"),
+    VOCAL_SOPRANO("Soprano Voice / Choir", "Soprano", "Vocal", 53, "Built-in Formant Choir DSP"),
+    FLUTE("Concert Flute", "Flute", "Wind", 73, "Built-in Breath Synth"),
+    TENOR_SAX("Tenor Saxophone", "Tenor Sax", "Wind", 66, "Built-in Reed Formant DSP"),
+    TRUMPET("Brass Trumpet", "Trumpet", "Wind", 56, "Built-in Lip-Buzz Brass DSP"),
+    SYNTHESIZER("Analog Lead Synth", "Synth", "Synth", 81, "Built-in Saw/Sub Synth Engine"),
+    SYNTH_PAD("Dream Atmosphere Pad", "Pad", "Synth", 89, "Built-in Shimmer Pad Engine"),
+    DRUM_KIT("Acoustic Drum Kit", "Drums", "Drums", 0, "Built-in Drum DSP Engine", isDrumKit = true)
 }
 
 enum class GridDivision(
@@ -109,16 +123,19 @@ data class StudioProject(
     val updatedAtMs: Long = System.currentTimeMillis()
 )
 
-enum class StudioTemplate(
-    val displayName: String,
-    val subtitle: String,
-    val bpm: Int
-) {
-    PIANO_SKETCH("Piano Solo", "Grand Piano ready for melody & chords", 96),
-    MODERN_POP("Piano + Strings + Beat", "4-track starter groove with bass & drums", 116),
-    CHAMBER_TRIO("Chamber Trio", "Grand Piano, Violin & Cello", 88),
-    LOFI_KEYS("Electric Piano & Beat", "Warm Rhodes, Bass & Drum Kit", 84)
-}
+/**
+ * Creates a clean empty Studio session with zero pre-filled sample notes or demo clips.
+ */
+fun createBlankStudioProject(
+    title: String = "Untitled Session",
+    bpm: Int = 112
+): StudioProject = StudioProject(
+    title = title,
+    bpm = bpm,
+    totalBars = 16,
+    loopEndBeat = 16.0,
+    tracks = emptyList()
+)
 
 object StudioTrackColors {
     val palette: List<Long> = listOf(
@@ -130,177 +147,4 @@ object StudioTrackColors {
         0xFFEF6C6CL, // Coral
         0xFF64D2D6L  // Cyan
     )
-}
-
-fun buildStudioTemplate(template: StudioTemplate): StudioProject {
-    return when (template) {
-        StudioTemplate.PIANO_SKETCH -> StudioProject(
-            title = "Piano Sketch",
-            bpm = template.bpm,
-            totalBars = 16,
-            loopEndBeat = 16.0,
-            tracks = listOf(
-                StudioTrack(
-                    name = "Grand Piano",
-                    instrument = StudioInstrumentType.ACOUSTIC_GRAND,
-                    colorArgb = StudioTrackColors.palette[0],
-                    clips = listOf(
-                        StudioClip(
-                            name = "Intro Chords",
-                            startBeat = 0.0,
-                            lengthBeats = 8.0,
-                            notes = listOf(
-                                StudioMidiNote(midi = 48, startBeat = 0.0, durationBeats = 4.0, velocity = 82),
-                                StudioMidiNote(midi = 60, startBeat = 0.0, durationBeats = 1.0, velocity = 90),
-                                StudioMidiNote(midi = 64, startBeat = 1.0, durationBeats = 1.0, velocity = 86),
-                                StudioMidiNote(midi = 67, startBeat = 2.0, durationBeats = 2.0, velocity = 92),
-                                StudioMidiNote(midi = 45, startBeat = 4.0, durationBeats = 4.0, velocity = 80),
-                                StudioMidiNote(midi = 60, startBeat = 4.0, durationBeats = 1.0, velocity = 88),
-                                StudioMidiNote(midi = 64, startBeat = 5.0, durationBeats = 1.0, velocity = 85),
-                                StudioMidiNote(midi = 69, startBeat = 6.0, durationBeats = 2.0, velocity = 94)
-                            )
-                        )
-                    )
-                )
-            )
-        )
-        StudioTemplate.MODERN_POP -> StudioProject(
-            title = "Modern Pop Session",
-            bpm = template.bpm,
-            totalBars = 16,
-            loopEndBeat = 16.0,
-            tracks = listOf(
-                StudioTrack(
-                    name = "Grand Piano",
-                    instrument = StudioInstrumentType.ACOUSTIC_GRAND,
-                    colorArgb = StudioTrackColors.palette[0],
-                    clips = listOf(
-                        StudioClip(
-                            name = "Chord Progression",
-                            startBeat = 0.0,
-                            lengthBeats = 8.0,
-                            notes = listOf(
-                                StudioMidiNote(midi = 60, startBeat = 0.0, durationBeats = 2.0, velocity = 90),
-                                StudioMidiNote(midi = 64, startBeat = 0.0, durationBeats = 2.0, velocity = 86),
-                                StudioMidiNote(midi = 67, startBeat = 0.0, durationBeats = 2.0, velocity = 88),
-                                StudioMidiNote(midi = 59, startBeat = 2.0, durationBeats = 2.0, velocity = 84),
-                                StudioMidiNote(midi = 62, startBeat = 2.0, durationBeats = 2.0, velocity = 82),
-                                StudioMidiNote(midi = 67, startBeat = 2.0, durationBeats = 2.0, velocity = 86),
-                                StudioMidiNote(midi = 57, startBeat = 4.0, durationBeats = 4.0, velocity = 90),
-                                StudioMidiNote(midi = 60, startBeat = 4.0, durationBeats = 4.0, velocity = 86),
-                                StudioMidiNote(midi = 64, startBeat = 4.0, durationBeats = 4.0, velocity = 86)
-                            )
-                        )
-                    )
-                ),
-                StudioTrack(
-                    name = "Strings Pad",
-                    instrument = StudioInstrumentType.STRINGS,
-                    colorArgb = StudioTrackColors.palette[1],
-                    volume = 0.62f,
-                    fx = StudioFxState(reverbMix = 0.35f),
-                    clips = listOf(
-                        StudioClip(
-                            name = "Warm Pad",
-                            startBeat = 0.0,
-                            lengthBeats = 8.0,
-                            notes = listOf(
-                                StudioMidiNote(midi = 60, startBeat = 0.0, durationBeats = 4.0, velocity = 70),
-                                StudioMidiNote(midi = 67, startBeat = 0.0, durationBeats = 4.0, velocity = 68),
-                                StudioMidiNote(midi = 57, startBeat = 4.0, durationBeats = 4.0, velocity = 72),
-                                StudioMidiNote(midi = 64, startBeat = 4.0, durationBeats = 4.0, velocity = 68)
-                            )
-                        )
-                    )
-                ),
-                StudioTrack(
-                    name = "Warm Bass",
-                    instrument = StudioInstrumentType.BASS,
-                    colorArgb = StudioTrackColors.palette[3],
-                    volume = 0.80f,
-                    clips = listOf(
-                        StudioClip(
-                            name = "Bass Line",
-                            startBeat = 0.0,
-                            lengthBeats = 8.0,
-                            notes = listOf(
-                                StudioMidiNote(midi = 36, startBeat = 0.0, durationBeats = 2.0, velocity = 96),
-                                StudioMidiNote(midi = 43, startBeat = 2.0, durationBeats = 2.0, velocity = 92),
-                                StudioMidiNote(midi = 33, startBeat = 4.0, durationBeats = 4.0, velocity = 96)
-                            )
-                        )
-                    )
-                ),
-                StudioTrack(
-                    name = "Drums",
-                    instrument = StudioInstrumentType.DRUM_KIT,
-                    colorArgb = StudioTrackColors.palette[2],
-                    volume = 0.78f,
-                    clips = listOf(
-                        StudioClip(
-                            name = "Basic Beat",
-                            startBeat = 0.0,
-                            lengthBeats = 8.0,
-                            notes = buildList {
-                                for (bar in 0..1) {
-                                    val base = bar * 4.0
-                                    add(StudioMidiNote(midi = 36, startBeat = base + 0.0, durationBeats = 0.25, velocity = 110)) // Kick
-                                    add(StudioMidiNote(midi = 38, startBeat = base + 1.0, durationBeats = 0.25, velocity = 98))  // Snare
-                                    add(StudioMidiNote(midi = 36, startBeat = base + 2.0, durationBeats = 0.25, velocity = 106)) // Kick
-                                    add(StudioMidiNote(midi = 38, startBeat = base + 3.0, durationBeats = 0.25, velocity = 98))  // Snare
-                                    for (s in 0..7) {
-                                        add(StudioMidiNote(midi = 42, startBeat = base + s * 0.5, durationBeats = 0.15, velocity = if (s % 2 == 0) 76 else 58))
-                                    }
-                                }
-                            }
-                        )
-                    )
-                )
-            )
-        )
-        StudioTemplate.CHAMBER_TRIO -> StudioProject(
-            title = "Chamber Trio",
-            bpm = template.bpm,
-            totalBars = 16,
-            loopEndBeat = 16.0,
-            tracks = listOf(
-                StudioTrack(name = "Grand Piano", instrument = StudioInstrumentType.ACOUSTIC_GRAND, colorArgb = StudioTrackColors.palette[0]),
-                StudioTrack(name = "Violin", instrument = StudioInstrumentType.VIOLIN, colorArgb = StudioTrackColors.palette[1], fx = StudioFxState(reverbMix = 0.30f)),
-                StudioTrack(name = "Cello", instrument = StudioInstrumentType.CELLO, colorArgb = StudioTrackColors.palette[4], fx = StudioFxState(reverbMix = 0.28f))
-            )
-        )
-        StudioTemplate.LOFI_KEYS -> StudioProject(
-            title = "Late Night Keys",
-            bpm = template.bpm,
-            totalBars = 16,
-            loopEndBeat = 16.0,
-            tracks = listOf(
-                StudioTrack(
-                    name = "Electric Piano",
-                    instrument = StudioInstrumentType.ELECTRIC_PIANO,
-                    colorArgb = StudioTrackColors.palette[0],
-                    fx = StudioFxState(reverbMix = 0.28f, delayMix = 0.18f),
-                    clips = listOf(
-                        StudioClip(
-                            name = "Rhodes Chords",
-                            startBeat = 0.0,
-                            lengthBeats = 8.0,
-                            notes = listOf(
-                                StudioMidiNote(midi = 57, startBeat = 0.0, durationBeats = 3.5, velocity = 78),
-                                StudioMidiNote(midi = 60, startBeat = 0.0, durationBeats = 3.5, velocity = 74),
-                                StudioMidiNote(midi = 64, startBeat = 0.0, durationBeats = 3.5, velocity = 72),
-                                StudioMidiNote(midi = 67, startBeat = 0.0, durationBeats = 3.5, velocity = 70),
-                                StudioMidiNote(midi = 55, startBeat = 4.0, durationBeats = 3.5, velocity = 76),
-                                StudioMidiNote(midi = 59, startBeat = 4.0, durationBeats = 3.5, velocity = 72),
-                                StudioMidiNote(midi = 62, startBeat = 4.0, durationBeats = 3.5, velocity = 70),
-                                StudioMidiNote(midi = 65, startBeat = 4.0, durationBeats = 3.5, velocity = 68)
-                            )
-                        )
-                    )
-                ),
-                StudioTrack(name = "Warm Bass", instrument = StudioInstrumentType.BASS, colorArgb = StudioTrackColors.palette[3]),
-                StudioTrack(name = "Drums", instrument = StudioInstrumentType.DRUM_KIT, colorArgb = StudioTrackColors.palette[2])
-            )
-        )
-    }
 }

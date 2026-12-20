@@ -56,7 +56,13 @@ class PerformanceMeshWindingTest {
         assertOutwardWinding("sphere", PerformanceSceneMeshBuilder.buildSphere(18, 26))
         assertOutwardWinding("disc", PerformanceSceneMeshBuilder.buildDisc(28))
         val outline = PerformanceSceneMeshBuilder.grandPianoOutline()
-        assertOutwardWinding("grandBody", PerformanceSceneMeshBuilder.buildExtrudedPolygon(outline, -0.44f, 0.06f))
-        assertOutwardWinding("grandLid", PerformanceSceneMeshBuilder.buildExtrudedPolygon(outline, 0f, 0.055f))
+        assertOutwardWinding("grandBody", PerformanceSceneMeshBuilder.buildExtrudedPolygon(outline, -0.44f, 0.055f))
+        assertOutwardWinding("grandRimWall", PerformanceSceneMeshBuilder.buildHollowRimWall(outline, 0.14f, 0.04f, 0.16f))
+        assertOutwardWinding("grandLid", PerformanceSceneMeshBuilder.buildExtrudedPolygon(outline, 0f, 0.052f))
+        assertOutwardWinding("sculptedHead", PerformanceSceneMeshBuilder.buildSculptedHead())
+        assertOutwardWinding("tailoredTorso", PerformanceSceneMeshBuilder.buildTailoredTorso())
+        assertOutwardWinding("upperLimb", PerformanceSceneMeshBuilder.buildSculptedLimb(1.0f, 1.08f, 0.76f))
+        assertOutwardWinding("lowerLimb", PerformanceSceneMeshBuilder.buildSculptedLimb(0.95f, 1.05f, 0.64f))
+        assertOutwardWinding("dressShoe", PerformanceSceneMeshBuilder.buildDressShoe())
     }
 }
