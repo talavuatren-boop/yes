@@ -117,14 +117,29 @@ enum class PerformanceCameraPreset(
     val targetY: Float,
     val targetZ: Float
 ) {
-    THREE_QUARTER("3/4 View", 36f, 22f, 6.8f, 0f, 0.55f, -0.35f),
-    FRONT("Front", 0f, 16f, 7.2f, 0f, 0.62f, -0.15f),
-    SIDE("Side", 90f, 14f, 6.4f, 0f, 0.55f, -0.30f),
-    BACK("Back", 172f, 22f, 6.6f, 0f, 0.68f, 0.10f),
-    OVERHEAD("Overhead", 0f, 78f, 5.4f, 0f, 0.08f, 0.0f),
-    KEYBOARD_CLOSE("Keyboard", 0f, 44f, 3.8f, 0f, 0.05f, 0.08f),
-    HANDS_CLOSE("Hands", 16f, 42f, 2.95f, 0f, 0.12f, 0.22f),
-    CINEMATIC("Cinematic", -48f, 18f, 6.1f, 0.1f, 0.58f, -0.25f)
+    FULL_PIANO("Full Piano", 34f, 24f, 10.6f, 0f, 0.25f, -1.05f),
+    THREE_QUARTER("3/4 View", 36f, 22f, 7.6f, 0f, 0.42f, -0.55f),
+    FRONT("Front", 0f, 16f, 8.6f, 0f, 0.48f, -0.20f),
+    SIDE("Side", 90f, 15f, 8.4f, 0f, 0.40f, -0.75f),
+    BACK("Back", 172f, 22f, 7.8f, 0f, 0.55f, 0.05f),
+    OVERHEAD("Overhead", 0f, 78f, 7.4f, 0f, 0.05f, -0.40f),
+    KEYBOARD_CLOSE("Keyboard", 0f, 44f, 4.1f, 0f, 0.04f, 0.08f),
+    HANDS_CLOSE("Hands", 16f, 42f, 3.0f, 0f, 0.12f, 0.22f),
+    CINEMATIC("Cinematic", -48f, 18f, 7.4f, 0.05f, 0.48f, -0.45f)
+}
+
+/**
+ * Discrete camera zoom levels for quickly framing the full piano down to close-up fingers.
+ */
+enum class PerformanceZoomPreset(
+    val label: String,
+    val distance: Float
+) {
+    FULL("Full", 11.4f),
+    WIDE("Wide", 8.6f),
+    STAGE("Stage", 6.5f),
+    CLOSE("Close", 4.3f),
+    HANDS("Hands", 2.9f)
 }
 
 /**
@@ -197,7 +212,7 @@ data class PerformanceSettings(
     val lightingIntensity: Float = 1.0f,
     val backgroundBrightness: Float = 1.0f,
     val character: PianistCharacterPreset = PianistCharacterPreset.CLASSIC_TUXEDO,
-    val cameraPreset: PerformanceCameraPreset = PerformanceCameraPreset.THREE_QUARTER,
+    val cameraPreset: PerformanceCameraPreset = PerformanceCameraPreset.FULL_PIANO,
     val autoCameraEnabled: Boolean = false,
     val cameraMovementIntensity: Float = 0.7f,
     val animationIntensity: Float = 1.0f,

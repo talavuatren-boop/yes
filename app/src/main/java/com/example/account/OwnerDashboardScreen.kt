@@ -121,6 +121,8 @@ fun OwnerDashboardScreen(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    LocalOwnerVaultCard(onNotify = { feedback = it })
+
                     Surface(
                         color = c.surfaceElevated,
                         border = BorderStroke(1.dp, c.warning.copy(alpha = 0.55f)),

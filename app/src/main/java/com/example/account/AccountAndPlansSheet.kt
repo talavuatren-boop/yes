@@ -177,28 +177,6 @@ fun AccountAndPlansSheet(
                                     Text("Backup Score", style = MaterialTheme.typography.labelMedium)
                                 }
                             }
-                            OutlinedButton(
-                                onClick = onOpenOwnerDashboard,
-                                shape = RoundedCornerShape(6.dp),
-                                border = BorderStroke(1.dp, c.border),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("open_owner_console_button")
-                            ) {
-                                Icon(
-                                    Icons.Outlined.AdminPanelSettings,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = c.secondary
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    "Owner & Admin Console",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = c.textPrimary
-                                )
-                            }
                         }
 
                         AuthSessionState.Guest -> {
@@ -269,6 +247,37 @@ fun AccountAndPlansSheet(
                             }
                         }
                     }
+
+                    HorizontalDivider(color = c.border.copy(alpha = 0.6f))
+                    OutlinedButton(
+                        onClick = onOpenOwnerDashboard,
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(1.dp, c.secondary.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("open_owner_console_button")
+                    ) {
+                        Icon(
+                            Icons.Outlined.AdminPanelSettings,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = c.secondary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "Owner & Admin Console",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = c.textPrimary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    Text(
+                        text = "Includes Device-Local Owner Vault (PIN + Android Keystore encryption).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = c.textMuted
+                    )
                 }
             }
 

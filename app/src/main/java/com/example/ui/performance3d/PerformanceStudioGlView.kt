@@ -39,12 +39,12 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 data class PerformanceCameraState(
-    var yawDeg: Float = PerformanceCameraPreset.THREE_QUARTER.yawDeg,
-    var pitchDeg: Float = PerformanceCameraPreset.THREE_QUARTER.pitchDeg,
-    var distance: Float = PerformanceCameraPreset.THREE_QUARTER.distance,
-    var targetX: Float = PerformanceCameraPreset.THREE_QUARTER.targetX,
-    var targetY: Float = PerformanceCameraPreset.THREE_QUARTER.targetY,
-    var targetZ: Float = PerformanceCameraPreset.THREE_QUARTER.targetZ
+    var yawDeg: Float = PerformanceCameraPreset.FULL_PIANO.yawDeg,
+    var pitchDeg: Float = PerformanceCameraPreset.FULL_PIANO.pitchDeg,
+    var distance: Float = PerformanceCameraPreset.FULL_PIANO.distance,
+    var targetX: Float = PerformanceCameraPreset.FULL_PIANO.targetX,
+    var targetY: Float = PerformanceCameraPreset.FULL_PIANO.targetY,
+    var targetZ: Float = PerformanceCameraPreset.FULL_PIANO.targetZ
 )
 
 class PerformanceStageGlController {
@@ -64,6 +64,16 @@ class PerformanceStageGlController {
             targetZ = preset.targetZ
         )
         glView?.requestRender()
+    }
+
+    fun setZoomDistance(distance: Float) {
+        val cam = targetCamera
+        targetCamera = cam.copy(distance = distance.coerceIn(2.0f, 16.5f))
+        glView?.requestRender()
+    }
+
+    fun zoomBy(delta: Float) {
+        setZoomDistance(targetCamera.distance + delta)
     }
 
     fun pushFrame(frame: PerformanceFrameState, currentSettings: PerformanceSettings, playing: Boolean) {
@@ -133,7 +143,7 @@ internal class PerformanceStudioTextureView(
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 val cam = controller.targetCamera
                 val factor = detector.scaleFactor.coerceIn(0.75f, 1.35f)
-                controller.targetCamera = cam.copy(distance = (cam.distance / factor).coerceIn(2.2f, 13.5f))
+                controller.targetCamera = cam.copy(distance = (cam.distance / factor).coerceIn(2.0f, 16.5f))
                 onCameraUserDrag()
                 requestRender()
                 return true
@@ -382,7 +392,9 @@ private class PerformanceSceneRenderer {
 
     private lateinit var boxMesh: GpuMesh
     private lateinit var cylMesh: GpuMesh
+    private lateinit var taperedCylMesh: GpuMesh
     private lateinit var sphereMesh: GpuMesh
+    private lateinit var shadowDiscMesh: GpuMesh
     private lateinit var grandBodyMesh: GpuMesh
     private lateinit var grandLidMesh: GpuMesh
 
@@ -398,6 +410,7 @@ private class PerformanceSceneRenderer {
     private var autoCamTimer = 0f
     private var autoCamIdx = 0
     private val autoPresets = listOf(
+        PerformanceCameraPreset.FULL_PIANO,
         PerformanceCameraPreset.THREE_QUARTER,
         PerformanceCameraPreset.HANDS_CLOSE,
         PerformanceCameraPreset.SIDE,
@@ -415,7 +428,12 @@ private class PerformanceSceneRenderer {
 
     fun initGl() {
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+        GLES30.glDepthMask(true)
+        GLES30.glDepthFunc(GLES30.GL_LEQUAL)
         GLES30.glEnable(GLES30.GL_CULL_FACE)
+        GLES30.glCullFace(GLES30.GL_BACK)
+        GLES30.glFrontFace(GLES30.GL_CCW)
+
         program = compileProgram(SIMPLE_VERT, SIMPLE_FRAG)
         uMvp = GLES30.glGetUniformLocation(program, "uMvp")
         uModel = GLES30.glGetUniformLocation(program, "uModel")
@@ -438,8 +456,10 @@ private class PerformanceSceneRenderer {
         hLightMult = GLES30.glGetUniformLocation(handProgram, "uLightMult")
 
         boxMesh = GpuMesh(PerformanceSceneMeshBuilder.buildUnitBox())
-        cylMesh = GpuMesh(PerformanceSceneMeshBuilder.buildCylinder(18))
-        sphereMesh = GpuMesh(PerformanceSceneMeshBuilder.buildSphere(12, 18))
+        cylMesh = GpuMesh(PerformanceSceneMeshBuilder.buildCylinder(24, 1.0f))
+        taperedCylMesh = GpuMesh(PerformanceSceneMeshBuilder.buildCylinder(24, 0.72f))
+        sphereMesh = GpuMesh(PerformanceSceneMeshBuilder.buildSphere(18, 26))
+        shadowDiscMesh = GpuMesh(PerformanceSceneMeshBuilder.buildDisc(28))
         val outline = PerformanceSceneMeshBuilder.grandPianoOutline()
         grandBodyMesh = GpuMesh(PerformanceSceneMeshBuilder.buildExtrudedPolygon(outline, -0.44f, 0.06f))
         grandLidMesh = GpuMesh(PerformanceSceneMeshBuilder.buildExtrudedPolygon(outline, 0f, 0.055f))
@@ -453,7 +473,8 @@ private class PerformanceSceneRenderer {
     }
 
     fun releaseGl() {
-        boxMesh.release(); cylMesh.release(); sphereMesh.release()
+        boxMesh.release(); cylMesh.release(); taperedCylMesh.release()
+        sphereMesh.release(); shadowDiscMesh.release()
         grandBodyMesh.release(); grandLidMesh.release()
         GLES30.glDeleteBuffers(4, intArrayOf(leftHandVbo, leftHandIbo, rightHandVbo, rightHandIbo), 0)
         GLES30.glDeleteProgram(program)
@@ -512,12 +533,18 @@ private class PerformanceSceneRenderer {
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
 
         val aspect = width.toFloat() / height.coerceAtLeast(1).toFloat()
-        Matrix.perspectiveM(projM, 0, 42f, aspect, 0.1f, 60f)
+        // Widen FOV slightly on tall portrait phones so the full 88-key piano stays in frame!
+        val verticalFovDeg = when {
+            aspect < 0.72f -> 58f
+            aspect < 1.0f -> 50f
+            else -> 42f
+        }
+        Matrix.perspectiveM(projM, 0, verticalFovDeg, aspect, 0.1f, 80f)
 
         val yawRad = smoothCam.yawDeg * PI.toFloat() / 180f
         val pitchRad = smoothCam.pitchDeg * PI.toFloat() / 180f
         val camX = smoothCam.targetX + sin(yawRad) * cos(pitchRad) * smoothCam.distance
-        val camY = (smoothCam.targetY + sin(pitchRad) * smoothCam.distance).coerceAtLeast(-0.75f)
+        val camY = (smoothCam.targetY + sin(pitchRad) * smoothCam.distance).coerceAtLeast(-0.85f)
         val camZ = smoothCam.targetZ + cos(yawRad) * cos(pitchRad) * smoothCam.distance
         Matrix.setLookAtM(viewM, 0, camX, camY, camZ, smoothCam.targetX, smoothCam.targetY, smoothCam.targetZ, 0f, 1f, 0f)
         Matrix.multiplyMM(vpM, 0, projM, 0, viewM, 0)
@@ -529,17 +556,21 @@ private class PerformanceSceneRenderer {
         GLES30.glUniform3fv(uRimLight, 1, env.rimLightColor, 0)
         GLES30.glUniform1f(uLightMult, lightMult)
 
-        // 1. Studio Floor & Background Environment
-        drawBox(0f, -1.32f, -0.5f, 22f, 0.08f, 22f, env.floorColor[0] * bgBright, env.floorColor[1] * bgBright, env.floorColor[2] * bgBright, 0.35f, 24f)
-        // Subtle stage rug beneath piano
-        drawBox(0f, -1.275f, -0.9f, 6.8f, 0.02f, 7.6f, env.wallColor[0] * 0.65f, env.wallColor[1] * 0.58f, env.wallColor[2] * 0.72f, 0.08f, 8f)
+        // 1. Studio Floor, Carpet, Grounded Shadows & Acoustic Stage Backdrop
+        drawBox(0f, -1.32f, -0.5f, 28f, 0.08f, 28f, env.floorColor[0] * bgBright, env.floorColor[1] * bgBright, env.floorColor[2] * bgBright, 0.36f, 28f)
+        // Subtle woven stage rug beneath piano & bench
+        drawBox(0f, -1.275f, -0.95f, 7.2f, 0.02f, 8.6f, env.wallColor[0] * 0.70f, env.wallColor[1] * 0.62f, env.wallColor[2] * 0.76f, 0.06f, 8f)
+        drawBox(0f, -1.272f, -0.95f, 7.28f, 0.015f, 8.68f, env.accentColor[0] * 0.28f, env.accentColor[1] * 0.24f, env.accentColor[2] * 0.34f, 0.12f, 12f)
         if (s.qualityTier.drawEnvironmentProps) {
-            // Back acoustic wall & vertical champagne/purple accent pillars
-            drawBox(0f, 2.2f, -7.8f, 22f, 8.0f, 0.25f, env.wallColor[0] * bgBright, env.wallColor[1] * bgBright, env.wallColor[2] * bgBright, 0.14f, 14f)
-            for (px in listOf(-6.2f, -3.1f, 0f, 3.1f, 6.2f)) {
-                drawBox(px, 2.0f, -7.62f, 0.18f, 7.6f, 0.14f, env.accentColor[0] * 0.42f, env.accentColor[1] * 0.38f, env.accentColor[2] * 0.46f, 0.55f, 40f)
+            // Back acoustic slat wall & warm accent pillars
+            drawBox(0f, 2.5f, -9.2f, 28f, 9.0f, 0.28f, env.wallColor[0] * bgBright, env.wallColor[1] * bgBright, env.wallColor[2] * bgBright, 0.12f, 14f)
+            for (px in listOf(-7.2f, -3.6f, 0f, 3.6f, 7.2f)) {
+                drawBox(px, 2.3f, -9.00f, 0.22f, 8.4f, 0.16f, env.accentColor[0] * 0.44f, env.accentColor[1] * 0.38f, env.accentColor[2] * 0.46f, 0.55f, 44f)
             }
         }
+        // Soft grounded shadow under piano footprint & bench
+        drawShadowDisc(-0.35f, -1.262f, -1.95f, 3.1f, 3.3f)
+        drawShadowDisc(0f, -1.261f, 1.88f, 1.25f, 0.72f)
 
         val frame = controller.latestFrame
         val f = s.finish
@@ -554,50 +585,65 @@ private class PerformanceSceneRenderer {
             drawUprightPiano(f, sustainDown, sostenutoDown, softDown)
         }
 
-        // 3. Bench
+        // 3. Concert Bench (tufted leather cushion + lacquer frame + brass leveling ferrules)
         val benchZ = if (s.instrument == PianoInstrumentType.GRAND_PIANO) 1.88f else 1.84f
-        drawBox(0f, -0.34f, benchZ, 1.92f, 0.12f, 0.86f, 0.09f, 0.08f, 0.10f, 0.38f, 24f) // Padded leather seat
-        drawBox(0f, -0.44f, benchZ, 1.82f, 0.09f, 0.78f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
+        drawBox(0f, -0.34f, benchZ, 1.96f, 0.12f, 0.88f, 0.08f, 0.07f, 0.09f, 0.42f, 28f)
+        drawBox(0f, -0.44f, benchZ, 1.86f, 0.09f, 0.80f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
         for ((lx, lz) in listOf(-0.82f to -0.30f, 0.82f to -0.30f, -0.82f to 0.30f, 0.82f to 0.30f)) {
-            drawBox(lx, -0.86f, benchZ + lz, 0.11f, 0.82f, 0.11f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
+            drawLimb(Vec3(lx, -0.48f, benchZ + lz), Vec3(lx, -1.22f, benchZ + lz), 0.068f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess, tapered = true)
+            drawLimb(Vec3(lx, -1.22f, benchZ + lz), Vec3(lx, -1.27f, benchZ + lz), 0.056f, 0.82f, 0.66f, 0.30f, 0.90f, 88f)
         }
 
         // 4. 88 Animated Piano Keys
         if (frame != null) {
             drawKeyboardKeys(frame)
-            // 5. Full Articulated Pianist Body (torso, shoulders, arms, head, hair, legs, shoes)
+            // 5. Full Articulated Pianist Body (tailored silhouette, face, hair, cuffs, shoes)
             drawPianistBody(frame.body, s.character)
-            // 6. High-Resolution Watertight 5-Finger Hands (OpenGL VBO reuse of AnatomicalHandMeshBuffer)
-            drawArticulatedHands(frame, s.character)
+            // 6. High-Resolution Watertight 5-Finger Hands with camera-accurate lighting
+            drawArticulatedHands(frame, s.character, camX, camY, camZ, env, lightMult)
         }
 
         return keepAnimating
     }
 
     private fun drawGrandPiano(f: PianoFinish, lidDeg: Float, sustain: Float, sostenuto: Float, soft: Float) {
-        // Curved Grand Rim Body
+        // Curved Grand Rim Body (solid outward CCW extrusion)
         Matrix.setIdentityM(modelM, 0)
         drawMesh(grandBodyMesh, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
-        // Gold cast-iron harp plate & soundboard inside rim
-        drawBox(-0.42f, 0.045f, -2.05f, 2.8f, 0.04f, 3.1f, 0.68f, 0.54f, 0.25f, 0.82f, 64f)
-        // Strings fan across harp
-        for (i in 0 until 10) {
-            val sx = -1.6f + i * 0.24f
-            drawBox(sx, 0.072f, -2.05f, 0.022f, 0.014f, 2.8f, 0.82f, 0.78f, 0.65f, 0.90f, 90f)
+        // Warm spruce soundboard & gold cast-iron harp plate inside rim
+        drawBox(-0.62f, 0.062f, -1.95f, 2.72f, 0.024f, 2.95f, 0.62f, 0.48f, 0.22f, 0.78f, 68f)
+        // Cast-iron harp strut bars & diagonal brass fan strings
+        drawBox(-1.10f, 0.078f, -2.10f, 0.14f, 0.025f, 2.9f, 0.76f, 0.60f, 0.26f, 0.88f, 84f)
+        drawBox(-0.15f, 0.078f, -1.85f, 0.12f, 0.025f, 2.3f, 0.76f, 0.60f, 0.26f, 0.88f, 84f)
+        for (i in 0 until 14) {
+            val sx = -1.78f + i * 0.18f
+            val szLen = (2.85f - i * 0.10f).coerceAtLeast(1.25f)
+            drawBox(sx, 0.088f, -0.68f - szLen * 0.5f, 0.018f, 0.012f, szLen, 0.88f, 0.84f, 0.72f, 0.92f, 96f)
         }
-        // Keybed slab + left/right cheek blocks + fallboard
+        // Crimson felt hitch-pin ribbon
+        drawBox(-0.42f, 0.086f, -0.78f, 3.35f, 0.020f, 0.10f, 0.52f, 0.08f, 0.09f, 0.10f, 10f)
+        // Keybed slab + left/right sculpted cheek blocks + fallboard + crimson back key felt
         drawBox(0f, -0.14f, 0.06f, 4.66f, 0.18f, 1.32f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
-        drawBox(-2.26f, 0.02f, 0.04f, 0.14f, 0.24f, 1.28f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
-        drawBox(2.26f, 0.02f, 0.04f, 0.14f, 0.24f, 1.28f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
-        drawBox(0f, 0.14f, -0.66f, 4.42f, 0.28f, 0.12f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
-        // Music desk angled behind keybed
+        drawBox(-2.26f, 0.04f, 0.04f, 0.16f, 0.26f, 1.28f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
+        drawBox(2.26f, 0.04f, 0.04f, 0.16f, 0.26f, 1.28f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
+        drawBox(0f, 0.14f, -0.66f, 4.42f, 0.30f, 0.12f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
+        // Red felt ribbon behind keys
+        drawBox(0f, 0.012f, -0.61f, 4.32f, 0.028f, 0.035f, 0.58f, 0.06f, 0.08f, 0.08f, 8f)
+        // Subtle brass front nameplate decal
+        drawBox(0f, 0.13f, -0.595f, 0.52f, 0.042f, 0.014f, 0.86f, 0.70f, 0.34f, 0.94f, 96f)
+
+        // Music desk angled behind keybed + open ivory sheet music pages
         Matrix.setIdentityM(modelM, 0)
         Matrix.translateM(modelM, 0, 0f, 0.52f, -0.82f)
         Matrix.rotateM(modelM, 0, -18f, 1f, 0f, 0f)
-        Matrix.scaleM(modelM, 0, 2.1f, 0.56f, 0.04f)
-        drawMesh(boxMesh, f.baseR * 1.1f, f.baseG * 1.1f, f.baseB * 1.1f, f.specularStrength * 0.8f, f.shininess)
+        Matrix.scaleM(modelM, 0, 2.15f, 0.56f, 0.04f)
+        drawMesh(boxMesh, f.baseR * 1.15f, f.baseG * 1.15f, f.baseB * 1.15f, f.specularStrength * 0.8f, f.shininess)
+        drawSheetMusicOnStand(0f, 0.54f, -0.785f, -18f)
 
-        // Openable Hinged Lid along straight bass spine (-2.32 X)
+        // Openable Hinged Lid along straight bass spine (-2.32 X) + brass hinges
+        for (hz in listOf(-0.85f, -2.05f, -3.25f)) {
+            drawBox(-2.32f, 0.08f, hz, 0.06f, 0.04f, 0.18f, 0.84f, 0.68f, 0.30f, 0.92f, 90f)
+        }
         Matrix.setIdentityM(modelM, 0)
         Matrix.translateM(modelM, 0, -2.32f, 0.08f, 0f)
         Matrix.rotateM(modelM, 0, lidDeg, 0f, 0f, 1f)
@@ -606,40 +652,61 @@ private class PerformanceSceneRenderer {
 
         // Lid prop stick when open
         if (lidDeg > 2f) {
-            val stickH = sin(lidDeg * PI.toFloat() / 180f) * 3.2f
-            drawLimb(Vec3(1.55f, 0.06f, -1.05f), Vec3(1.55f - stickH * 0.18f, 0.08f + stickH, -1.05f), 0.032f, f.baseR, f.baseG, f.baseB, 0.6f, 48f)
+            val stickH = sin(lidDeg * PI.toFloat() / 180f) * 3.15f
+            drawLimb(Vec3(1.55f, 0.06f, -1.05f), Vec3(1.55f - stickH * 0.18f, 0.08f + stickH, -1.05f), 0.036f, f.baseR, f.baseG, f.baseB, 0.65f, 52f)
         }
 
-        // 3 Tapered Concert Legs + Brass Casters
+        // 3 Sculpted Tapered Concert Legs + Brass Ferrules & Casters + Contact Shadows
         for ((lx, lz) in listOf(-1.95f to -0.15f, 1.95f to -0.15f, -1.25f to -3.85f)) {
-            drawLimb(Vec3(lx, -0.25f, lz), Vec3(lx, -1.20f, lz), 0.12f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
-            drawLimb(Vec3(lx, -1.19f, lz), Vec3(lx, -1.28f, lz), 0.075f, 0.80f, 0.64f, 0.28f, 0.92f, 90f)
+            drawShadowDisc(lx, -1.258f, lz, 0.34f, 0.34f)
+            drawBox(lx, -0.34f, lz, 0.28f, 0.18f, 0.28f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
+            drawLimb(Vec3(lx, -0.40f, lz), Vec3(lx, -1.16f, lz), 0.12f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess, tapered = true)
+            drawLimb(Vec3(lx, -1.15f, lz), Vec3(lx, -1.26f, lz), 0.072f, 0.84f, 0.68f, 0.30f, 0.94f, 96f)
         }
 
-        // Pedal Lyre + 3 Brass Pedals (Soft / Sostenuto / Sustain)
-        drawBox(0f, -1.18f, 0.02f, 0.94f, 0.14f, 0.26f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
-        drawLimb(Vec3(-0.34f, -0.20f, 0.02f), Vec3(-0.34f, -1.18f, 0.02f), 0.045f, f.baseR, f.baseG, f.baseB, 0.6f, 48f)
-        drawLimb(Vec3(0.34f, -0.20f, 0.02f), Vec3(0.34f, -1.18f, 0.02f), 0.045f, f.baseR, f.baseG, f.baseB, 0.6f, 48f)
-        drawPedals(0.14f, sustain, sostenuto, soft)
+        // Pedal Lyre + Brass Connecting Rods + 3 Moving Brass Pedals
+        drawBox(0f, -1.18f, 0.02f, 0.98f, 0.14f, 0.28f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
+        drawLimb(Vec3(-0.36f, -0.20f, 0.02f), Vec3(-0.36f, -1.18f, 0.02f), 0.048f, f.baseR, f.baseG, f.baseB, 0.6f, 48f)
+        drawLimb(Vec3(0.36f, -0.20f, 0.02f), Vec3(0.36f, -1.18f, 0.02f), 0.048f, f.baseR, f.baseG, f.baseB, 0.6f, 48f)
+        for (rx in listOf(-0.22f, 0f, 0.22f)) {
+            drawLimb(Vec3(rx, -0.20f, 0.02f), Vec3(rx, -1.14f, 0.02f), 0.015f, 0.82f, 0.66f, 0.30f, 0.92f, 90f)
+        }
+        drawPedals(0.16f, sustain, sostenuto, soft)
     }
 
     private fun drawUprightPiano(f: PianoFinish, sustain: Float, sostenuto: Float, soft: Float) {
         // Vertical Cabinet Main Body
         drawBox(0f, 0.48f, -1.16f, 4.66f, 3.48f, 1.08f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
-        // Top decorative crown lid
-        drawBox(0f, 2.25f, -1.14f, 4.78f, 0.08f, 1.16f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
-        // Keybed & cheeks
+        // Top decorative crown lid & brass edge trim
+        drawBox(0f, 2.25f, -1.14f, 4.78f, 0.09f, 1.18f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
+        // Keybed & sculpted cheek blocks + red key felt
         drawBox(0f, -0.14f, -0.02f, 4.66f, 0.18f, 1.24f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
-        drawBox(-2.26f, 0.02f, -0.04f, 0.14f, 0.24f, 1.18f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
-        drawBox(2.26f, 0.02f, -0.04f, 0.14f, 0.24f, 1.18f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
-        // Front vertical decorative frame recess + music ledge
-        drawBox(0f, 1.08f, -0.60f, 4.22f, 1.38f, 0.04f, f.baseR * 1.15f + 0.01f, f.baseG * 1.15f + 0.01f, f.baseB * 1.15f + 0.01f, f.specularStrength, f.shininess)
-        drawBox(0f, 0.36f, -0.54f, 2.8f, 0.05f, 0.18f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
-        // Front legs/toe blocks
-        drawBox(-2.06f, -0.74f, -0.06f, 0.18f, 1.08f, 0.26f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
-        drawBox(2.06f, -0.74f, -0.06f, 0.18f, 1.08f, 0.26f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
-        // Bottom pedal kickboard & 3 brass pedals
+        drawBox(-2.26f, 0.04f, -0.04f, 0.16f, 0.26f, 1.18f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
+        drawBox(2.26f, 0.04f, -0.04f, 0.16f, 0.26f, 1.18f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
+        drawBox(0f, 0.012f, -0.61f, 4.32f, 0.028f, 0.035f, 0.58f, 0.06f, 0.08f, 0.08f, 8f)
+        // Front vertical paneled frame recess + subtle brass trim + music ledge + sheet music
+        drawBox(0f, 1.08f, -0.60f, 4.22f, 1.38f, 0.04f, f.baseR * 1.18f + 0.015f, f.baseG * 1.18f + 0.015f, f.baseB * 1.18f + 0.015f, f.specularStrength, f.shininess)
+        drawBox(0f, 0.36f, -0.54f, 2.86f, 0.05f, 0.18f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
+        drawBox(0f, 0.15f, -0.60f, 0.52f, 0.04f, 0.016f, 0.86f, 0.70f, 0.34f, 0.94f, 96f)
+        drawSheetMusicOnStand(0f, 0.68f, -0.55f, -6f)
+        // Front legs/toe blocks + brass casters
+        for (lx in listOf(-2.06f, 2.06f)) {
+            drawShadowDisc(lx, -1.258f, -0.06f, 0.28f, 0.28f)
+            drawBox(lx, -0.74f, -0.06f, 0.18f, 1.06f, 0.26f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
+            drawLimb(Vec3(lx, -1.22f, -0.06f), Vec3(lx, -1.27f, -0.06f), 0.072f, 0.84f, 0.68f, 0.30f, 0.94f, 96f)
+        }
         drawPedals(0.10f, sustain, sostenuto, soft)
+    }
+
+    private fun drawSheetMusicOnStand(cx: Float, cy: Float, cz: Float, tiltDeg: Float) {
+        // Left & right ivory music pages with subtle printed staff bands
+        for (side in listOf(-0.42f, 0.42f)) {
+            Matrix.setIdentityM(modelM, 0)
+            Matrix.translateM(modelM, 0, cx + side, cy, cz)
+            Matrix.rotateM(modelM, 0, tiltDeg, 1f, 0f, 0f)
+            Matrix.scaleM(modelM, 0, 0.76f, 0.92f, 0.018f)
+            drawMesh(boxMesh, 0.94f, 0.91f, 0.84f, 0.12f, 10f)
+        }
     }
 
     private fun drawPedals(baseZ: Float, sustain: Float, sostenuto: Float, soft: Float) {
@@ -699,40 +766,60 @@ private class PerformanceSceneRenderer {
 
     private fun drawPianistBody(b: BodyKinematicsState, ch: PianistCharacterPreset) {
         val skin = ch.skinRgb; val hair = ch.hairRgb; val coat = ch.coatRgb; val pants = ch.trousersRgb
-        // Torso & shoulders (tailored silhouette)
-        drawLimb(b.pelvis, b.spineMid, 0.33f * ch.shoulderScale, coat[0], coat[1], coat[2], 0.18f, 18f)
-        drawLimb(b.spineMid, b.neckBase, 0.38f * ch.shoulderScale, coat[0], coat[1], coat[2], 0.20f, 20f)
-        drawLimb(b.leftShoulder, b.rightShoulder, 0.19f, coat[0], coat[1], coat[2], 0.20f, 20f)
-        // Subtle crisp collar
-        drawSphere(b.neckBase, 0.12f, 0.11f, 0.12f, 0.90f, 0.88f, 0.84f, 0.12f, 12f)
-        // Neck & head
-        drawLimb(b.neckBase, b.headCenter, 0.105f, skin[0], skin[1], skin[2], 0.22f, 16f)
-        drawSphere(b.headCenter, 0.22f, 0.27f, 0.24f, skin[0], skin[1], skin[2], 0.25f, 18f)
-        // Sculpted hair cap
-        drawSphere(b.headCenter + Vec3(0f, 0.075f, 0.04f), 0.238f, 0.235f, 0.248f, hair[0], hair[1], hair[2], 0.32f, 28f)
-        // Arms (2-bone shoulder -> elbow -> wrist!)
-        drawSphere(b.leftShoulder, 0.145f, 0.145f, 0.145f, coat[0], coat[1], coat[2], 0.18f, 18f)
-        drawSphere(b.rightShoulder, 0.145f, 0.145f, 0.145f, coat[0], coat[1], coat[2], 0.18f, 18f)
-        drawLimb(b.leftShoulder, b.leftElbow, 0.115f, coat[0], coat[1], coat[2], 0.18f, 18f)
-        drawLimb(b.rightShoulder, b.rightElbow, 0.115f, coat[0], coat[1], coat[2], 0.18f, 18f)
-        drawSphere(b.leftElbow, 0.105f, 0.105f, 0.105f, coat[0], coat[1], coat[2], 0.18f, 18f)
-        drawSphere(b.rightElbow, 0.105f, 0.105f, 0.105f, coat[0], coat[1], coat[2], 0.18f, 18f)
-        val wristL = b.leftElbow + (b.leftShoulder - b.leftElbow) * 0f // placeholder replaced by actual wrist below
-        // Legs (thighs, shins, shoes on pedals)
-        drawLimb(b.leftHip, b.leftKnee, 0.145f, pants[0], pants[1], pants[2], 0.15f, 14f)
-        drawLimb(b.rightHip, b.rightKnee, 0.145f, pants[0], pants[1], pants[2], 0.15f, 14f)
-        drawLimb(b.leftKnee, b.leftAnkle, 0.112f, pants[0], pants[1], pants[2], 0.15f, 14f)
-        drawLimb(b.rightKnee, b.rightAnkle, 0.112f, pants[0], pants[1], pants[2], 0.15f, 14f)
-        drawLimb(b.leftAnkle, b.leftToe, 0.088f, 0.04f, 0.04f, 0.05f, 0.72f, 52f)
-        drawLimb(b.rightAnkle, b.rightToe, 0.088f, 0.04f, 0.04f, 0.05f, 0.72f, 52f)
-        @Suppress("UNUSED_VARIABLE") val unused = wristL
+        // Tailored torso (pelvis -> waist -> upper chest) with solid outward geometry
+        drawSphere(b.pelvis, 0.36f * ch.shoulderScale, 0.22f, 0.24f, pants[0], pants[1], pants[2], 0.14f, 14f)
+        drawLimb(b.pelvis, b.spineMid, 0.31f * ch.shoulderScale, coat[0], coat[1], coat[2], 0.18f, 18f, tapered = false)
+        drawLimb(b.spineMid, b.neckBase, 0.37f * ch.shoulderScale, coat[0], coat[1], coat[2], 0.20f, 22f, tapered = false)
+        drawSphere(b.neckBase + Vec3(0f, -0.08f, 0f), 0.34f * ch.shoulderScale, 0.17f, 0.21f, coat[0], coat[1], coat[2], 0.20f, 22f)
+        drawLimb(b.leftShoulder, b.rightShoulder, 0.165f, coat[0], coat[1], coat[2], 0.20f, 22f)
+        // Crisp white dress shirt front & collar peeking cleanly at the neckline
+        drawSphere(b.neckBase + Vec3(0f, -0.10f, -0.14f), 0.12f, 0.15f, 0.08f, 0.92f, 0.90f, 0.87f, 0.12f, 12f)
+        drawSphere(b.neckBase + Vec3(0f, -0.02f, 0f), 0.128f, 0.095f, 0.128f, 0.92f, 0.90f, 0.87f, 0.12f, 12f)
+        // Neck & sculpted human head (chin/jaw -> face -> ears -> multi-volume hair)
+        drawLimb(b.neckBase, b.headCenter + Vec3(0f, -0.08f, 0f), 0.098f, skin[0], skin[1], skin[2], 0.22f, 16f, tapered = true)
+        drawSphere(b.headCenter, 0.215f, 0.265f, 0.232f, skin[0], skin[1], skin[2], 0.24f, 18f)
+        drawSphere(b.headCenter + Vec3(-0.205f, -0.01f, 0.01f), 0.042f, 0.068f, 0.036f, skin[0] * 0.94f, skin[1] * 0.90f, skin[2] * 0.90f, 0.2f, 14f)
+        drawSphere(b.headCenter + Vec3(0.205f, -0.01f, 0.01f), 0.042f, 0.068f, 0.036f, skin[0] * 0.94f, skin[1] * 0.90f, skin[2] * 0.90f, 0.2f, 14f)
+        // Hair crown + back volume
+        drawSphere(b.headCenter + Vec3(0f, 0.082f, 0.036f), 0.234f, 0.220f, 0.242f, hair[0], hair[1], hair[2], 0.34f, 32f)
+        drawSphere(b.headCenter + Vec3(0f, -0.015f, 0.14f), 0.205f, 0.185f, 0.145f, hair[0], hair[1], hair[2], 0.30f, 28f)
+        // Arms (rounded shoulders -> tapered upper arms -> rounded elbows)
+        drawSphere(b.leftShoulder, 0.148f, 0.148f, 0.148f, coat[0], coat[1], coat[2], 0.18f, 20f)
+        drawSphere(b.rightShoulder, 0.148f, 0.148f, 0.148f, coat[0], coat[1], coat[2], 0.18f, 20f)
+        drawLimb(b.leftShoulder, b.leftElbow, 0.122f, coat[0], coat[1], coat[2], 0.18f, 20f, tapered = true)
+        drawLimb(b.rightShoulder, b.rightElbow, 0.122f, coat[0], coat[1], coat[2], 0.18f, 20f, tapered = true)
+        drawSphere(b.leftElbow, 0.098f, 0.098f, 0.098f, coat[0], coat[1], coat[2], 0.18f, 20f)
+        drawSphere(b.rightElbow, 0.098f, 0.098f, 0.098f, coat[0], coat[1], coat[2], 0.18f, 20f)
+        // Legs (rounded hips -> tapered thighs -> knees -> shins -> glossy dress shoes)
+        drawSphere(b.leftHip, 0.14f, 0.13f, 0.14f, pants[0], pants[1], pants[2], 0.14f, 14f)
+        drawSphere(b.rightHip, 0.14f, 0.13f, 0.14f, pants[0], pants[1], pants[2], 0.14f, 14f)
+        drawLimb(b.leftHip, b.leftKnee, 0.148f, pants[0], pants[1], pants[2], 0.15f, 14f, tapered = true)
+        drawLimb(b.rightHip, b.rightKnee, 0.148f, pants[0], pants[1], pants[2], 0.15f, 14f, tapered = true)
+        drawSphere(b.leftKnee, 0.105f, 0.105f, 0.105f, pants[0], pants[1], pants[2], 0.15f, 14f)
+        drawSphere(b.rightKnee, 0.105f, 0.105f, 0.105f, pants[0], pants[1], pants[2], 0.15f, 14f)
+        drawLimb(b.leftKnee, b.leftAnkle, 0.112f, pants[0], pants[1], pants[2], 0.15f, 14f, tapered = true)
+        drawLimb(b.rightKnee, b.rightAnkle, 0.112f, pants[0], pants[1], pants[2], 0.15f, 14f, tapered = true)
+        drawLimb(b.leftAnkle, b.leftToe, 0.086f, 0.04f, 0.04f, 0.05f, 0.78f, 64f, tapered = true)
+        drawLimb(b.rightAnkle, b.rightToe, 0.086f, 0.04f, 0.04f, 0.05f, 0.78f, 64f, tapered = true)
     }
 
-    private fun drawArticulatedHands(frame: PerformanceFrameState, ch: PianistCharacterPreset) {
-        // Connect forearms seamlessly from elbows straight into the AnatomicalHandMeshBuffer wrists!
+    private fun drawArticulatedHands(
+        frame: PerformanceFrameState,
+        ch: PianistCharacterPreset,
+        camX: Float,
+        camY: Float,
+        camZ: Float,
+        env: PerformanceEnvironmentPreset,
+        lightMult: Float
+    ) {
+        // Connect tapered forearms + crisp white shirt cuffs seamlessly into the wrists
         val coat = ch.coatRgb
-        drawLimb(frame.body.leftElbow, frame.leftSkeleton.wristCenter + Vec3(0f, 0f, 0.34f), 0.095f, coat[0], coat[1], coat[2], 0.18f, 18f)
-        drawLimb(frame.body.rightElbow, frame.rightSkeleton.wristCenter + Vec3(0f, 0f, 0.34f), 0.095f, coat[0], coat[1], coat[2], 0.18f, 18f)
+        val leftWristJoin = frame.leftSkeleton.wristCenter + Vec3(0f, 0f, 0.34f)
+        val rightWristJoin = frame.rightSkeleton.wristCenter + Vec3(0f, 0f, 0.34f)
+        drawLimb(frame.body.leftElbow, leftWristJoin, 0.098f, coat[0], coat[1], coat[2], 0.18f, 18f, tapered = true)
+        drawLimb(frame.body.rightElbow, rightWristJoin, 0.098f, coat[0], coat[1], coat[2], 0.18f, 18f, tapered = true)
+        drawLimb(leftWristJoin + Vec3(0f, 0f, 0.04f), frame.leftSkeleton.wristCenter + Vec3(0f, 0f, 0.28f), 0.078f, 0.93f, 0.91f, 0.88f, 0.14f, 14f)
+        drawLimb(rightWristJoin + Vec3(0f, 0f, 0.04f), frame.rightSkeleton.wristCenter + Vec3(0f, 0f, 0.28f), 0.078f, 0.93f, 0.91f, 0.88f, 0.14f, 14f)
 
         leftHandBuf.updateFromSkeleton(frame.leftSkeleton, HandSkinPreset.STUDIO_3D)
         rightHandBuf.updateFromSkeleton(frame.rightSkeleton, HandSkinPreset.STUDIO_3D)
@@ -743,10 +830,10 @@ private class PerformanceSceneRenderer {
         GLES30.glUniformMatrix4fv(hMvp, 1, false, vpM, 0)
         GLES30.glUniform3fv(hSkin, 1, ch.skinRgb, 0)
         GLES30.glUniform3fv(hSleeve, 1, ch.coatRgb, 0)
-        GLES30.glUniform1f(hLightMult, 1.0f)
-        GLES30.glUniform3f(hKeyLight, 1.0f, 0.94f, 0.85f)
-        GLES30.glUniform3f(hRimLight, 0.86f, 0.72f, 0.46f)
-        GLES30.glUniform3f(hCamPos, smoothCam.targetX, 2.2f, smoothCam.distance)
+        GLES30.glUniform1f(hLightMult, lightMult)
+        GLES30.glUniform3fv(hKeyLight, 1, env.keyLightColor, 0)
+        GLES30.glUniform3fv(hRimLight, 1, env.rimLightColor, 0)
+        GLES30.glUniform3f(hCamPos, camX, camY, camZ)
 
         drawHandMesh(leftHandVbo, leftHandIbo, leftHandBuf.indexCount)
         drawHandMesh(rightHandVbo, rightHandIbo, rightHandBuf.indexCount)
@@ -780,14 +867,30 @@ private class PerformanceSceneRenderer {
         drawMesh(sphereMesh, r, g, b, spec, shine)
     }
 
-    private fun drawLimb(a: Vec3, b: Vec3, radius: Float, r: Float, g: Float, bl: Float, spec: Float, shine: Float) {
+    private fun drawShadowDisc(cx: Float, cy: Float, cz: Float, rx: Float, rz: Float) {
+        Matrix.setIdentityM(modelM, 0)
+        Matrix.translateM(modelM, 0, cx, cy, cz)
+        Matrix.scaleM(modelM, 0, rx, 1f, rz)
+        drawMesh(shadowDiscMesh, 0.015f, 0.012f, 0.018f, 0.0f, 4f)
+    }
+
+    private fun drawLimb(
+        a: Vec3,
+        b: Vec3,
+        radius: Float,
+        r: Float,
+        g: Float,
+        bl: Float,
+        spec: Float,
+        shine: Float,
+        tapered: Boolean = false
+    ) {
         val diff = b - a
         val len = diff.length().coerceAtLeast(1e-4f)
         val mid = Vec3((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f, (a.z + b.z) * 0.5f)
         val dir = diff.normalized()
         Matrix.setIdentityM(modelM, 0)
         Matrix.translateM(modelM, 0, mid.x, mid.y, mid.z)
-        // Rotate unit Y axis onto dir
         val dot = dir.y.coerceIn(-1f, 1f)
         if (dot < 0.9999f) {
             if (dot < -0.9999f) {
@@ -800,7 +903,7 @@ private class PerformanceSceneRenderer {
             }
         }
         Matrix.scaleM(modelM, 0, radius, len, radius)
-        drawMesh(cylMesh, r, g, bl, spec, shine)
+        drawMesh(if (tapered) taperedCylMesh else cylMesh, r, g, bl, spec, shine)
     }
 
     private fun drawMesh(mesh: GpuMesh, r: Float, g: Float, b: Float, spec: Float, shine: Float) {
@@ -858,7 +961,9 @@ private class PerformanceSceneRenderer {
             void main() {
                 vec4 wp = uModel * vec4(aPos, 1.0);
                 vWorldPos = wp.xyz;
-                vNormal = normalize(mat3(uModel) * aNorm);
+                // Exact normal matrix so non-uniformly scaled limbs/head/boxes shade realistically
+                mat3 nMat = transpose(inverse(mat3(uModel)));
+                vNormal = normalize(nMat * aNorm);
                 gl_Position = uMvp * vec4(aPos, 1.0);
             }
         """
@@ -878,20 +983,26 @@ private class PerformanceSceneRenderer {
             void main() {
                 vec3 N = normalize(vNormal);
                 vec3 V = normalize(uCamPos - vWorldPos);
-                vec3 Lkey = normalize(vec3(0.45, 0.85, 0.55));
+                vec3 Lkey = normalize(vec3(0.42, 0.88, 0.52));
                 vec3 Lfill = normalize(vec3(-0.75, 0.35, 0.45));
-                vec3 Lrim = normalize(vec3(-0.20, 0.55, -0.85));
+                vec3 Lrim = normalize(vec3(-0.22, 0.52, -0.86));
+                // Warm overhead stage spotlight falloff centered on piano & pianist
+                float distXZ = length(vWorldPos.xz - vec2(0.0, -0.75));
+                float spot = clamp(1.0 - smoothstep(2.2, 11.5, distXZ) * 0.48, 0.52, 1.0);
                 float diffK = max(dot(N, Lkey), 0.0);
-                float diffF = max(dot(N, Lfill), 0.0) * 0.42;
-                float rim = pow(max(1.0 - max(dot(N, V), 0.0), 0.0), 2.8) * max(dot(N, Lrim) * 0.5 + 0.5, 0.25);
+                float diffF = max(dot(N, Lfill), 0.0) * 0.46;
+                float rim = pow(max(1.0 - max(dot(N, V), 0.0), 0.0), 2.6) * max(dot(N, Lrim) * 0.5 + 0.5, 0.25);
                 vec3 H = normalize(Lkey + V);
                 float spec = pow(max(dot(N, H), 0.0), uShininess) * uSpec;
-                // Subtle floor contact darkening
-                float contactAo = smoothstep(-1.35, -0.45, vWorldPos.y) * 0.32 + 0.68;
-                vec3 amb = uColor * 0.24 * contactAo;
-                vec3 col = amb + (uColor * (diffK * uKeyLight + diffF * uFillLight) + spec * uKeyLight + rim * uRimLight * 0.32) * uLightMult;
-                // Gentle filmic tone mapping
-                col = col / (col + vec3(0.85)) * 1.18;
+                // Secondary crisp clearcoat sheen for glossy lacquer & brass
+                float clearcoat = pow(max(dot(N, H), 0.0), uShininess * 2.2) * uSpec * 0.35;
+                // Hemisphere ambient (cool studio bounce from above + subtle warm bounce from floor)
+                float hemi = N.y * 0.5 + 0.5;
+                vec3 hemiAmb = mix(uColor * 0.19, uColor * 0.34, hemi);
+                float contactAo = smoothstep(-1.35, -0.35, vWorldPos.y) * 0.30 + 0.70;
+                vec3 col = hemiAmb * contactAo + (uColor * (diffK * uKeyLight * spot + diffF * uFillLight) + (spec + clearcoat) * uKeyLight * spot + rim * uRimLight * 0.36) * uLightMult;
+                // Filmic ACES-like soft roll-off
+                col = col / (col + vec3(0.82)) * 1.22;
                 fragColor = vec4(col, 1.0);
             }
         """

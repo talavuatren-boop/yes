@@ -65,6 +65,7 @@ fun PerformanceStudioScreen(
     val score = (activeContent as? LoadedScoreContent.Notation)?.score
 
     var settings by remember { mutableStateOf(PerformanceSettings()) }
+    var activeZoomDistance by remember { mutableFloatStateOf(PerformanceCameraPreset.FULL_PIANO.distance) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var activeTab by remember { mutableStateOf(Studio3dPanelTab.PIANO) }
     var manualOverrides by remember(score?.id) {
@@ -309,6 +310,75 @@ fun PerformanceStudioScreen(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                // Zoom levels row (Full Piano -> Wide -> Stage -> Close -> Hands + fine +/-)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = {
+                            val next = (glController.targetCamera.distance + 1.25f).coerceIn(2.0f, 16.5f)
+                            activeZoomDistance = next
+                            glController.setZoomDistance(next)
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("perf3d_zoom_out_button")
+                    ) {
+                        Icon(Icons.Outlined.ZoomOut, contentDescription = "Zoom out", tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                    PerformanceZoomPreset.entries.forEach { z ->
+                        val active = kotlin.math.abs(activeZoomDistance - z.distance) < 0.85f
+                        Surface(
+                            color = if (active) c.secondaryContainer else Color.Black.copy(alpha = 0.45f),
+                            border = BorderStroke(
+                                0.8.dp,
+                                if (active) c.secondary else Color.White.copy(alpha = 0.22f)
+                            ),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    settings = settings.copy(autoCameraEnabled = false)
+                                    activeZoomDistance = z.distance
+                                    glController.setZoomDistance(z.distance)
+                                }
+                                .heightIn(min = 36.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("perf3d_zoom_${z.name.lowercase()}")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = z.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (active) c.secondary else Color.White.copy(alpha = 0.88f),
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                    IconButton(
+                        onClick = {
+                            val next = (glController.targetCamera.distance - 1.25f).coerceIn(2.0f, 16.5f)
+                            activeZoomDistance = next
+                            glController.setZoomDistance(next)
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("perf3d_zoom_in_button")
+                    ) {
+                        Icon(Icons.Outlined.ZoomIn, contentDescription = "Zoom in", tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                }
+
                 // Camera presets horizontal row
                 Row(
                     modifier = Modifier
@@ -323,6 +393,7 @@ fun PerformanceStudioScreen(
                             selected = selected,
                             onClick = {
                                 settings = settings.copy(cameraPreset = preset, autoCameraEnabled = false)
+                                activeZoomDistance = preset.distance
                                 glController.applyCameraPreset(preset)
                             },
                             label = {
