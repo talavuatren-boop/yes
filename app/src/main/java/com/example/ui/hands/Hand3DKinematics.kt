@@ -50,7 +50,24 @@ data class FingerJointChain3D(
     val tipRadius: Float,
     val pressFrac: Float,
     val isPressed: Boolean,
-    val isBlackTarget: Boolean
+    val isBlackTarget: Boolean,
+    val targetTip: Vec3 = tip,
+    val targetMidi: Int = -1
+)
+
+data class HandCalibrationDebugEntry(
+    val hand: Hand,
+    val finger: Int,
+    val midi: Int,
+    val keyName: String,
+    val targetPos: Vec3,
+    val actualTip: Vec3,
+    val errorWorldUnits: Float,
+    val spanWhiteKeys: Float,
+    val wristPos: Vec3,
+    val onsetBeat: Double,
+    val releaseBeat: Double,
+    val confidence: Float
 )
 
 data class Hand3DSkeleton(
@@ -62,7 +79,9 @@ data class Hand3DSkeleton(
     val palmThicknessY: Float,
     val palmLengthZ: Float,
     val rollTiltRad: Float,
-    val fingers: Map<Int, FingerJointChain3D>
+    val fingers: Map<Int, FingerJointChain3D>,
+    val activeSpanWhiteKeys: Float = 0f,
+    val maxAllowedSpanWhiteKeys: Float = 10.8f
 )
 
 /**
@@ -71,103 +90,138 @@ data class Hand3DSkeleton(
 object Hand3DKinematics {
 
     const val KEYBED_WIDTH = 4.30f
-    const val KEYBED_Z_BACK = -0.62f
+    const val KEYBED_Z_BACK = 0.00f
     const val KEYBED_Z_FRONT = 0.56f
-    const val BLACK_KEY_Z_BACK = -0.62f
-    const val BLACK_KEY_Z_FRONT = 0.14f
+    const val BLACK_KEY_Z_BACK = 0.00f
+    const val BLACK_KEY_Z_FRONT = 0.34f
     const val WHITE_KEY_TOP_Y = 0.0f
-    const val BLACK_KEY_TOP_Y = 0.056f
-    const val KEY_PRESS_DIP_Y = 0.044f
+    const val BLACK_KEY_TOP_Y = 0.078f
+    const val KEY_PRESS_DIP_Y = 0.048f
+    const val BLACK_KEY_PRESS_DIP_Y = 0.038f
 
     fun normXToWorldX(xFraction: Float): Float = (xFraction - 0.5f) * KEYBED_WIDTH
 
     fun worldXToNormX(worldX: Float): Float = (worldX / KEYBED_WIDTH) + 0.5f
 
+    const val MAX_SPAN_WHITE_KEYS_BASE = 10.8f // ~11th–12th maximum anatomical span
+
     /**
      * Computes full 3D anatomical hand skeleton and 3-joint IK finger positions over the keybed.
+     * Enforces constant bone lengths (never stretches fingers), shifts wrist X/Z dynamically for
+     * black keys and wide intervals, and tracks calibration accuracy relative to real key centers.
      */
     fun solveHandSkeleton(
         hand: Hand,
         pose: SmoothedHandPose,
         pressedFingerToMidi: Map<Int, Int>,
         keys: List<KeyRect>,
-        keyMap: Map<Int, KeyRect>
+        keyMap: Map<Int, KeyRect>,
+        handSizeScale: Float = 1.0f
     ): Hand3DSkeleton {
         val isLeft = hand == Hand.LEFT
         val mirror = if (isLeft) -1f else 1f
-        val whiteKeyNormW = keys.firstOrNull { !it.isBlack }?.widthFraction ?: (1f / 28f)
-        val whiteKeyWorldW = (whiteKeyNormW * KEYBED_WIDTH).coerceIn(0.082f, 0.22f)
-        // Unified 1:1 anatomical hand scale so palm, thumb, and fingers always maintain natural human proportions
-        val handScale = (whiteKeyWorldW / 0.100f).coerceIn(0.96f, 1.36f)
+        val safeUserScale = handSizeScale.coerceIn(0.85f, 1.18f)
+        val whiteKeyNormW = keys.firstOrNull { !it.isBlack }?.widthFraction ?: (1f / 52f)
+        val whiteKeyWorldW = (whiteKeyNormW * KEYBED_WIDTH).coerceIn(0.078f, 0.22f)
+        // Proportional anatomical scale keeping palm/fingers consistent with real grand piano key widths
+        val baseKeyScale = (whiteKeyWorldW / 0.088f).coerceIn(0.92f, 1.38f)
+        val handScale = baseKeyScale * safeUserScale
 
         val centerWorldX = normXToWorldX(pose.centerXNorm)
 
-        // Smoothly damped wrist lateral pronation, drop, and roll tilt (no jitter)
+        // Smoothly damped wrist lateral pronation, drop, roll tilt & forward black-key slide
         val avgDeltaNorm = pose.smoothAvgDeltaNorm
-        val lateralLean = (avgDeltaNorm * KEYBED_WIDTH * 0.24f).coerceIn(-0.18f * handScale, 0.18f * handScale)
+        val lateralLean = (avgDeltaNorm * KEYBED_WIDTH * 0.20f).coerceIn(-0.16f * handScale, 0.16f * handScale)
         val avgPress = pose.smoothAvgPress
-        val wristDrop = avgPress * 0.016f * handScale
+        val wristDrop = avgPress * 0.014f * handScale
+        val forwardZ = pose.wristForwardZ.coerceIn(0f, 0.26f)
 
+        val blackArchLiftY = (forwardZ / 0.18f).coerceIn(0f, 1f) * 0.038f * handScale
         val wristCenter = Vec3(
-            x = centerWorldX + mirror * 0.018f * handScale - lateralLean * 0.22f,
-            y = 0.095f * handScale - wristDrop,
-            z = KEYBED_Z_FRONT + 0.13f * handScale
+            x = centerWorldX + mirror * 0.012f * handScale - lateralLean * 0.18f,
+            y = 0.106f * handScale + blackArchLiftY - wristDrop,
+            z = KEYBED_Z_FRONT + 0.14f * handScale - forwardZ
         )
         val forearmEnd = Vec3(
-            x = wristCenter.x + mirror * 0.052f * handScale - lateralLean * 0.28f,
+            x = wristCenter.x + mirror * 0.042f * handScale - lateralLean * 0.24f,
             y = wristCenter.y - 0.012f * handScale,
             z = wristCenter.z + 0.42f * handScale
         )
 
-        val rollTiltRad = ((avgDeltaNorm * 2.8f) + mirror * 0.025f).coerceIn(-0.18f, 0.18f)
+        val rollTiltRad = ((avgDeltaNorm * 2.4f) + mirror * 0.02f).coerceIn(-0.18f, 0.18f)
 
-        // Anatomical knuckle (MCP) offsets relative to wrist center
+        // Tight anatomical knuckle (MCP) offsets relative to wrist center (matches real adult hand width ~3.2 white keys)
         val mcpOffsets = mapOf(
-            1 to Vec3(-mirror * 0.082f * handScale, -0.008f * handScale, -0.090f * handScale),
-            2 to Vec3(-mirror * 0.092f * handScale, +0.014f * handScale, -0.252f * handScale),
-            3 to Vec3(-mirror * 0.026f * handScale, +0.018f * handScale, -0.268f * handScale),
-            4 to Vec3(+mirror * 0.036f * handScale, +0.014f * handScale, -0.252f * handScale),
-            5 to Vec3(+mirror * 0.094f * handScale, +0.008f * handScale, -0.222f * handScale)
+            1 to Vec3(-mirror * 0.086f * handScale, -0.008f * handScale, -0.086f * handScale),
+            2 to Vec3(-mirror * 0.080f * handScale, +0.014f * handScale, -0.214f * handScale),
+            3 to Vec3(-mirror * 0.022f * handScale, +0.018f * handScale, -0.232f * handScale),
+            4 to Vec3(+mirror * 0.032f * handScale, +0.014f * handScale, -0.218f * handScale),
+            5 to Vec3(+mirror * 0.084f * handScale, +0.008f * handScale, -0.194f * handScale)
         )
 
-        // Natural human phalanx proportions (~1.25x palm length, natural pianist reach)
+        // Reach-verified constant phalanx lengths covering both white and black keybeds without bone stretching
         val phalanxLengths = mapOf(
-            1 to Triple(0.106f * handScale, 0.080f * handScale, 0.062f * handScale),
-            2 to Triple(0.128f * handScale, 0.086f * handScale, 0.064f * handScale),
-            3 to Triple(0.142f * handScale, 0.094f * handScale, 0.070f * handScale),
-            4 to Triple(0.130f * handScale, 0.086f * handScale, 0.064f * handScale),
-            5 to Triple(0.102f * handScale, 0.070f * handScale, 0.054f * handScale)
+            1 to Triple(0.118f * handScale, 0.092f * handScale, 0.072f * handScale), // 0.282 * s
+            2 to Triple(0.142f * handScale, 0.098f * handScale, 0.072f * handScale), // 0.312 * s
+            3 to Triple(0.158f * handScale, 0.106f * handScale, 0.078f * handScale), // 0.342 * s
+            4 to Triple(0.144f * handScale, 0.098f * handScale, 0.072f * handScale), // 0.314 * s
+            5 to Triple(0.120f * handScale, 0.082f * handScale, 0.064f * handScale)  // 0.266 * s
         )
 
-        val fingerBaseR = 0.0255f * handScale
+        val fingerBaseR = 0.0235f * handScale
         val fingers = LinkedHashMap<Int, FingerJointChain3D>(5)
+
+        var minTipX = Float.MAX_VALUE
+        var maxTipX = -Float.MAX_VALUE
 
         for (f in 1..5) {
             val press = pose.fingerPress[f].coerceIn(0f, 1f)
-            val isPressed = pressedFingerToMidi.containsKey(f)
+            val pressedMidi = pressedFingerToMidi[f]
+            val isPressed = pressedMidi != null
             val targetNormX = if (pose.fingerTargetX[f] > 0f) pose.fingerTargetX[f] else pose.centerXNorm
             val isBlack = pose.fingerTargetIsBlack[f]
             val blackBlend = pose.fingerBlackBlend[f].coerceIn(0f, 1f)
-            val targetWorldX = normXToWorldX(targetNormX)
+            val exactKeyRect = pressedMidi?.let { keyMap[it] }
+            val targetWorldX = if (exactKeyRect != null) {
+                normXToWorldX(exactKeyRect.xFraction + exactKeyRect.widthFraction * 0.5f)
+            } else {
+                normXToWorldX(targetNormX)
+            }
 
-            val mcp = wristCenter + (mcpOffsets[f] ?: Vec3(0f, 0f, -0.26f))
+            val mcp = wristCenter + (mcpOffsets[f] ?: Vec3(0f, 0f, -0.22f))
 
-            // Smoothly blend surface height and Z depth between white keys and black keys
-            val keySurfaceY = BLACK_KEY_TOP_Y * blackBlend
-            val struckY = keySurfaceY - KEY_PRESS_DIP_Y * 0.65f
-            val hoverY = keySurfaceY + (0.042f + if (f == 1) -0.006f else 0.006f) * handScale
+            val radiusMul = when (f) {
+                1 -> 1.12f
+                3 -> 1.02f
+                5 -> 0.84f
+                else -> 0.96f
+            }
+            val tipR = fingerBaseR * radiusMul * 0.70f
+
+            // Exact contact heights accounting for tip pad radius so pressed fingertips ride cleanly ON TOP of keys!
+            val whiteKeyDepressedTopY = WHITE_KEY_TOP_Y - KEY_PRESS_DIP_Y * 0.90f
+            val blackKeyDepressedTopY = BLACK_KEY_TOP_Y - BLACK_KEY_PRESS_DIP_Y * 0.90f
+            val keySurfaceRestY = WHITE_KEY_TOP_Y + (BLACK_KEY_TOP_Y - WHITE_KEY_TOP_Y) * blackBlend
+            val keySurfacePressedY = whiteKeyDepressedTopY + (blackKeyDepressedTopY - whiteKeyDepressedTopY) * blackBlend
+            val struckY = keySurfacePressedY + tipR * 0.85f
+            val hoverY = keySurfaceRestY + (0.042f + if (f == 1) -0.005f else 0.006f) * handScale
             val targetY = hoverY + (struckY - hoverY) * press
 
             val whiteActiveZ = when (f) {
-                1 -> 0.36f
-                2 -> 0.17f
-                3 -> 0.13f
-                4 -> 0.17f
-                else -> 0.24f
+                1 -> 0.44f
+                2 -> 0.34f
+                3 -> 0.31f
+                4 -> 0.34f
+                else -> 0.39f
             }
-            val blackActiveZ = if (f == 1) 0.08f else -0.09f
+            val blackActiveZ = when (f) {
+                1 -> 0.25f
+                3 -> 0.17f
+                5 -> 0.22f
+                else -> 0.19f
+            }
             val activeZ = whiteActiveZ + (blackActiveZ - whiteActiveZ) * blackBlend
-            val targetZ = activeZ + (1f - press) * 0.018f
+            val targetZ = activeZ + (1f - press) * 0.016f
             val desiredTip = Vec3(targetWorldX, targetY, targetZ)
 
             val (l1, l2, l3) = phalanxLengths[f]!!
@@ -181,12 +235,8 @@ object Hand3DKinematics {
                 mirrorSign = mirror
             )
 
-            val radiusMul = when (f) {
-                1 -> 1.14f
-                3 -> 1.02f
-                5 -> 0.85f
-                else -> 0.96f
-            }
+            minTipX = min(minTipX, tip.x)
+            maxTipX = max(maxTipX, tip.x)
 
             fingers[f] = FingerJointChain3D(
                 fingerNumber = f,
@@ -195,24 +245,30 @@ object Hand3DKinematics {
                 dip = dip,
                 tip = tip,
                 baseRadius = fingerBaseR * radiusMul,
-                midRadius = fingerBaseR * radiusMul * 0.85f,
-                tipRadius = fingerBaseR * radiusMul * 0.72f,
+                midRadius = fingerBaseR * radiusMul * 0.84f,
+                tipRadius = tipR,
                 pressFrac = press,
                 isPressed = isPressed,
-                isBlackTarget = isBlack
+                isBlackTarget = isBlack,
+                targetTip = desiredTip,
+                targetMidi = pressedMidi ?: -1
             )
         }
+
+        val spanKeys = if (maxTipX >= minTipX) ((maxTipX - minTipX) / whiteKeyWorldW).coerceAtLeast(0f) else 0f
 
         return Hand3DSkeleton(
             hand = hand,
             centerXWorld = centerWorldX,
             wristCenter = wristCenter,
             forearmEnd = forearmEnd,
-            palmRadiusX = 0.205f * handScale,
-            palmThicknessY = 0.044f * handScale,
-            palmLengthZ = 0.27f * handScale,
+            palmRadiusX = 0.148f * handScale,
+            palmThicknessY = 0.042f * handScale,
+            palmLengthZ = 0.235f * handScale,
             rollTiltRad = rollTiltRad,
-            fingers = fingers
+            fingers = fingers,
+            activeSpanWhiteKeys = spanKeys,
+            maxAllowedSpanWhiteKeys = MAX_SPAN_WHITE_KEYS_BASE * safeUserScale
         )
     }
 
@@ -262,9 +318,9 @@ object Hand3DKinematics {
             return p
         }
 
-        var lo = 0.05f
-        var hi = 0.80f
-        repeat(16) {
+        var lo = 0.02f
+        var hi = 3.80f
+        repeat(24) {
             val mid = (lo + hi) * 0.5f
             val e = eval2D(mid)[3]
             if (hypot(e[0].toDouble(), e[1].toDouble()).toFloat() > dist) lo = mid else hi = mid
@@ -280,7 +336,8 @@ object Hand3DKinematics {
             return mcp + dir * x + u * y
         }
 
-        return Triple(toWorld(pts[1]), toWorld(pts[2]), clampedTip)
+        val solvedTip = if (rawDist > maxReach) clampedTip else toWorld(pts[3])
+        return Triple(toWorld(pts[1]), toWorld(pts[2]), solvedTip)
     }
 
     private operator fun Vec3.div(s: Float) = Vec3(x / s, y / s, z / s)

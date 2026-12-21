@@ -1,6 +1,7 @@
 package com.example.ui.performance3d
 
 import com.example.music.model.Hand
+import com.example.ui.hands.Hand3DKinematics
 import com.example.ui.hands.Vec3
 import kotlin.math.PI
 import kotlin.math.sin
@@ -70,22 +71,22 @@ internal object PerformancePianoAndPianistRenderer {
             ctx.drawBox(dx, 0.145f, -1.18f, 0.11f, 0.036f, 0.06f, 0.08f, 0.07f, 0.08f, 0.10f, 8f)
         }
 
-        // Keybed slab + sculpted side cheek blocks + beveled fallboard + keyslip
-        ctx.drawBox(0f, -0.14f, 0.06f, 4.68f, 0.18f, 1.34f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
-        ctx.drawBox(0f, -0.055f, 0.69f, 4.68f, 0.048f, 0.065f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
+        // Keybed slab + sculpted side cheek blocks + beveled fallboard + keyslip (aligned with z=0.00..0.56 keywell)
+        ctx.drawBox(0f, -0.14f, 0.28f, 4.68f, 0.18f, 0.72f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
+        ctx.drawBox(0f, -0.055f, 0.62f, 4.68f, 0.048f, 0.065f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
         for (side in listOf(-1f, 1f)) {
-            ctx.drawBox(side * 2.26f, 0.04f, 0.05f, 0.17f, 0.28f, 1.32f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
+            ctx.drawBox(side * 2.26f, 0.04f, 0.27f, 0.17f, 0.28f, 0.70f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
             ctx.drawSphere(Vec3(side * 2.26f, 0.06f, 0.62f), 0.085f, 0.14f, 0.12f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
         }
         // Rounded open fallboard + red felt key ribbon + embossed gold logo decal
-        ctx.drawBox(0f, 0.15f, -0.66f, 4.42f, 0.30f, 0.12f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
-        ctx.drawBox(0f, 0.012f, -0.61f, 4.32f, 0.028f, 0.036f, 0.62f, 0.06f, 0.08f, 0.08f, 8f)
-        ctx.drawBox(0f, 0.135f, -0.594f, 0.56f, 0.040f, 0.014f, 0.90f, 0.74f, 0.36f, 0.96f, 96f)
+        ctx.drawBox(0f, 0.15f, -0.06f, 4.42f, 0.30f, 0.12f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
+        ctx.drawBox(0f, 0.012f, -0.005f, 4.32f, 0.028f, 0.036f, 0.62f, 0.06f, 0.08f, 0.08f, 8f)
+        ctx.drawBox(0f, 0.135f, 0.006f, 0.56f, 0.040f, 0.014f, 0.90f, 0.74f, 0.36f, 0.96f, 96f)
 
         // Sculpted Music Desk + Textured Open Sheet Music + Brass Page Holders
-        ctx.drawBox(0f, 0.52f, -0.82f, 2.22f, 0.58f, 0.036f, f.baseR * 1.12f, f.baseG * 1.12f, f.baseB * 1.12f, f.specularStrength * 0.85f, f.shininess, rotX = -18f)
-        ctx.drawBox(0f, 0.26f, -0.71f, 2.28f, 0.038f, 0.16f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
-        drawSheetMusicPages(ctx, 0f, 0.54f, -0.785f, -18f)
+        ctx.drawBox(0f, 0.52f, -0.26f, 2.22f, 0.58f, 0.036f, f.baseR * 1.12f, f.baseG * 1.12f, f.baseB * 1.12f, f.specularStrength * 0.85f, f.shininess, rotX = -18f)
+        ctx.drawBox(0f, 0.26f, -0.15f, 2.28f, 0.038f, 0.16f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
+        drawSheetMusicPages(ctx, 0f, 0.54f, -0.225f, -18f)
 
         // Hinged Glossy Grand Lid + Brass Hinges + Prop Stick + Clasp
         for (hz in listOf(-0.85f, -2.05f, -3.25f)) {
@@ -153,13 +154,13 @@ internal object PerformancePianoAndPianistRenderer {
         for (px in listOf(-1.35f, 0f, 1.35f)) {
             ctx.drawBox(px, 1.16f, -0.578f, 1.10f, 1.06f, 0.025f, f.baseR * 0.92f, f.baseG * 0.92f, f.baseB * 0.92f, f.specularStrength, f.shininess)
         }
-        // Keybed, cheek blocks, keyslip, red felt & logo decal
-        ctx.drawBox(0f, -0.14f, -0.02f, 4.68f, 0.18f, 1.24f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
+        // Keybed, cheek blocks, keyslip, red felt & logo decal (aligned with z=0.00..0.56 keywell)
+        ctx.drawBox(0f, -0.14f, 0.26f, 4.68f, 0.18f, 0.68f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
         ctx.drawBox(0f, -0.055f, 0.57f, 4.68f, 0.048f, 0.06f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
         for (side in listOf(-1f, 1f)) {
-            ctx.drawBox(side * 2.26f, 0.04f, -0.04f, 0.17f, 0.28f, 1.20f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
+            ctx.drawBox(side * 2.26f, 0.04f, 0.26f, 0.17f, 0.28f, 0.66f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
         }
-        ctx.drawBox(0f, 0.012f, -0.61f, 4.32f, 0.028f, 0.036f, 0.62f, 0.06f, 0.08f, 0.08f, 8f)
+        ctx.drawBox(0f, 0.012f, -0.005f, 4.32f, 0.028f, 0.036f, 0.62f, 0.06f, 0.08f, 0.08f, 8f)
         ctx.drawBox(0f, 0.16f, -0.596f, 0.54f, 0.040f, 0.016f, 0.90f, 0.74f, 0.36f, 0.96f, 96f)
         // Music ledge + open textured sheet music
         ctx.drawBox(0f, 0.36f, -0.52f, 2.86f, 0.05f, 0.18f, f.baseR, f.baseG, f.baseB, f.specularStrength, f.shininess)
@@ -224,17 +225,18 @@ internal object PerformancePianoAndPianistRenderer {
         colorMode: FallingNoteColorMode,
         showKeyGlow: Boolean
     ) {
-        val keybedW = 4.30f
-        val zBack = -0.62f
-        val zFrontW = 0.56f
-        val zFrontB = 0.14f
+        val keybedW = Hand3DKinematics.KEYBED_WIDTH
+        val zBack = Hand3DKinematics.KEYBED_Z_BACK
+        val zFrontW = Hand3DKinematics.KEYBED_Z_FRONT
+        val zBackB = Hand3DKinematics.BLACK_KEY_Z_BACK
+        val zFrontB = Hand3DKinematics.BLACK_KEY_Z_FRONT
         val lenW = zFrontW - zBack
-        val lenB = zFrontB - zBack
+        val lenB = zFrontB - zBackB
 
         for (k in frame.keys) {
             if (k.isBlack) continue
             val depth = frame.keyPressDepths.getOrElse(k.midi) { 0f }
-            val dipY = depth * 0.048f
+            val dipY = depth * Hand3DKinematics.KEY_PRESS_DIP_Y
             val cx = ((k.xFraction + k.widthFraction * 0.5f) - 0.5f) * keybedW
             val kw = (k.widthFraction * keybedW * 0.92f).coerceAtLeast(0.02f)
             val isRight = frame.activeMidiHands[k.midi] == Hand.RIGHT
@@ -249,17 +251,25 @@ internal object PerformancePianoAndPianistRenderer {
         for (k in frame.keys) {
             if (!k.isBlack) continue
             val depth = frame.keyPressDepths.getOrElse(k.midi) { 0f }
-            val dipY = depth * 0.038f
+            val dipY = depth * Hand3DKinematics.BLACK_KEY_PRESS_DIP_Y
             val cx = ((k.xFraction + k.widthFraction * 0.5f) - 0.5f) * keybedW
-            val kw = (k.widthFraction * keybedW * 0.94f).coerceAtLeast(0.015f)
+            val kw = (k.widthFraction * keybedW * 0.96f).coerceAtLeast(0.016f)
             val isRight = frame.activeMidiHands[k.midi] == Hand.RIGHT
             val tint = NoteRibbonColors.colorFor(k.midi, isRight, colorMode)
             val lit = depth > 0.08f
-            val r = if (lit) tint[0] * 0.94f else 0.055f
-            val g = if (lit) tint[1] * 0.94f else 0.055f
-            val b = if (lit) tint[2] * 0.94f else 0.070f
+            // Crisp satin-ebony sides + slightly lighter glossy top playing cap so raised black keys pop cleanly against dark fallboards
+            val bodyR = if (lit) tint[0] * 0.78f else 0.065f
+            val bodyG = if (lit) tint[1] * 0.78f else 0.065f
+            val bodyB = if (lit) tint[2] * 0.78f else 0.082f
+            val capR = if (lit) tint[0] * 0.96f else 0.115f
+            val capG = if (lit) tint[1] * 0.96f else 0.115f
+            val capB = if (lit) tint[2] * 0.96f else 0.138f
             val em = if (lit && showKeyGlow) depth * 0.92f else 0f
-            ctx.drawBox(cx, 0.042f - dipY, (zBack + zFrontB) * 0.5f, kw, 0.072f, lenB, r, g, b, 0.78f, 72f, emissive = em)
+            val cz = (zBackB + zFrontB) * 0.5f
+            // Lower black-key stem (y: 0.002 .. 0.064 at rest)
+            ctx.drawBox(cx, 0.033f - dipY, cz, kw, 0.062f, lenB, bodyR, bodyG, bodyB, 0.64f, 52f, emissive = em * 0.8f)
+            // Tapered glossy upper cap (top surface exactly at BLACK_KEY_TOP_Y = 0.078f at rest, 0.040f pressed)
+            ctx.drawBox(cx, 0.069f - dipY, cz - 0.010f, kw * 0.78f, 0.018f, lenB * 0.92f, capR, capG, capB, 0.90f, 84f, emissive = em)
         }
     }
 
@@ -278,7 +288,7 @@ internal object PerformancePianoAndPianistRenderer {
 
         val keybedW = 4.30f
         val hitY = 0.085f
-        val zRibbon = -0.34f
+        val zRibbon = 0.04f
         val speedY = 0.68f // vertical world units per beat
         val maxFallH = 3.95f
         val keyByMidi = frame.keys.associateBy { it.midi }
@@ -303,7 +313,7 @@ internal object PerformancePianoAndPianistRenderer {
 
                 val col = NoteRibbonColors.colorFor(n.midi, n.hand == Hand.RIGHT, colorMode)
                 val velBoost = 0.70f + (n.velocity / 127f) * 0.30f
-                val zPos = if (k.isBlack) -0.44f else -0.26f
+                val zPos = if (k.isBlack) 0.14f else 0.28f
                 // Outer soft translucent neon aura
                 ctx.drawGlowRibbon(
                     cx, y0 + h * 0.5f, zPos,
@@ -330,13 +340,13 @@ internal object PerformancePianoAndPianistRenderer {
                 val kw = (k.widthFraction * keybedW * 0.95f).coerceAtLeast(0.02f)
                 val isRight = frame.activeMidiHands[k.midi] == Hand.RIGHT
                 val col = NoteRibbonColors.colorFor(k.midi, isRight, colorMode)
-                val zPos = if (k.isBlack) -0.42f else -0.22f
+                val zPos = if (k.isBlack) 0.14f else 0.28f
                 val beamH = 1.05f + depth * 0.95f
 
                 // Bright contact flare right across the pressed key
                 ctx.drawGlowRibbon(
-                    cx, 0.065f, zPos + 0.08f,
-                    kw * 1.35f, 0.12f, if (k.isBlack) 0.58f else 0.96f,
+                    cx, 0.078f, zPos + 0.06f,
+                    kw * 1.35f, 0.12f, if (k.isBlack) 0.34f else 0.54f,
                     col[0] * 0.75f + 0.25f, col[1] * 0.75f + 0.25f, col[2] * 0.75f + 0.25f,
                     alphaBottom = 0.88f * depth, alphaTop = 0.28f * depth
                 )
@@ -365,138 +375,144 @@ internal object PerformancePianoAndPianistRenderer {
         val isGown = ch == PianistCharacterPreset.CONCERT_TAILCOAT || ch == PianistCharacterPreset.MIDNIGHT_VELVET
         val sx = ch.shoulderScale
 
-        // 1. Anatomically sculpted tailored torso (wide shoulders -> cinched waist -> flared coat/gown hem)
+        // 1. Anatomically sculpted tailored torso (fuller chest, natural upper back, broad trapezius/shoulders)
         val torsoMid = Vec3(
             (b.pelvis.x + b.neckBase.x) * 0.5f,
-            (b.pelvis.y + b.neckBase.y) * 0.5f + 0.04f,
+            (b.pelvis.y + b.neckBase.y) * 0.5f + 0.05f,
             (b.pelvis.z + b.neckBase.z) * 0.5f
         )
-        val torsoH = (b.neckBase.y - b.pelvis.y).coerceAtLeast(0.85f) + 0.16f
-        val leanDegX = -(b.pelvis.z - b.neckBase.z) * 32f
+        val torsoH = (b.neckBase.y - b.pelvis.y).coerceAtLeast(0.88f) + 0.22f
+        val leanDegX = (b.pelvis.z - b.neckBase.z) * 34f
         val leanDegZ = -(b.neckBase.x - b.pelvis.x) * 28f
         ctx.drawModelMesh(
             torsoMesh,
             tx = torsoMid.x, ty = torsoMid.y, tz = torsoMid.z,
-            sx = 0.48f * sx, sy = torsoH, sz = 0.44f,
+            sx = 0.56f * sx, sy = torsoH, sz = 0.54f,
             r = coat[0], g = coat[1], b = coat[2],
-            spec = if (isGown) 0.28f else 0.18f, shine = if (isGown) 28f else 18f,
-            rotX = leanDegX, rotZ = leanDegZ,
+            spec = if (isGown) 0.24f else 0.14f, shine = if (isGown) 24f else 14f,
+            rotX = -leanDegX, rotZ = leanDegZ,
             texId = ctx.textures.fabricTex, texScaleU = 2f, texScaleV = 2f
         )
-        // Pelvis / seated coat tail drape on bench
+        // Smooth shoulder-slope trapezius bridge so neck & jacket shoulders look seamlessly human
+        ctx.drawSphere(
+            b.neckBase + Vec3(0f, -0.10f, 0.02f),
+            0.49f * sx, 0.16f, 0.24f,
+            coat[0], coat[1], coat[2],
+            0.14f, 14f,
+            texId = ctx.textures.fabricTex, texScale = 2f
+        )
+        // Pelvis / seated hips + natural coat tail resting smoothly onto bench cushion
         ctx.drawSphere(
             b.pelvis + Vec3(0f, -0.02f, 0.05f),
-            0.39f * sx, 0.19f, 0.30f,
+            0.44f * sx, 0.22f, 0.36f,
             if (isGown) coat[0] else pants[0],
             if (isGown) coat[1] else pants[1],
             if (isGown) coat[2] else pants[2],
-            0.16f, 16f
+            0.14f, 14f
         )
 
         // Tailored collar, white shirt V-front & bow-tie (or elegant evening gown neckline)
         if (!isGown) {
-            // Crisp white shirt front + collar
-            ctx.drawBox(b.neckBase.x, b.neckBase.y - 0.18f, b.neckBase.z - 0.19f, 0.22f, 0.32f, 0.06f, 0.94f, 0.92f, 0.88f, 0.12f, 12f, rotX = leanDegX)
-            ctx.drawSphere(b.neckBase + Vec3(0f, -0.02f, 0.01f), 0.125f, 0.085f, 0.125f, 0.94f, 0.92f, 0.88f, 0.12f, 12f)
-            // Classic black satin bow-tie & jacket notch lapels
-            ctx.drawBox(b.neckBase.x, b.neckBase.y - 0.06f, b.neckBase.z - 0.155f, 0.13f, 0.042f, 0.036f, 0.04f, 0.04f, 0.05f, 0.65f, 52f)
+            ctx.drawBox(b.neckBase.x, b.neckBase.y - 0.18f, b.neckBase.z - 0.21f, 0.24f, 0.34f, 0.07f, 0.94f, 0.92f, 0.88f, 0.10f, 10f, rotX = -leanDegX)
+            ctx.drawSphere(b.neckBase + Vec3(0f, -0.02f, 0.01f), 0.145f, 0.095f, 0.145f, 0.94f, 0.92f, 0.88f, 0.10f, 10f)
+            // Classic satin jacket collar wrapping cleanly around back of neck
+            ctx.drawSphere(b.neckBase + Vec3(0f, -0.04f, 0.055f), 0.162f, 0.092f, 0.142f, coat[0] * 1.12f, coat[1] * 1.12f, coat[2] * 1.12f, 0.22f, 20f)
+            ctx.drawBox(b.neckBase.x, b.neckBase.y - 0.06f, b.neckBase.z - 0.175f, 0.14f, 0.045f, 0.036f, 0.04f, 0.04f, 0.05f, 0.60f, 48f)
             for (side in listOf(-1f, 1f)) {
-                ctx.drawBox(b.neckBase.x + side * 0.11f, b.neckBase.y - 0.22f, b.neckBase.z - 0.21f, 0.09f, 0.38f, 0.04f, coat[0] * 1.15f, coat[1] * 1.15f, coat[2] * 1.15f, 0.38f, 36f, rotZ = side * -18f, rotX = leanDegX)
+                ctx.drawBox(b.neckBase.x + side * 0.12f, b.neckBase.y - 0.24f, b.neckBase.z - 0.23f, 0.10f, 0.40f, 0.045f, coat[0] * 1.15f, coat[1] * 1.15f, coat[2] * 1.15f, 0.32f, 30f, rotZ = side * -18f, rotX = -leanDegX)
             }
-            // Subtle champagne-gold jacket button at waist & pocket square
-            ctx.drawSphere(Vec3(torsoMid.x, torsoMid.y - 0.08f, torsoMid.z - 0.24f), 0.020f, 0.020f, 0.014f, 0.88f, 0.72f, 0.36f, 0.94f, 92f)
-            ctx.drawBox(torsoMid.x + 0.18f, torsoMid.y + 0.18f, torsoMid.z - 0.23f, 0.075f, 0.026f, 0.016f, 0.92f, 0.90f, 0.88f, 0.12f, 12f)
+            ctx.drawSphere(Vec3(torsoMid.x, torsoMid.y - 0.08f, torsoMid.z - 0.29f), 0.022f, 0.022f, 0.014f, 0.88f, 0.72f, 0.36f, 0.94f, 92f)
+            ctx.drawBox(torsoMid.x + 0.20f, torsoMid.y + 0.18f, torsoMid.z - 0.28f, 0.080f, 0.028f, 0.016f, 0.92f, 0.90f, 0.88f, 0.12f, 12f)
         } else {
-            // Subtle pearl necklace accent along collarbone for gown presets
-            ctx.drawSphere(b.neckBase + Vec3(0f, -0.09f, -0.15f), 0.018f, 0.018f, 0.018f, 0.95f, 0.92f, 0.86f, 0.92f, 96f)
-            for (dx in listOf(-0.07f, -0.036f, 0.036f, 0.07f)) {
-                ctx.drawSphere(b.neckBase + Vec3(dx, -0.075f, -0.14f + kotlin.math.abs(dx) * 0.22f), 0.014f, 0.014f, 0.014f, 0.95f, 0.92f, 0.86f, 0.92f, 96f)
+            ctx.drawSphere(b.neckBase + Vec3(0f, -0.09f, -0.17f), 0.019f, 0.019f, 0.019f, 0.95f, 0.92f, 0.86f, 0.92f, 96f)
+            for (dx in listOf(-0.075f, -0.038f, 0.038f, 0.075f)) {
+                ctx.drawSphere(b.neckBase + Vec3(dx, -0.075f, -0.155f + kotlin.math.abs(dx) * 0.24f), 0.015f, 0.015f, 0.015f, 0.95f, 0.92f, 0.86f, 0.92f, 96f)
             }
-            // Draped exposed shoulders / upper décolleté
-            ctx.drawSphere(b.neckBase + Vec3(0f, -0.09f, -0.12f), 0.24f * sx, 0.12f, 0.13f, skin[0], skin[1], skin[2], 0.24f, 18f)
+            ctx.drawSphere(b.neckBase + Vec3(0f, -0.09f, -0.13f), 0.27f * sx, 0.13f, 0.15f, skin[0], skin[1], skin[2], 0.20f, 14f)
         }
 
-        // 2. Sculpted Neck & Anatomically Rotating Head + Eyes + Brows + Lips + Character Hairstyle
-        ctx.drawLimb(b.neckBase + Vec3(0f, -0.04f, 0f), b.headCenter + Vec3(0f, -0.10f, 0.01f), 0.092f, skin[0], skin[1], skin[2], 0.22f, 16f, tapered = true)
+        // 2. Natural thicker sculpted neck & anatomically proportioned head + soft realistic hair
+        ctx.drawLimb(b.neckBase + Vec3(0f, -0.08f, 0.01f), b.headCenter + Vec3(0f, -0.10f, 0.02f), 0.118f, skin[0], skin[1], skin[2], 0.16f, 12f, tapered = true)
         val yawDeg = (b.headYawRad * 180f / PI.toFloat()).coerceIn(-28f, 28f)
-        val pitchDeg = (b.headPitchRad * 180f / PI.toFloat()).coerceIn(-8f, 28f)
+        val pitchDeg = (b.headPitchRad * 180f / PI.toFloat()).coerceIn(-8f, 26f)
 
-        // Sculpted anatomical head mesh (nose, brow, jaw, cheekbones baked into geometry!)
         ctx.drawModelMesh(
             headMesh,
             tx = b.headCenter.x, ty = b.headCenter.y, tz = b.headCenter.z,
-            sx = 0.225f, sy = 0.245f, sz = 0.235f,
+            sx = 0.238f, sy = 0.258f, sz = 0.248f,
             r = skin[0], g = skin[1], b = skin[2],
-            spec = 0.22f, shine = 18f,
+            spec = 0.16f, shine = 12f,
             rotX = pitchDeg, rotY = yawDeg
         )
         // Ears
         for (side in listOf(-1f, 1f)) {
             ctx.drawSphere(
-                b.headCenter + Vec3(side * 0.195f, -0.015f, 0.015f),
-                0.036f, 0.068f, 0.038f,
-                skin[0] * 0.92f, skin[1] * 0.88f, skin[2] * 0.88f, 0.2f, 14f,
+                b.headCenter + Vec3(side * 0.204f, -0.012f, 0.015f),
+                0.036f, 0.072f, 0.042f,
+                skin[0] * 0.92f, skin[1] * 0.88f, skin[2] * 0.88f, 0.16f, 10f,
                 rotY = yawDeg
             )
         }
-        // Subtle eyes (sclera + dark iris), eyebrows, and muted natural lip tint facing -Z
+        // Subtle eyes (sclera + dark iris), natural eyebrows, and muted lip tint
         for (side in listOf(-1f, 1f)) {
-            ctx.drawSphere(b.headCenter + Vec3(side * 0.068f, 0.025f, -0.198f), 0.022f, 0.014f, 0.012f, 0.95f, 0.94f, 0.92f, 0.65f, 64f, rotX = pitchDeg, rotY = yawDeg)
-            ctx.drawSphere(b.headCenter + Vec3(side * 0.068f, 0.024f, -0.206f), 0.012f, 0.012f, 0.010f, 0.10f, 0.08f, 0.09f, 0.90f, 92f, rotX = pitchDeg, rotY = yawDeg)
-            ctx.drawBox(b.headCenter.x + side * 0.070f, b.headCenter.y + 0.064f, b.headCenter.z - 0.202f, 0.056f, 0.013f, 0.012f, hair[0] * 0.9f, hair[1] * 0.9f, hair[2] * 0.9f, 0.14f, 12f, rotZ = side * 8f)
+            ctx.drawSphere(b.headCenter + Vec3(side * 0.072f, 0.025f, -0.210f), 0.023f, 0.014f, 0.012f, 0.95f, 0.94f, 0.92f, 0.65f, 64f, rotX = pitchDeg, rotY = yawDeg)
+            ctx.drawSphere(b.headCenter + Vec3(side * 0.072f, 0.024f, -0.218f), 0.012f, 0.012f, 0.010f, 0.10f, 0.08f, 0.09f, 0.90f, 92f, rotX = pitchDeg, rotY = yawDeg)
+            ctx.drawBox(b.headCenter.x + side * 0.074f, b.headCenter.y + 0.068f, b.headCenter.z - 0.212f, 0.058f, 0.014f, 0.014f, hair[0] * 0.9f, hair[1] * 0.9f, hair[2] * 0.9f, 0.10f, 10f, rotZ = side * 8f)
         }
-        ctx.drawSphere(b.headCenter + Vec3(0f, -0.108f, -0.198f), 0.044f, 0.016f, 0.018f, skin[0] * 0.84f, skin[1] * 0.52f, skin[2] * 0.52f, 0.34f, 28f, rotX = pitchDeg, rotY = yawDeg)
+        ctx.drawSphere(b.headCenter + Vec3(0f, -0.114f, -0.210f), 0.046f, 0.016f, 0.018f, skin[0] * 0.82f, skin[1] * 0.50f, skin[2] * 0.50f, 0.28f, 20f, rotX = pitchDeg, rotY = yawDeg)
 
-        // Character-Specific Multi-Volume Hairstyles
-        ctx.drawSphere(b.headCenter + Vec3(0f, 0.098f, 0.028f), 0.228f, 0.215f, 0.244f, hair[0], hair[1], hair[2], 0.38f, 36f, rotX = pitchDeg, rotY = yawDeg)
+        // Matte layered hairstyles wrapping crown, temples, sideburns & nape cleanly (no shiny egg helmet!)
+        ctx.drawSphere(b.headCenter + Vec3(0f, 0.088f, 0.026f), 0.242f, 0.228f, 0.256f, hair[0], hair[1], hair[2], 0.16f, 14f, rotX = pitchDeg, rotY = yawDeg)
+        ctx.drawSphere(b.headCenter + Vec3(0f, -0.04f, 0.118f), 0.210f, 0.196f, 0.168f, hair[0], hair[1], hair[2], 0.14f, 12f, rotX = pitchDeg, rotY = yawDeg)
+        for (side in listOf(-1f, 1f)) {
+            ctx.drawSphere(b.headCenter + Vec3(side * 0.172f, 0.032f, 0.058f), 0.088f, 0.148f, 0.152f, hair[0], hair[1], hair[2], 0.15f, 14f, rotX = pitchDeg, rotY = yawDeg)
+        }
         when (ch) {
             PianistCharacterPreset.CONCERT_TAILCOAT -> {
-                // Elena: elegant parted side waves + low concert chignon bun
-                ctx.drawSphere(b.headCenter + Vec3(-0.14f, 0.06f, -0.02f), 0.12f, 0.16f, 0.14f, hair[0], hair[1], hair[2], 0.42f, 38f, rotX = pitchDeg, rotY = yawDeg)
-                ctx.drawSphere(b.headCenter + Vec3(0.14f, 0.06f, -0.02f), 0.12f, 0.16f, 0.14f, hair[0], hair[1], hair[2], 0.42f, 38f, rotX = pitchDeg, rotY = yawDeg)
-                ctx.drawSphere(b.headCenter + Vec3(0f, -0.04f, 0.23f), 0.125f, 0.125f, 0.11f, hair[0], hair[1], hair[2], 0.42f, 38f, rotX = pitchDeg, rotY = yawDeg)
+                ctx.drawSphere(b.headCenter + Vec3(-0.155f, 0.04f, -0.02f), 0.125f, 0.175f, 0.145f, hair[0], hair[1], hair[2], 0.18f, 16f, rotX = pitchDeg, rotY = yawDeg)
+                ctx.drawSphere(b.headCenter + Vec3(0.155f, 0.04f, -0.02f), 0.125f, 0.175f, 0.145f, hair[0], hair[1], hair[2], 0.18f, 16f, rotX = pitchDeg, rotY = yawDeg)
+                ctx.drawSphere(b.headCenter + Vec3(0f, -0.06f, 0.24f), 0.132f, 0.132f, 0.116f, hair[0], hair[1], hair[2], 0.18f, 16f, rotX = pitchDeg, rotY = yawDeg)
             }
             PianistCharacterPreset.MIDNIGHT_VELVET -> {
-                // Maya: voluminous sculpted curls framing the face & neck
-                ctx.drawSphere(b.headCenter + Vec3(-0.17f, 0.01f, 0.04f), 0.125f, 0.21f, 0.16f, hair[0], hair[1], hair[2], 0.36f, 28f, rotX = pitchDeg, rotY = yawDeg)
-                ctx.drawSphere(b.headCenter + Vec3(0.17f, 0.01f, 0.04f), 0.125f, 0.21f, 0.16f, hair[0], hair[1], hair[2], 0.36f, 28f, rotX = pitchDeg, rotY = yawDeg)
-                ctx.drawSphere(b.headCenter + Vec3(0f, -0.06f, 0.16f), 0.19f, 0.18f, 0.14f, hair[0], hair[1], hair[2], 0.34f, 26f, rotX = pitchDeg, rotY = yawDeg)
+                ctx.drawSphere(b.headCenter + Vec3(-0.18f, -0.01f, 0.04f), 0.132f, 0.22f, 0.165f, hair[0], hair[1], hair[2], 0.16f, 14f, rotX = pitchDeg, rotY = yawDeg)
+                ctx.drawSphere(b.headCenter + Vec3(0.18f, -0.01f, 0.04f), 0.132f, 0.22f, 0.165f, hair[0], hair[1], hair[2], 0.16f, 14f, rotX = pitchDeg, rotY = yawDeg)
+                ctx.drawSphere(b.headCenter + Vec3(0f, -0.08f, 0.16f), 0.205f, 0.195f, 0.155f, hair[0], hair[1], hair[2], 0.15f, 14f, rotX = pitchDeg, rotY = yawDeg)
             }
             else -> {
-                // Julian / Sora: tailored brushed-back waves & clean tapered nape
-                ctx.drawSphere(b.headCenter + Vec3(0f, 0.16f, -0.06f), 0.195f, 0.11f, 0.18f, hair[0], hair[1], hair[2], 0.42f, 36f, rotX = pitchDeg, rotY = yawDeg)
-                ctx.drawSphere(b.headCenter + Vec3(0f, -0.02f, 0.135f), 0.192f, 0.175f, 0.145f, hair[0], hair[1], hair[2], 0.34f, 30f, rotX = pitchDeg, rotY = yawDeg)
+                // Soft swept-back crown & neat tapered back neckline
+                ctx.drawSphere(b.headCenter + Vec3(0f, 0.155f, -0.055f), 0.208f, 0.120f, 0.192f, hair[0], hair[1], hair[2], 0.18f, 16f, rotX = pitchDeg, rotY = yawDeg)
+                ctx.drawSphere(b.headCenter + Vec3(0f, -0.10f, 0.115f), 0.158f, 0.125f, 0.132f, hair[0], hair[1], hair[2], 0.14f, 12f, rotX = pitchDeg, rotY = yawDeg)
             }
         }
 
-        // 3. Sculpted Upper Arms & Shoulders (smooth muscle taper + rounded deltoids)
+        // 3. Fuller Tailored Upper Arms & Rounded Deltoid Shoulders
         for ((sh, el) in listOf(b.leftShoulder to b.leftElbow, b.rightShoulder to b.rightElbow)) {
-            ctx.drawSphere(sh, 0.145f, 0.142f, 0.145f, coat[0], coat[1], coat[2], 0.20f, 20f, texId = ctx.textures.fabricTex, texScale = 2f)
-            ctx.drawCustomLimb(upperLimbMesh, sh, el, 0.126f, 0.126f, coat[0], coat[1], coat[2], 0.18f, 18f, texId = ctx.textures.fabricTex, texScale = 2f)
-            ctx.drawSphere(el, 0.096f, 0.096f, 0.096f, coat[0], coat[1], coat[2], 0.18f, 18f)
+            ctx.drawSphere(sh, 0.182f, 0.174f, 0.182f, coat[0], coat[1], coat[2], 0.14f, 14f, texId = ctx.textures.fabricTex, texScale = 2f)
+            ctx.drawCustomLimb(upperLimbMesh, sh, el, 0.162f, 0.156f, coat[0], coat[1], coat[2], 0.14f, 14f, texId = ctx.textures.fabricTex, texScale = 2f)
+            ctx.drawSphere(el, 0.128f, 0.128f, 0.128f, coat[0], coat[1], coat[2], 0.14f, 14f)
         }
 
-        // 4. Sculpted Legs & Sleek Concert Dress Shoes grounded on Pedals
+        // 4. Fuller Tailored Suit Trousers & Sleek Concert Dress Shoes grounded on Pedals
         for ((hip, knee, ankle, toe) in listOf(
             Quad(b.leftHip, b.leftKnee, b.leftAnkle, b.leftToe),
             Quad(b.rightHip, b.rightKnee, b.rightAnkle, b.rightToe)
         )) {
-            ctx.drawSphere(hip, 0.148f, 0.132f, 0.15f, pants[0], pants[1], pants[2], 0.14f, 14f)
-            ctx.drawCustomLimb(upperLimbMesh, hip, knee, 0.152f, 0.146f, pants[0], pants[1], pants[2], 0.15f, 14f, texId = ctx.textures.fabricTex, texScale = 2f)
-            ctx.drawSphere(knee, 0.106f, 0.106f, 0.108f, pants[0], pants[1], pants[2], 0.15f, 14f)
-            ctx.drawCustomLimb(lowerLimbMesh, knee, ankle, 0.112f, 0.106f, pants[0], pants[1], pants[2], 0.15f, 14f, texId = ctx.textures.fabricTex, texScale = 2f)
-            // Dress shoe oriented from ankle toward toe with subtle gloss
+            ctx.drawSphere(hip, 0.182f, 0.164f, 0.186f, pants[0], pants[1], pants[2], 0.12f, 12f)
+            ctx.drawCustomLimb(upperLimbMesh, hip, knee, 0.188f, 0.180f, pants[0], pants[1], pants[2], 0.13f, 12f, texId = ctx.textures.fabricTex, texScale = 2f)
+            ctx.drawSphere(knee, 0.136f, 0.136f, 0.138f, pants[0], pants[1], pants[2], 0.13f, 12f)
+            ctx.drawCustomLimb(lowerLimbMesh, knee, ankle, 0.142f, 0.136f, pants[0], pants[1], pants[2], 0.13f, 12f, texId = ctx.textures.fabricTex, texScale = 2f)
+            ctx.drawSphere(ankle, 0.088f, 0.088f, 0.092f, pants[0], pants[1], pants[2], 0.12f, 12f)
             val midShoe = Vec3((ankle.x + toe.x) * 0.5f, (ankle.y + toe.y) * 0.5f - 0.025f, (ankle.z + toe.z) * 0.5f)
             val pitchShoe = ((ankle.y - toe.y) * 85f).coerceIn(-12f, 22f)
             ctx.drawModelMesh(
                 shoeMesh,
                 tx = midShoe.x, ty = midShoe.y, tz = midShoe.z,
-                sx = 0.23f, sy = 0.22f, sz = 0.62f,
+                sx = 0.25f, sy = 0.24f, sz = 0.64f,
                 r = 0.045f, g = 0.042f, b = 0.052f,
                 spec = 0.85f, shine = 78f,
                 rotX = pitchShoe
             )
-            ctx.drawSoftShadow(midShoe.x, -1.260f, midShoe.z, 0.24f, 0.40f, alpha = 0.45f)
+            ctx.drawSoftShadow(midShoe.x, -1.260f, midShoe.z, 0.25f, 0.42f, alpha = 0.48f)
         }
     }
 

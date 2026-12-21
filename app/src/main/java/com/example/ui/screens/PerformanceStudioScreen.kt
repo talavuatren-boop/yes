@@ -35,6 +35,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -43,6 +44,8 @@ import com.example.audio.PlaybackState
 import com.example.data.repository.LoadedScoreContent
 import com.example.music.model.Hand
 import com.example.music.model.midiNoteName
+import com.example.ui.hands.Hand3DKinematics
+import com.example.ui.hands.HandCalibrationDebugEntry
 import com.example.ui.performance3d.*
 import com.example.ui.theme.StudioTheme
 import kotlinx.coroutines.isActive
@@ -88,6 +91,9 @@ fun PerformanceStudioScreen(
 
     val animationEngine = remember { PerformanceAnimationEngine() }
     val glController = remember { PerformanceStageGlController() }
+    var calibrationEntries by remember { mutableStateOf<List<HandCalibrationDebugEntry>>(emptyList()) }
+    var leftSpanKeys by remember { mutableFloatStateOf(0f) }
+    var rightSpanKeys by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(score?.id, assignment) {
         animationEngine.setResolvedPerformance(score?.id, assignment?.resolvedEvents.orEmpty())
@@ -96,6 +102,7 @@ fun PerformanceStudioScreen(
     // Zero-drift frame loop synchronized directly to PlaybackEngine.interpolatedBeat()
     LaunchedEffect(playbackEngine, settings) {
         var lastNs = withFrameNanos { it }
+        var lastHudNs = 0L
         while (isActive) {
             withFrameNanos { nowNs ->
                 val dt = ((nowNs - lastNs) / 1_000_000_000.0).toFloat().coerceIn(0.004f, 0.05f)
@@ -104,6 +111,14 @@ fun PerformanceStudioScreen(
                 val liveBeat = playbackEngine.interpolatedBeat(nowNs)
                 val frame = animationEngine.stepFrame(st, liveBeat, dt, settings)
                 glController.pushFrame(frame, settings, st.isPlaying)
+                if (settings.showCalibrationDebug && nowNs - lastHudNs >= 75_000_000L) {
+                    lastHudNs = nowNs
+                    calibrationEntries = frame.calibrationEntries
+                    leftSpanKeys = frame.leftSkeleton.activeSpanWhiteKeys
+                    rightSpanKeys = frame.rightSkeleton.activeSpanWhiteKeys
+                } else if (!settings.showCalibrationDebug && calibrationEntries.isNotEmpty()) {
+                    calibrationEntries = emptyList()
+                }
             }
         }
     }
@@ -206,7 +221,7 @@ fun PerformanceStudioScreen(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "· ${settings.character.displayName} · Procedural Rig",
+                                text = "· ${settings.environment.displayName} · ${if (settings.useGlbModels) "GLB" else "Procedural"}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White.copy(alpha = 0.72f),
                                 maxLines = 1,
@@ -267,6 +282,148 @@ fun PerformanceStudioScreen(
                         modifier = Modifier.testTag("perf3d_settings_button")
                     ) {
                         Icon(Icons.Outlined.Tune, contentDescription = "Studio Settings", tint = c.secondary)
+                    }
+                }
+            }
+        }
+
+        // Quick 1-tap 3D Scene / GLB Environment Strip below top bar
+        AnimatedVisibility(
+            visible = !focusMode,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .statusBarsPadding()
+                .padding(top = 56.dp, start = 10.dp, end = 10.dp)
+        ) {
+            val quickEnvs = listOf(
+                PerformanceEnvironmentPreset.CONCERT_HALL to "Hall GLB",
+                PerformanceEnvironmentPreset.THEATRE_STAGE to "Theatre GLB",
+                PerformanceEnvironmentPreset.DARK_STUDIO to "Studio",
+                PerformanceEnvironmentPreset.LUXURY_ROOM to "Room"
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                quickEnvs.forEach { (preset, label) ->
+                    val selected = settings.environment == preset
+                    Surface(
+                        color = if (selected) c.secondary.copy(alpha = 0.90f) else Color.Black.copy(alpha = 0.46f),
+                        border = BorderStroke(0.8.dp, if (selected) c.secondary else Color.White.copy(alpha = 0.25f)),
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(50))
+                            .clickable {
+                                settings = settings.copy(
+                                    environment = preset,
+                                    useGlbModels = true
+                                )
+                            }
+                            .testTag("perf3d_env_chip_${preset.name.lowercase()}")
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) Color(0xFF1A140B) else Color.White.copy(alpha = 0.88f),
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+                val cheering = settings.audienceCheerActive
+                Surface(
+                    color = if (cheering) Color(0xFFE6A23C).copy(alpha = 0.92f) else Color.Black.copy(alpha = 0.46f),
+                    border = BorderStroke(0.8.dp, if (cheering) Color(0xFFFFD67A) else Color.White.copy(alpha = 0.25f)),
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(50))
+                        .clickable {
+                            settings = settings.copy(
+                                showAudience = true,
+                                audienceCheerActive = !cheering
+                            )
+                        }
+                        .testTag("perf3d_cheer_toggle_chip")
+                ) {
+                    Text(
+                        text = if (cheering) "Clapping" else "Cheer",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (cheering) FontWeight.Bold else FontWeight.Medium,
+                        color = if (cheering) Color(0xFF1A140B) else Color.White.copy(alpha = 0.88f),
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
+
+        // Toggleable 3D Hand Calibration & Telemetry HUD
+        AnimatedVisibility(
+            visible = settings.showCalibrationDebug && !focusMode,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .statusBarsPadding()
+                .padding(top = 104.dp, start = 12.dp, end = 12.dp)
+        ) {
+            val maxSpan = Hand3DKinematics.MAX_SPAN_WHITE_KEYS_BASE * settings.handSizeScale
+            Surface(
+                color = Color.Black.copy(alpha = 0.72f),
+                border = BorderStroke(0.8.dp, c.secondary.copy(alpha = 0.55f)),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .widthIn(max = 360.dp)
+                    .testTag("perf3d_calibration_hud")
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = "HAND CALIBRATION · Max ${"%.1f".format(maxSpan)}k · LH ${"%.1f".format(leftSpanKeys)}k · RH ${"%.1f".format(rightSpanKeys)}k",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        color = c.secondary
+                    )
+                    if (calibrationEntries.isEmpty()) {
+                        Text(
+                            text = "No active pressed MIDI notes · Beat ${"%.2f".format(playbackState.currentBeat)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = Color.White.copy(alpha = 0.78f)
+                        )
+                    } else {
+                        calibrationEntries.take(8).forEach { e ->
+                            val handTag = if (e.hand == Hand.LEFT) "LH" else "RH"
+                            val errColor = when {
+                                e.errorWorldUnits < 0.015f -> Color(0xFF4ADE80)
+                                e.errorWorldUnits < 0.045f -> Color(0xFFFBBF24)
+                                else -> Color(0xFFF87171)
+                            }
+                            Text(
+                                text = "$handTag F${e.finger} ${e.keyName}(${e.midi}) sp=${"%.1f".format(e.spanWhiteKeys)}k err=${"%.3f".format(e.errorWorldUnits)} ${(e.confidence * 100).roundToInt()}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                color = errColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "  tgt(${"%.2f".format(e.targetPos.x)},${"%.2f".format(e.targetPos.y)},${"%.2f".format(e.targetPos.z)}) tip(${"%.2f".format(e.actualTip.x)},${"%.2f".format(e.actualTip.y)},${"%.2f".format(e.actualTip.z)}) w(${"%.2f".format(e.wristPos.x)},${"%.2f".format(e.wristPos.z)}) b:${"%.1f".format(e.onsetBeat)}→${"%.1f".format(e.releaseBeat)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = Color.White.copy(alpha = 0.78f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -502,6 +659,21 @@ fun PerformanceStudioScreen(
                         ),
                         modifier = Modifier.testTag("perf3d_auto_cam_chip")
                     )
+                    FilterChip(
+                        selected = settings.showCalibrationDebug,
+                        onClick = { settings = settings.copy(showCalibrationDebug = !settings.showCalibrationDebug) },
+                        leadingIcon = {
+                            Icon(Icons.Outlined.BugReport, contentDescription = null, modifier = Modifier.size(14.dp))
+                        },
+                        label = { Text("Calibration", style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = c.secondaryContainer,
+                            selectedLabelColor = c.secondary,
+                            containerColor = Color.Black.copy(alpha = 0.45f),
+                            labelColor = Color.White.copy(alpha = 0.85f)
+                        ),
+                        modifier = Modifier.testTag("perf3d_toggle_calibration_debug")
+                    )
                 }
 
                 // Interactive seek timeline
@@ -717,12 +889,24 @@ fun PerformanceStudioScreen(
                                     }
                                 }
                             }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Use Imported GLB 3D Models", style = MaterialTheme.typography.labelMedium)
+                                Switch(
+                                    checked = settings.useGlbModels,
+                                    onCheckedChange = { settings = settings.copy(useGlbModels = it) },
+                                    modifier = Modifier.testTag("perf3d_use_glb_switch")
+                                )
+                            }
                             Text(
                                 text = "${ProceduralRigAssetProvider.providerName}: ${ProceduralRigAssetProvider.description}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = c.textMuted
                             )
-                            Text("Verified External GLB Sources (Not Bundled)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            Text("Bundled GLB Assets Status", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                             ProceduralRigAssetProvider.verifiedExternalSources.forEach { entry ->
                                 Text(
                                     text = "• ${entry.category}: ${entry.source} (${entry.license}, ${entry.formatNote})",
@@ -734,7 +918,10 @@ fun PerformanceStudioScreen(
                     }
 
                     Studio3dPanelTab.PIANIST -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(
+                            modifier = Modifier.verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             Text("Pianist Character", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 PianistCharacterPreset.entries.forEach { ch ->
@@ -745,6 +932,17 @@ fun PerformanceStudioScreen(
                                     )
                                 }
                             }
+                            val maxSpanKeys = Hand3DKinematics.MAX_SPAN_WHITE_KEYS_BASE * settings.handSizeScale
+                            Text(
+                                "Hand Size / Max Span (${(settings.handSizeScale * 100).roundToInt()}% · ~${"%.1f".format(maxSpanKeys)} white keys)",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                            Slider(
+                                value = settings.handSizeScale,
+                                onValueChange = { settings = settings.copy(handSizeScale = it) },
+                                valueRange = 0.85f..1.18f,
+                                modifier = Modifier.testTag("perf3d_hand_size_slider")
+                            )
                             Text("Hand Animation Speed (${(settings.animationIntensity * 100).roundToInt()}%)", style = MaterialTheme.typography.labelSmall)
                             Slider(
                                 value = settings.animationIntensity,
@@ -757,6 +955,18 @@ fun PerformanceStudioScreen(
                                 onValueChange = { settings = settings.copy(bodyMovementIntensity = it) },
                                 valueRange = 0f..1.3f
                             )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Hand Calibration & Debug Overlay", style = MaterialTheme.typography.labelMedium)
+                                Switch(
+                                    checked = settings.showCalibrationDebug,
+                                    onCheckedChange = { settings = settings.copy(showCalibrationDebug = it) },
+                                    modifier = Modifier.testTag("perf3d_calibration_switch")
+                                )
+                            }
                         }
                     }
 

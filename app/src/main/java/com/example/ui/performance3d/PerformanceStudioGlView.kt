@@ -206,7 +206,7 @@ internal class PerformanceStudioTextureView(
     }
 
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-        thread = RenderThread(surface, width, height, controller).apply { start() }
+        thread = RenderThread(context.applicationContext, surface, width, height, controller).apply { start() }
     }
 
     override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
@@ -221,6 +221,7 @@ internal class PerformanceStudioTextureView(
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
 
     private class RenderThread(
+        private val appContext: Context,
         private val surfaceTexture: SurfaceTexture,
         @Volatile private var width: Int,
         @Volatile private var height: Int,
@@ -270,7 +271,7 @@ internal class PerformanceStudioTextureView(
 
         override fun run() {
             if (!initEgl()) return
-            renderer = PerformanceSceneRenderer().also { it.initGl() }
+            renderer = PerformanceSceneRenderer(appContext).also { it.initGl() }
             while (running) {
                 synchronized(lock) {
                     while (running && (paused || !dirty)) {
@@ -372,10 +373,13 @@ private data class GlowRibbonCmd(
  * - Soft alpha-blended radial contact shadows
  * - Watertight articulated 5-finger hands ([AnatomicalHandMeshBuffer])
  */
-private class PerformanceSceneRenderer : StageDrawContext {
+private class PerformanceSceneRenderer(
+    private val appContext: Context
+) : StageDrawContext {
     override val textures = PerformanceTextureLibrary()
 
     private var program = 0
+    private var glbProgram = 0
     private var handProgram = 0
     private var shadowProgram = 0
     private var ribbonProgram = 0
@@ -411,6 +415,29 @@ private class PerformanceSceneRenderer : StageDrawContext {
     private var hKeyLight = 0
     private var hRimLight = 0
     private var hLightMult = 0
+
+    private var gMvp = 0
+    private var gModel = 0
+    private var gColor = 0
+    private var gSpec = 0
+    private var gShininess = 0
+    private var gCamPos = 0
+    private var gKeyLight = 0
+    private var gFillLight = 0
+    private var gRimLight = 0
+    private var gLightMult = 0
+    private var gUseTex = 0
+    private var gEmissive = 0
+    private var gFogColor = 0
+    private var gTex = 0
+
+    private var grandPianoGlb: GlbGpuModel? = null
+    private var uprightPianoGlb: GlbGpuModel? = null
+    private var auditoriumGlb: GlbGpuModel? = null
+    private var theatreGlb: GlbGpuModel? = null
+    private var theatreLoadAttempted = false
+    private var audienceGlb: SkinnedGlbCharacter? = null
+    private val glbRootM = FloatArray(16)
 
     private lateinit var boxMesh: GpuMesh
     private lateinit var cylMesh: GpuMesh
@@ -503,6 +530,27 @@ private class PerformanceSceneRenderer : StageDrawContext {
         hRimLight = GLES30.glGetUniformLocation(handProgram, "uRimLight")
         hLightMult = GLES30.glGetUniformLocation(handProgram, "uLightMult")
 
+        glbProgram = compileProgram(GLB_VERT, GLB_FRAG)
+        gMvp = GLES30.glGetUniformLocation(glbProgram, "uMvp")
+        gModel = GLES30.glGetUniformLocation(glbProgram, "uModel")
+        gColor = GLES30.glGetUniformLocation(glbProgram, "uColor")
+        gSpec = GLES30.glGetUniformLocation(glbProgram, "uSpec")
+        gShininess = GLES30.glGetUniformLocation(glbProgram, "uShininess")
+        gCamPos = GLES30.glGetUniformLocation(glbProgram, "uCamPos")
+        gKeyLight = GLES30.glGetUniformLocation(glbProgram, "uKeyLight")
+        gFillLight = GLES30.glGetUniformLocation(glbProgram, "uFillLight")
+        gRimLight = GLES30.glGetUniformLocation(glbProgram, "uRimLight")
+        gLightMult = GLES30.glGetUniformLocation(glbProgram, "uLightMult")
+        gUseTex = GLES30.glGetUniformLocation(glbProgram, "uUseTex")
+        gEmissive = GLES30.glGetUniformLocation(glbProgram, "uEmissive")
+        gFogColor = GLES30.glGetUniformLocation(glbProgram, "uFogColor")
+        gTex = GLES30.glGetUniformLocation(glbProgram, "uTex")
+
+        grandPianoGlb = GlbModelLoader.loadFromAssets(appContext, "grand-piano-runtime.glb")?.let { GlbGpuModel(it) }
+        uprightPianoGlb = GlbModelLoader.loadFromAssets(appContext, "upright-piano.glb")?.let { GlbGpuModel(it) }
+        auditoriumGlb = GlbModelLoader.loadFromAssets(appContext, "auditorium-hall-interior.glb")?.let { GlbGpuModel(it) }
+        audienceGlb = SkinnedGlbCharacter.loadFromAssets(appContext, "whythetrick-character.glb")?.also { it.initGl() }
+
         boxMesh = GpuMesh(PerformanceSceneMeshBuilder.buildUnitBox())
         cylMesh = GpuMesh(PerformanceSceneMeshBuilder.buildCylinder(24, 1.0f))
         taperedCylMesh = GpuMesh(PerformanceSceneMeshBuilder.buildCylinder(24, 0.72f))
@@ -529,6 +577,11 @@ private class PerformanceSceneRenderer : StageDrawContext {
     }
 
     fun releaseGl() {
+        grandPianoGlb?.release(); grandPianoGlb = null
+        uprightPianoGlb?.release(); uprightPianoGlb = null
+        auditoriumGlb?.release(); auditoriumGlb = null
+        theatreGlb?.release(); theatreGlb = null
+        audienceGlb?.release(); audienceGlb = null
         textures.release()
         boxMesh.release(); cylMesh.release(); taperedCylMesh.release()
         sphereMesh.release(); shadowDiscMesh.release()
@@ -536,6 +589,7 @@ private class PerformanceSceneRenderer : StageDrawContext {
         headMesh.release(); torsoMesh.release(); upperLimbMesh.release(); lowerLimbMesh.release(); shoeMesh.release()
         GLES30.glDeleteBuffers(4, intArrayOf(leftHandVbo, leftHandIbo, rightHandVbo, rightHandIbo), 0)
         GLES30.glDeleteProgram(program)
+        GLES30.glDeleteProgram(glbProgram)
         GLES30.glDeleteProgram(shadowProgram)
         GLES30.glDeleteProgram(ribbonProgram)
         GLES30.glDeleteProgram(handProgram)
@@ -614,9 +668,26 @@ private class PerformanceSceneRenderer : StageDrawContext {
         GLES30.glUniform1i(uTex, 0)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
 
-        // 1. Complete 360-degree Room / Concert Hall + Lightweight Seated Audience
+        // 1. Complete 360-degree Room / Real GLB Concert Hall or Theatre Stage + Lightweight Seated Audience
         val frame = controller.latestFrame
-        PerformanceRoomRenderer.drawRoom(this, env, bgBright, s.qualityTier.drawEnvironmentProps)
+        if (s.useGlbModels && env == PerformanceEnvironmentPreset.THEATRE_STAGE && !theatreLoadAttempted) {
+            theatreLoadAttempted = true
+            theatreGlb = GlbModelLoader.loadFromAssets(appContext, "theatre-stage-and-backstage.glb")?.let { GlbGpuModel(it) }
+        }
+        val useGlbHall = s.useGlbModels && (
+            (env == PerformanceEnvironmentPreset.CONCERT_HALL && auditoriumGlb != null) ||
+                (env == PerformanceEnvironmentPreset.THEATRE_STAGE && theatreGlb != null)
+            )
+        if (useGlbHall) {
+            drawGlbEnvironment(env, camX, camY, camZ, lightMult, fogR, fogG, fogB)
+            if (env == PerformanceEnvironmentPreset.CONCERT_HALL) {
+                PerformanceRoomRenderer.drawAuditoriumHallPatch(this, bgBright)
+            }
+        } else {
+            PerformanceRoomRenderer.drawRoom(this, env, bgBright, s.qualityTier.drawEnvironmentProps)
+        }
+        val useGlbAudience = s.useGlbModels && audienceGlb != null && s.showAudience &&
+            s.qualityTier.drawEnvironmentProps && env != PerformanceEnvironmentPreset.MINIMAL_MODERN
         PerformanceRoomRenderer.drawAudience(
             ctx = this,
             env = env,
@@ -625,21 +696,39 @@ private class PerformanceSceneRenderer : StageDrawContext {
             visibility = s.audienceVisibility,
             audiencePhase = frame?.audiencePhase ?: 0f,
             applauseIntensity = frame?.applauseIntensity ?: 0f,
-            drawProps = s.qualityTier.drawEnvironmentProps
+            drawProps = s.qualityTier.drawEnvironmentProps,
+            drawPeople = !useGlbAudience
         )
+        if (useGlbAudience) {
+            audienceGlb?.drawSeatedAudience(
+                vpMatrix = vpM,
+                env = env,
+                density = s.audienceDensity,
+                visibility = s.audienceVisibility,
+                audiencePhase = frame?.audiencePhase ?: 0f,
+                applauseIntensity = frame?.applauseIntensity ?: 0f,
+                camX = camX, camY = camY, camZ = camZ,
+                lightMult = lightMult,
+                fogR = fogR, fogG = fogG, fogB = fogB
+            )
+            GLES30.glUseProgram(program)
+        }
         drawSoftShadow(-0.35f, -1.258f, -1.95f, 3.6f, 3.8f, alpha = 0.68f)
 
         val f = s.finish
         val sustainDown = frame?.body?.sustainPedalPress ?: 0f
         val sostenutoDown = frame?.body?.sostenutoPedalPress ?: 0f
         val softDown = frame?.body?.softPedalPress ?: 0f
-        val benchZ = if (s.instrument == PianoInstrumentType.GRAND_PIANO) 1.88f else 1.84f
+        val benchZ = if (s.instrument == PianoInstrumentType.GRAND_PIANO) 1.72f else 1.70f
 
-        // 2. Instrument Model & Concert Bench
-        if (s.instrument == PianoInstrumentType.GRAND_PIANO) {
-            PerformancePianoAndPianistRenderer.drawGrandPiano(this, grandBodyMesh, grandRimMesh, grandLidMesh, f, smoothLidDeg, sustainDown, sostenutoDown, softDown)
-        } else {
-            PerformancePianoAndPianistRenderer.drawUprightPiano(this, f, sustainDown, sostenutoDown, softDown)
+        // 2. Instrument Model (Real GLB geometry when enabled + fallback procedural) & Concert Bench
+        val drewGlbPiano = s.useGlbModels && drawGlbPiano(s.instrument, f, smoothLidDeg, camX, camY, camZ, env, lightMult, fogR, fogG, fogB)
+        if (!drewGlbPiano) {
+            if (s.instrument == PianoInstrumentType.GRAND_PIANO) {
+                PerformancePianoAndPianistRenderer.drawGrandPiano(this, grandBodyMesh, grandRimMesh, grandLidMesh, f, smoothLidDeg, sustainDown, sostenutoDown, softDown)
+            } else {
+                PerformancePianoAndPianistRenderer.drawUprightPiano(this, f, sustainDown, sostenutoDown, softDown)
+            }
         }
         PerformancePianoAndPianistRenderer.drawConcertBench(this, f, benchZ)
 
@@ -648,6 +737,53 @@ private class PerformanceSceneRenderer : StageDrawContext {
             PerformancePianoAndPianistRenderer.drawKeyboardKeys(this, frame, s.fallingNoteColorMode, s.showKeyGlowRibbons)
             PerformancePianoAndPianistRenderer.drawPianistBody(this, frame.body, s.character, headMesh, torsoMesh, upperLimbMesh, lowerLimbMesh, shoeMesh)
             drawArticulatedHands(frame, s.character, camX, camY, camZ, env, lightMult)
+            if (s.showCalibrationDebug && frame.calibrationEntries.isNotEmpty()) {
+                for (entry in frame.calibrationEntries) {
+                    val (cr, cg, cb) = when {
+                        entry.errorWorldUnits < 0.015f -> Triple(0.18f, 0.96f, 0.56f)
+                        entry.errorWorldUnits < 0.045f -> Triple(1.00f, 0.78f, 0.22f)
+                        else -> Triple(1.00f, 0.28f, 0.30f)
+                    }
+                    // Emissive marker right on the target key strike point
+                    drawBox(
+                        cx = entry.targetPos.x,
+                        cy = entry.targetPos.y,
+                        cz = entry.targetPos.z,
+                        sx = 0.028f, sy = 0.028f, sz = 0.028f,
+                        r = cr, g = cg, b = cb,
+                        spec = 0.2f, shine = 10f,
+                        emissive = 1.0f
+                    )
+                    // Vertical plumb tick down to the key surface so floating/offset is unmistakable
+                    drawBox(
+                        cx = entry.targetPos.x,
+                        cy = entry.targetPos.y + 0.09f,
+                        cz = entry.targetPos.z,
+                        sx = 0.008f, sy = 0.18f, sz = 0.008f,
+                        r = cr, g = cg, b = cb,
+                        spec = 0.2f, shine = 10f,
+                        emissive = 0.85f
+                    )
+                    // Connector segment between actual fingertip and target strike point
+                    val err = (entry.actualTip - entry.targetPos).length()
+                    if (err > 0.002f) {
+                        drawLimb(
+                            a = entry.actualTip,
+                            b = entry.targetPos,
+                            radius = 0.009f,
+                            r = cr, g = cg, bl = cb,
+                            spec = 0.1f, shine = 8f,
+                            tapered = false
+                        )
+                    }
+                    drawSphere(
+                        c = entry.actualTip,
+                        sx = 0.016f, sy = 0.016f, sz = 0.016f,
+                        r = 0.25f, g = 0.86f, b = 1.0f,
+                        spec = 0.4f, shine = 16f
+                    )
+                }
+            }
             PerformancePianoAndPianistRenderer.drawFallingNotesAndRibbons(
                 this, frame, s.showFallingNotes, s.showKeyGlowRibbons, s.fallingNoteColorMode
             )
@@ -657,6 +793,112 @@ private class PerformanceSceneRenderer : StageDrawContext {
         flushSoftShadows()
         flushGlowRibbons()
         return keepAnimating
+    }
+
+    private fun bindGlbUniforms(
+        camX: Float, camY: Float, camZ: Float,
+        env: PerformanceEnvironmentPreset,
+        lightMult: Float,
+        fogR: Float, fogG: Float, fogB: Float
+    ) {
+        GLES30.glUseProgram(glbProgram)
+        GLES30.glUniform3f(gCamPos, camX, camY, camZ)
+        GLES30.glUniform3fv(gKeyLight, 1, env.keyLightColor, 0)
+        GLES30.glUniform3fv(gFillLight, 1, env.fillLightColor, 0)
+        GLES30.glUniform3fv(gRimLight, 1, env.rimLightColor, 0)
+        GLES30.glUniform1f(gLightMult, lightMult)
+        GLES30.glUniform3f(gFogColor, fogR, fogG, fogB)
+    }
+
+    private fun drawGlbEnvironment(
+        env: PerformanceEnvironmentPreset,
+        camX: Float, camY: Float, camZ: Float,
+        lightMult: Float,
+        fogR: Float, fogG: Float, fogB: Float
+    ) {
+        bindGlbUniforms(camX, camY, camZ, env, lightMult, fogR, fogG, fogB)
+        Matrix.setIdentityM(glbRootM, 0)
+        if (env == PerformanceEnvironmentPreset.CONCERT_HALL) {
+            val model = auditoriumGlb ?: return
+            // Stage floor of auditorium-hall-interior.glb is at y = -0.371; with sy = 16, ty = 4.676 grounds piano casters flush at y = -1.26
+            Matrix.translateM(glbRootM, 0, 0f, 4.676f, 1.5f)
+            Matrix.scaleM(glbRootM, 0, 26f, 16f, 26f)
+            model.draw(
+                vpMatrix = vpM, rootMatrix = glbRootM,
+                uMvp = gMvp, uModel = gModel, uColor = gColor, uSpec = gSpec, uShininess = gShininess,
+                uUseTex = gUseTex, uEmissive = gEmissive, uTex = gTex,
+                doubleSided = true
+            )
+        } else if (env == PerformanceEnvironmentPreset.THEATRE_STAGE) {
+            val model = theatreGlb ?: return
+            // Theatre stage center sits at (-3.0, +1.50, +8.3) facing -Z; rotate 180° around Y, scale 1.35x, and clear stage furniture props
+            Matrix.translateM(glbRootM, 0, 0f, -1.26f, -1.6f)
+            Matrix.rotateM(glbRootM, 0, 180f, 0f, 1f, 0f)
+            Matrix.scaleM(glbRootM, 0, 1.35f, 1.15f, 1.35f)
+            Matrix.translateM(glbRootM, 0, 3.0f, -1.50f, -8.3f)
+            model.draw(
+                vpMatrix = vpM, rootMatrix = glbRootM,
+                uMvp = gMvp, uModel = gModel, uColor = gColor, uSpec = gSpec, uShininess = gShininess,
+                uUseTex = gUseTex, uEmissive = gEmissive, uTex = gTex,
+                skipNodes = setOf("Sofa_55", "Armchair_56", "Side_Table_57", "Coffee_Table_59"),
+                doubleSided = false
+            )
+        }
+        GLES30.glUseProgram(program)
+    }
+
+    private fun drawGlbPiano(
+        instrument: PianoInstrumentType,
+        f: PianoFinish,
+        lidDeg: Float,
+        camX: Float, camY: Float, camZ: Float,
+        env: PerformanceEnvironmentPreset,
+        lightMult: Float,
+        fogR: Float, fogG: Float, fogB: Float
+    ): Boolean {
+        if (instrument == PianoInstrumentType.GRAND_PIANO) {
+            val model = grandPianoGlb ?: return false
+            bindGlbUniforms(camX, camY, camZ, env, lightMult, fogR, fogG, fogB)
+            // Align real GLB legs onto floor y=-1.26, fallboard rear flush at z=0.00, front edge at z=+0.56, and cheek blocks at ±2.194 outside 88 keys
+            Matrix.setIdentityM(glbRootM, 0)
+            Matrix.translateM(glbRootM, 0, 0f, -1.26f, -2.489f)
+            Matrix.scaleM(glbRootM, 0, 3.55f, 1.714f, 2.86f)
+            val skip = if (lidDeg < 4f) setOf("bench", "key_cover", "lid_prop") else setOf("bench", "key_cover")
+            val lidDeltaZ = -(36f - lidDeg).coerceIn(0f, 36f)
+            // Tint both lacquer and non-lacquer body mesh consistently with selected PianoFinish (no flat yellow blocks!)
+            val bodyR = (f.baseR * 1.18f + 0.025f).coerceIn(0.05f, 0.90f)
+            val bodyG = (f.baseG * 1.12f + 0.020f).coerceIn(0.05f, 0.88f)
+            val bodyB = (f.baseB * 1.08f + 0.020f).coerceIn(0.05f, 0.86f)
+            model.draw(
+                vpMatrix = vpM, rootMatrix = glbRootM,
+                uMvp = gMvp, uModel = gModel, uColor = gColor, uSpec = gSpec, uShininess = gShininess,
+                uUseTex = gUseTex, uEmissive = gEmissive, uTex = gTex,
+                lacquerTint = floatArrayOf(f.baseR, f.baseG, f.baseB),
+                lacquerSpec = f.specularStrength,
+                lacquerShine = f.shininess,
+                bodyTint = floatArrayOf(bodyR, bodyG, bodyB),
+                bodySpec = (f.specularStrength * 0.58f).coerceIn(0.22f, 0.65f),
+                bodyShine = (f.shininess * 0.55f).coerceIn(22f, 64f),
+                skipNodes = skip,
+                nodeRotZDeg = mapOf("lid" to lidDeltaZ)
+            )
+            GLES30.glUseProgram(program)
+            return true
+        } else {
+            val model = uprightPianoGlb ?: return false
+            bindGlbUniforms(camX, camY, camZ, env, lightMult, fogR, fogG, fogB)
+            // Align real GLB upright cabinet onto floor y=-1.26 cleanly behind animated 88-key keyboard (z=0.00..+0.56)
+            Matrix.setIdentityM(glbRootM, 0)
+            Matrix.translateM(glbRootM, 0, 0f, 0.194f, -0.68f)
+            Matrix.scaleM(glbRootM, 0, 2.52f, 1.85f, 1.85f)
+            model.draw(
+                vpMatrix = vpM, rootMatrix = glbRootM,
+                uMvp = gMvp, uModel = gModel, uColor = gColor, uSpec = gSpec, uShininess = gShininess,
+                uUseTex = gUseTex, uEmissive = gEmissive, uTex = gTex
+            )
+            GLES30.glUseProgram(program)
+            return true
+        }
     }
 
     private fun drawArticulatedHands(
@@ -676,8 +918,8 @@ private class PerformanceSceneRenderer : StageDrawContext {
             val sleeveEnd = wrist - dir * 0.22f
             val cuffStart = wrist - dir * 0.25f
             val cuffEnd = wrist - dir * 0.14f
-            drawCustomLimb(lowerLimbMesh, elbow, sleeveEnd, 0.098f, 0.094f, coat[0], coat[1], coat[2], 0.18f, 18f, texId = textures.fabricTex, texScale = 2f)
-            drawLimb(cuffStart, cuffEnd, 0.074f, 0.94f, 0.92f, 0.89f, 0.14f, 14f)
+            drawCustomLimb(lowerLimbMesh, elbow, sleeveEnd, 0.122f, 0.118f, coat[0], coat[1], coat[2], 0.16f, 16f, texId = textures.fabricTex, texScale = 2f)
+            drawLimb(cuffStart, cuffEnd, 0.082f, 0.94f, 0.92f, 0.89f, 0.14f, 14f)
         }
 
         leftHandBuf.updateFromSkeleton(frame.leftSkeleton, HandSkinPreset.STUDIO_3D)
@@ -939,6 +1181,74 @@ private class PerformanceSceneRenderer : StageDrawContext {
                 mat3 nMat = transpose(inverse(mat3(uModel)));
                 vNormal = normalize(nMat * aNorm);
                 gl_Position = uMvp * vec4(aPos, 1.0);
+            }
+        """
+
+        private const val GLB_VERT = """#version 300 es
+            layout(location=0) in vec3 aPos;
+            layout(location=1) in vec3 aNorm;
+            layout(location=2) in vec2 aUv;
+            uniform mat4 uMvp;
+            uniform mat4 uModel;
+            out vec3 vWorldPos;
+            out vec3 vNormal;
+            out vec2 vUv;
+            void main() {
+                vec4 wp = uModel * vec4(aPos, 1.0);
+                vWorldPos = wp.xyz;
+                mat3 nMat = transpose(inverse(mat3(uModel)));
+                vNormal = normalize(nMat * aNorm);
+                vUv = aUv;
+                gl_Position = uMvp * vec4(aPos, 1.0);
+            }
+        """
+
+        private const val GLB_FRAG = """#version 300 es
+            precision mediump float;
+            in vec3 vWorldPos;
+            in vec3 vNormal;
+            in vec2 vUv;
+            uniform vec3 uColor;
+            uniform float uSpec;
+            uniform float uShininess;
+            uniform vec3 uCamPos;
+            uniform vec3 uKeyLight;
+            uniform vec3 uFillLight;
+            uniform vec3 uRimLight;
+            uniform float uLightMult;
+            uniform int uUseTex;
+            uniform float uEmissive;
+            uniform vec3 uFogColor;
+            uniform sampler2D uTex;
+            out vec4 fragColor;
+            void main() {
+                vec3 albedo = uColor;
+                if (uUseTex == 1) {
+                    albedo *= texture(uTex, vUv).rgb;
+                }
+                if (uEmissive > 0.01) {
+                    fragColor = vec4(albedo * (1.0 + uEmissive), 1.0);
+                    return;
+                }
+                vec3 N = normalize(vNormal);
+                if (!gl_FrontFacing) N = -N;
+                vec3 V = normalize(uCamPos - vWorldPos);
+                vec3 Lkey = normalize(vec3(0.36, 0.90, 0.48));
+                vec3 Lfill = normalize(vec3(-0.78, 0.36, 0.42));
+                vec3 Lrim = normalize(vec3(-0.18, 0.48, -0.86));
+                float diffK = max(dot(N, Lkey), 0.0);
+                float diffF = max(dot(N, Lfill), 0.0) * 0.54;
+                float rim = pow(max(1.0 - max(dot(N, V), 0.0), 0.0), 2.6) * max(dot(N, Lrim) * 0.5 + 0.5, 0.25);
+                vec3 H = normalize(Lkey + V);
+                float spec = pow(max(dot(N, H), 0.0), max(uShininess, 8.0)) * uSpec;
+                float hemi = N.y * 0.5 + 0.5;
+                vec3 hemiAmb = mix(albedo * 0.24, albedo * 0.42, hemi);
+                vec3 col = hemiAmb + (albedo * (diffK * uKeyLight + diffF * uFillLight) + spec * uKeyLight + rim * uRimLight * 0.32) * uLightMult;
+                float camDist = length(uCamPos - vWorldPos);
+                float fogF = smoothstep(28.0, 62.0, camDist) * 0.22;
+                col = mix(col, uFogColor, fogF);
+                col = col / (col + vec3(0.84)) * 1.24;
+                fragColor = vec4(col, 1.0);
             }
         """
 

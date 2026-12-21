@@ -102,6 +102,17 @@ enum class PerformanceEnvironmentPreset(
         keyLightColor = floatArrayOf(1.00f, 0.88f, 0.70f),
         fillLightColor = floatArrayOf(0.62f, 0.48f, 0.36f),
         rimLightColor = floatArrayOf(0.96f, 0.82f, 0.56f)
+    ),
+    THEATRE_STAGE(
+        displayName = "Theatre Stage",
+        skyTop = floatArrayOf(0.05f, 0.04f, 0.07f),
+        skyBottom = floatArrayOf(0.16f, 0.12f, 0.10f),
+        floorColor = floatArrayOf(0.20f, 0.14f, 0.10f),
+        wallColor = floatArrayOf(0.18f, 0.13f, 0.11f),
+        accentColor = floatArrayOf(0.92f, 0.72f, 0.42f),
+        keyLightColor = floatArrayOf(1.00f, 0.93f, 0.78f),
+        fillLightColor = floatArrayOf(0.46f, 0.40f, 0.52f),
+        rimLightColor = floatArrayOf(0.98f, 0.84f, 0.58f)
     )
 }
 
@@ -117,8 +128,8 @@ enum class PerformanceCameraPreset(
     val targetY: Float,
     val targetZ: Float
 ) {
-    FULL_PIANO("Full Piano", 34f, 24f, 10.6f, 0f, 0.25f, -1.05f),
-    THREE_QUARTER("3/4 View", 36f, 22f, 7.6f, 0f, 0.42f, -0.55f),
+    FULL_PIANO("Full Piano", 54f, 19f, 9.8f, 0f, 0.24f, -0.15f),
+    THREE_QUARTER("3/4 View", 46f, 20f, 8.2f, 0f, 0.36f, -0.10f),
     FRONT("Front", 0f, 16f, 8.6f, 0f, 0.48f, -0.20f),
     SIDE("Side", 90f, 15f, 8.4f, 0f, 0.40f, -0.75f),
     BACK("Back", 172f, 22f, 7.8f, 0f, 0.55f, 0.05f),
@@ -246,7 +257,7 @@ data class PerformanceSettings(
     val instrument: PianoInstrumentType = PianoInstrumentType.GRAND_PIANO,
     val finish: PianoFinish = PianoFinish.GLOSSY_EBONY,
     val lidPosition: GrandLidPosition = GrandLidPosition.FULLY_OPEN,
-    val environment: PerformanceEnvironmentPreset = PerformanceEnvironmentPreset.DARK_STUDIO,
+    val environment: PerformanceEnvironmentPreset = PerformanceEnvironmentPreset.CONCERT_HALL,
     val lightingIntensity: Float = 1.0f,
     val backgroundBrightness: Float = 1.0f,
     val character: PianistCharacterPreset = PianistCharacterPreset.CLASSIC_TUXEDO,
@@ -263,7 +274,11 @@ data class PerformanceSettings(
     val showAudience: Boolean = true,
     val audienceDensity: Float = 0.65f,
     val audienceVisibility: Float = 0.85f,
-    val audienceApplauseEnabled: Boolean = true
+    val audienceApplauseEnabled: Boolean = true,
+    val audienceCheerActive: Boolean = false,
+    val handSizeScale: Float = 1.0f,
+    val showCalibrationDebug: Boolean = false,
+    val useGlbModels: Boolean = true
 )
 
 data class ExternalAssetAuditEntry(
@@ -284,17 +299,17 @@ interface PerformanceAssetProvider {
 }
 
 object ProceduralRigAssetProvider : PerformanceAssetProvider {
-    override val providerName: String = "Procedural Articulated 3D Rig"
-    override val isPhotorealisticExternalAsset: Boolean = false
+    override val providerName: String = "Hybrid GLB + Articulated IK Engine"
+    override val isPhotorealisticExternalAsset: Boolean = true
     override val description: String =
-        "Real-time OpenGL ES 3.0 articulated pianist, 88-key pianos, hall & lightweight audience with 10-finger IK. External GLB/glTF loading requires adding a Filament/glTF runtime."
+        "Renders bundled GLB pianos & concert hall interiors alongside an 88-key animated MIDI keyboard and 10-finger IK pianist rig."
 
     val verifiedExternalSources: List<ExternalAssetAuditEntry> = listOf(
-        ExternalAssetAuditEntry("Human Base", "vinish.dev/free-3d-models/base-bodies", "CC BY 4.0 (Credit req.)", "GLB; commercial OK"),
-        ExternalAssetAuditEntry("Character Rig", "marrowrig.com/characters/", "Free auto-rigger", "Rigged GLB export"),
-        ExternalAssetAuditEntry("Grand Piano", "tevy.dev/models/grand-piano", "CC0 1.0 Public Domain", "~30k tris / 1.3 MB GLB"),
-        ExternalAssetAuditEntry("Upright Piano", "mint.gg/free-3d-models/upright-piano", "CC0 Public Domain", "GLB/FBX/OBJ"),
-        ExternalAssetAuditEntry("Concert Hall", "mint.gg/free-3d-models/auditorium-hall-interior", "CC0 Public Domain", "~18.6k tris / 1.6 MB GLB"),
-        ExternalAssetAuditEntry("Music Room", "grab3d.com/models/music/music-room/", "CC0 Public Domain", "GLB/FBX/OBJ")
+        ExternalAssetAuditEntry("Grand Piano", "grand-piano-v1-lod0.glb (runtime copy)", "Active · 30.2k tris", "Meshopt/KTX2 decoded; lid animates"),
+        ExternalAssetAuditEntry("Upright Piano", "upright-piano.glb", "Active · 18.6k tris", "JPEG textured GLB cabinet"),
+        ExternalAssetAuditEntry("Concert Hall", "auditorium-hall-interior.glb", "Active · 18.6k tris", "GLB + procedural rear/floor/ceiling patch"),
+        ExternalAssetAuditEntry("Theatre Stage", "theatre-stage-and-backstage.glb", "Active · 78.8k tris", "115 nodes; loaded on Theatre preset"),
+        ExternalAssetAuditEntry("Human Character", "man-base-character.glb", "Bundled (Inactive)", "262k tris, unrigged T-pose (0 bones)"),
+        ExternalAssetAuditEntry("Rigged Character", "whythetrick-character.glb", "Active · Rigged GLB", "48-joint GPU-skinned cheering audience")
     )
 }

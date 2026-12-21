@@ -4,8 +4,10 @@ import com.example.audio.PlaybackState
 import com.example.music.fingering.FingeringAnalyzer
 import com.example.music.model.Hand
 import com.example.music.model.PlaybackNoteEvent
+import com.example.music.model.midiNoteName
 import com.example.ui.hands.Hand3DKinematics
 import com.example.ui.hands.Hand3DSkeleton
+import com.example.ui.hands.HandCalibrationDebugEntry
 import com.example.ui.hands.SmoothedHandPose
 import com.example.ui.hands.Vec3
 import com.example.ui.hands.lerpVec3
@@ -63,7 +65,8 @@ data class PerformanceFrameState(
     val body: BodyKinematicsState,
     val currentBeat: Double,
     val audiencePhase: Float = 0f,
-    val applauseIntensity: Float = 0f
+    val applauseIntensity: Float = 0f,
+    val calibrationEntries: List<HandCalibrationDebugEntry> = emptyList()
 )
 
 /**
@@ -117,6 +120,8 @@ class PerformanceAnimationEngine {
         val activeMidiHands = HashMap<Int, Hand>(16)
         val leftPressedByFinger = HashMap<Int, Int>(5)
         val rightPressedByFinger = HashMap<Int, Int>(5)
+        val leftActiveEventByFinger = HashMap<Int, PlaybackNoteEvent>(5)
+        val rightActiveEventByFinger = HashMap<Int, PlaybackNoteEvent>(5)
         val activeByMidi = BooleanArray(128)
         val lookaheadBeats = 6.0
         val fallingNotes = ArrayList<FallingNoteVisual>(48)
@@ -129,9 +134,15 @@ class PerformanceAnimationEngine {
                 activeMidiHands[soundedMidi] = ev.hand
                 val finger = (cachedFingers[ev.noteId] ?: playbackState.activeFingers[ev.noteId] ?: 3).coerceIn(1, 5)
                 if (ev.hand == Hand.LEFT) {
-                    leftPressedByFinger.putIfAbsent(finger, soundedMidi)
+                    if (!leftPressedByFinger.containsKey(finger)) {
+                        leftPressedByFinger[finger] = soundedMidi
+                        leftActiveEventByFinger[finger] = ev
+                    }
                 } else {
-                    rightPressedByFinger.putIfAbsent(finger, soundedMidi)
+                    if (!rightPressedByFinger.containsKey(finger)) {
+                        rightPressedByFinger[finger] = soundedMidi
+                        rightActiveEventByFinger[finger] = ev
+                    }
                 }
             }
             if (noteEnd > currentBeat && ev.startBeatGlobal <= currentBeat + lookaheadBeats) {
@@ -166,6 +177,7 @@ class PerformanceAnimationEngine {
         val rightCenterMidi = resolveTargetCenterMidi(rightPressedByFinger, Hand.RIGHT, currentBeat, transposeTotal, fallback = 69)
 
         val poseDt = if (isSeekJump) 0.14f else dt * animScale
+        val handScale = settings.handSizeScale.coerceIn(0.85f, 1.18f)
         updateSmoothedHandPose(
             pose = leftPose,
             hand = Hand.LEFT,
@@ -174,7 +186,8 @@ class PerformanceAnimationEngine {
             keyMap = keyMap,
             minMidi = 21,
             maxMidi = 108,
-            dtSec = poseDt
+            dtSec = poseDt,
+            handSizeScale = handScale
         )
         updateSmoothedHandPose(
             pose = rightPose,
@@ -184,11 +197,61 @@ class PerformanceAnimationEngine {
             keyMap = keyMap,
             minMidi = 21,
             maxMidi = 108,
-            dtSec = poseDt
+            dtSec = poseDt,
+            handSizeScale = handScale
         )
 
-        val leftSkel = Hand3DKinematics.solveHandSkeleton(Hand.LEFT, leftPose, leftPressedByFinger, fullKeys, keyMap)
-        val rightSkel = Hand3DKinematics.solveHandSkeleton(Hand.RIGHT, rightPose, rightPressedByFinger, fullKeys, keyMap)
+        val leftSkel = Hand3DKinematics.solveHandSkeleton(Hand.LEFT, leftPose, leftPressedByFinger, fullKeys, keyMap, handScale)
+        val rightSkel = Hand3DKinematics.solveHandSkeleton(Hand.RIGHT, rightPose, rightPressedByFinger, fullKeys, keyMap, handScale)
+
+        val calibrationEntries = if (settings.showCalibrationDebug) {
+            buildList(10) {
+                for ((finger, midi) in leftPressedByFinger.entries.sortedBy { it.key }) {
+                    val chain = leftSkel.fingers[finger] ?: continue
+                    val err = (chain.tip - chain.targetTip).length()
+                    val ev = leftActiveEventByFinger[finger]
+                    add(
+                        HandCalibrationDebugEntry(
+                            hand = Hand.LEFT,
+                            finger = finger,
+                            midi = midi,
+                            keyName = midiNoteName(midi),
+                            targetPos = chain.targetTip,
+                            actualTip = chain.tip,
+                            errorWorldUnits = err,
+                            spanWhiteKeys = leftSkel.activeSpanWhiteKeys,
+                            wristPos = leftSkel.wristCenter,
+                            onsetBeat = ev?.startBeatGlobal ?: currentBeat,
+                            releaseBeat = ev?.let { it.startBeatGlobal + it.durationBeats } ?: currentBeat,
+                            confidence = (1f - err / 0.08f).coerceIn(0f, 1f)
+                        )
+                    )
+                }
+                for ((finger, midi) in rightPressedByFinger.entries.sortedBy { it.key }) {
+                    val chain = rightSkel.fingers[finger] ?: continue
+                    val err = (chain.tip - chain.targetTip).length()
+                    val ev = rightActiveEventByFinger[finger]
+                    add(
+                        HandCalibrationDebugEntry(
+                            hand = Hand.RIGHT,
+                            finger = finger,
+                            midi = midi,
+                            keyName = midiNoteName(midi),
+                            targetPos = chain.targetTip,
+                            actualTip = chain.tip,
+                            errorWorldUnits = err,
+                            spanWhiteKeys = rightSkel.activeSpanWhiteKeys,
+                            wristPos = rightSkel.wristCenter,
+                            onsetBeat = ev?.startBeatGlobal ?: currentBeat,
+                            releaseBeat = ev?.let { it.startBeatGlobal + it.durationBeats } ?: currentBeat,
+                            confidence = (1f - err / 0.08f).coerceIn(0f, 1f)
+                        )
+                    )
+                }
+            }
+        } else {
+            emptyList()
+        }
 
         // Smooth pedals (only animate when MIDI CC64/66/67 or manual pedal active!)
         val pedalLerp = (dt * 14f).coerceIn(0f, 1f)
@@ -198,10 +261,10 @@ class PerformanceAnimationEngine {
 
         // Natural upper-body tracking + breathing (never exaggerated dancing)
         val isGrand = settings.instrument == PianoInstrumentType.GRAND_PIANO
-        val benchZ = if (isGrand) 1.88f else 1.84f
+        val benchZ = if (isGrand) 1.72f else 1.70f
         val benchY = -0.34f
         val activeCentroidX = (leftSkel.wristCenter.x + rightSkel.wristCenter.x) * 0.5f
-        val targetLeanX = (activeCentroidX * 0.22f * bodyScale).coerceIn(-0.34f, 0.34f)
+        val targetLeanX = (activeCentroidX * 0.20f * bodyScale).coerceIn(-0.30f, 0.30f)
         torsoLeanXSmooth += (targetLeanX - torsoLeanXSmooth) * (dt * 4.5f).coerceIn(0f, 1f)
         val targetHeadYaw = (activeCentroidX * 0.16f * bodyScale).coerceIn(-0.32f, 0.32f)
         headYawSmooth += (targetHeadYaw - headYawSmooth) * (dt * 5.0f).coerceIn(0f, 1f)
@@ -212,49 +275,49 @@ class PerformanceAnimationEngine {
         audiencePhase = (audiencePhase + dt * 1.15f) % (2f * PI.toFloat())
         val totalBeats = playbackState.totalBeats.coerceAtLeast(0.0)
         val atPerformanceEnd = totalBeats > 2.0 && currentBeat >= totalBeats - 0.18 && !playbackState.isPlaying
-        val applauseTarget = if (settings.audienceApplauseEnabled && atPerformanceEnd) 1f else 0f
-        applauseSmooth += (applauseTarget - applauseSmooth) * (dt * 3.5f).coerceIn(0f, 1f)
-        val phraseSway = if (playbackState.isPlaying) sin(breathPhase * 0.65f) * 0.032f * bodyScale else 0f
+        val applauseTarget = if (settings.audienceCheerActive || (settings.audienceApplauseEnabled && atPerformanceEnd)) 1f else 0f
+        applauseSmooth += (applauseTarget - applauseSmooth) * (dt * 4.2f).coerceIn(0f, 1f)
+        val phraseSway = if (playbackState.isPlaying) sin(breathPhase * 0.65f) * 0.030f * bodyScale else 0f
         val breathLift = sin(breathPhase) * 0.012f * bodyScale
-        val leanForwardZ = (0.14f + (if (playbackState.isPlaying) 0.04f else 0f)) * bodyScale.coerceAtLeast(0.3f)
+        val leanForwardZ = (0.16f + (if (playbackState.isPlaying) 0.04f else 0f)) * bodyScale.coerceAtLeast(0.3f)
 
-        val pelvis = Vec3(torsoLeanXSmooth * 0.30f, benchY + 0.12f, benchZ)
-        val spineMid = Vec3(torsoLeanXSmooth * 0.65f + phraseSway * 0.45f, benchY + 0.68f + breathLift * 0.5f, benchZ - leanForwardZ * 0.55f)
-        val neckBase = Vec3(torsoLeanXSmooth + phraseSway, benchY + 1.24f + breathLift, benchZ - leanForwardZ * 1.0f)
-        val headCenter = Vec3(neckBase.x + phraseSway * 0.25f, neckBase.y + 0.34f, neckBase.z - 0.05f)
+        val pelvis = Vec3(torsoLeanXSmooth * 0.28f, benchY + 0.14f, benchZ)
+        val spineMid = Vec3(torsoLeanXSmooth * 0.62f + phraseSway * 0.45f, benchY + 0.72f + breathLift * 0.5f, benchZ - leanForwardZ * 0.58f)
+        val neckBase = Vec3(torsoLeanXSmooth + phraseSway, benchY + 1.26f + breathLift, benchZ - leanForwardZ * 1.0f)
+        val headCenter = Vec3(neckBase.x + phraseSway * 0.22f, neckBase.y + 0.34f, neckBase.z - 0.05f)
 
-        val shoulderHalfW = 0.44f * settings.character.shoulderScale
-        val leftShoulder = Vec3(neckBase.x - shoulderHalfW, neckBase.y - 0.07f, neckBase.z + 0.04f)
-        val rightShoulder = Vec3(neckBase.x + shoulderHalfW, neckBase.y - 0.07f, neckBase.z + 0.04f)
+        val shoulderHalfW = 0.50f * settings.character.shoulderScale
+        val leftShoulder = Vec3(neckBase.x - shoulderHalfW, neckBase.y - 0.08f, neckBase.z + 0.03f)
+        val rightShoulder = Vec3(neckBase.x + shoulderHalfW, neckBase.y - 0.08f, neckBase.z + 0.03f)
 
-        // Two-bone analytic arm IK keeping elbows comfortably outward (no torso clipping!)
+        // Two-bone analytic arm IK keeping elbows comfortably beside ribs (no zombie straight-out reach!)
         val leftElbow = solveElbowIk(
             shoulder = leftShoulder,
             wrist = leftSkel.wristCenter,
-            upperLen = 0.72f,
-            lowerLen = 0.72f,
-            poleDir = Vec3(-0.78f, -0.62f, 0.30f).normalized()
+            upperLen = 0.74f,
+            lowerLen = 0.74f,
+            poleDir = Vec3(-0.62f, -0.76f, 0.22f).normalized()
         )
         val rightElbow = solveElbowIk(
             shoulder = rightShoulder,
             wrist = rightSkel.wristCenter,
-            upperLen = 0.72f,
-            lowerLen = 0.72f,
-            poleDir = Vec3(0.78f, -0.62f, 0.30f).normalized()
+            upperLen = 0.74f,
+            lowerLen = 0.74f,
+            poleDir = Vec3(0.62f, -0.76f, 0.22f).normalized()
         )
 
-        // Seated legs + feet interacting realistically with sustain & soft pedals
-        val leftHip = pelvis + Vec3(-0.22f, -0.02f, -0.06f)
-        val rightHip = pelvis + Vec3(0.22f, -0.02f, -0.06f)
-        val leftKnee = Vec3(-0.28f, -0.30f, benchZ - 0.88f)
-        val rightKnee = Vec3(0.24f, -0.30f, benchZ - 0.88f)
+        // Seated legs + feet grounded solidly right over the sustain & soft pedals
+        val leftHip = pelvis + Vec3(-0.24f, -0.02f, -0.06f)
+        val rightHip = pelvis + Vec3(0.24f, -0.02f, -0.06f)
+        val leftKnee = Vec3(-0.30f, -0.28f, benchZ - 0.86f)
+        val rightKnee = Vec3(0.28f, -0.28f, benchZ - 0.86f)
         val pedalBaseY = -1.24f
-        val pedalZ = if (isGrand) 0.14f else 0.10f
+        val pedalZ = if (isGrand) 0.04f else 0.06f
 
-        val leftAnkle = Vec3(-0.24f, pedalBaseY + 0.10f - softSmooth * 0.025f, pedalZ + 0.56f)
-        val rightAnkle = Vec3(0.22f, pedalBaseY + 0.10f - sustainSmooth * 0.025f, pedalZ + 0.56f)
-        val leftToe = Vec3(-0.22f, pedalBaseY + 0.055f - softSmooth * 0.06f, pedalZ + 0.02f)
-        val rightToe = Vec3(0.20f, pedalBaseY + 0.055f - sustainSmooth * 0.06f, pedalZ + 0.02f)
+        val leftAnkle = Vec3(-0.26f, pedalBaseY + 0.11f - softSmooth * 0.025f, pedalZ + 0.56f)
+        val rightAnkle = Vec3(0.24f, pedalBaseY + 0.11f - sustainSmooth * 0.025f, pedalZ + 0.56f)
+        val leftToe = Vec3(-0.22f, pedalBaseY + 0.055f - softSmooth * 0.06f, pedalZ - 0.04f)
+        val rightToe = Vec3(0.20f, pedalBaseY + 0.055f - sustainSmooth * 0.06f, pedalZ - 0.04f)
 
         return PerformanceFrameState(
             instrument = settings.instrument,
@@ -291,7 +354,8 @@ class PerformanceAnimationEngine {
             ),
             currentBeat = currentBeat,
             audiencePhase = audiencePhase,
-            applauseIntensity = applauseSmooth
+            applauseIntensity = applauseSmooth,
+            calibrationEntries = calibrationEntries
         )
     }
 

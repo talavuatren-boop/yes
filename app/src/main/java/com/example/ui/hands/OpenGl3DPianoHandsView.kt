@@ -748,15 +748,17 @@ private class Piano3DSceneRenderer {
             spec = 0.06f, shininess = 8f
         )
         // Left & Right piano cheek blocks
+        val cheekCz = (Hand3DKinematics.KEYBED_Z_BACK + Hand3DKinematics.KEYBED_Z_FRONT) * 0.5f
+        val cheekSz = (Hand3DKinematics.KEYBED_Z_FRONT - Hand3DKinematics.KEYBED_Z_BACK) + 0.06f
         drawTransformedBox(
-            cx = -Hand3DKinematics.KEYBED_WIDTH * 0.5f - 0.085f, cy = -0.01f, cz = -0.02f,
-            sx = 0.15f, sy = 0.19f, sz = 1.24f,
+            cx = -Hand3DKinematics.KEYBED_WIDTH * 0.5f - 0.085f, cy = -0.01f, cz = cheekCz,
+            sx = 0.15f, sy = 0.19f, sz = cheekSz,
             r = caseColor[0], g = caseColor[1], b = caseColor[2],
             spec = 0.55f, shininess = 56f
         )
         drawTransformedBox(
-            cx = Hand3DKinematics.KEYBED_WIDTH * 0.5f + 0.085f, cy = -0.01f, cz = -0.02f,
-            sx = 0.15f, sy = 0.19f, sz = 1.24f,
+            cx = Hand3DKinematics.KEYBED_WIDTH * 0.5f + 0.085f, cy = -0.01f, cz = cheekCz,
+            sx = 0.15f, sy = 0.19f, sz = cheekSz,
             r = caseColor[0], g = caseColor[1], b = caseColor[2],
             spec = 0.55f, shininess = 56f
         )
@@ -828,10 +830,10 @@ private class Piano3DSceneRenderer {
                 // Lower sculpted ebony base
                 drawTransformedBox(
                     cx = xCenter,
-                    cy = 0.014f - dip * 0.55f,
+                    cy = 0.032f - dip * 0.55f,
                     cz = blackCz,
                     sx = widthWorld,
-                    sy = 0.068f,
+                    sy = 0.062f,
                     sz = blackDepth,
                     r = r * 0.78f, g = g * 0.78f, b = b * 0.78f,
                     spec = 0.30f,
@@ -839,12 +841,12 @@ private class Piano3DSceneRenderer {
                     emissive = emissive * 0.7f,
                     tiltXDeg = tiltDeg
                 )
-                // Narrower chamfered upper playing face so black keys have realistic 3D bevels
+                // Narrower chamfered upper playing face (top surface = BLACK_KEY_TOP_Y = 0.078f at rest)
                 drawTransformedBox(
                     cx = xCenter,
-                    cy = 0.038f - dip * 0.72f,
-                    cz = blackCz - 0.022f,
-                    sx = widthWorld * 0.72f,
+                    cy = 0.063f - dip * 0.78f,
+                    cz = blackCz - 0.012f,
+                    sx = widthWorld * 0.74f,
                     sy = 0.030f,
                     sz = blackDepth * 0.90f,
                     r = r, g = g, b = b,
