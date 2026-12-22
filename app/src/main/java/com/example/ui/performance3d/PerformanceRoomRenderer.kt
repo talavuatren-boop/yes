@@ -55,6 +55,14 @@ internal interface StageDrawContext {
         texId: Int = 0, texScaleU: Float = 1f, texScaleV: Float = 1f
     )
 
+    fun drawMatrixMesh(
+        mesh: GpuMesh,
+        matrix: FloatArray,
+        r: Float, g: Float, b: Float,
+        spec: Float, shine: Float,
+        texId: Int = 0, texScaleU: Float = 1f, texScaleV: Float = 1f
+    )
+
     fun drawSoftShadow(cx: Float, cy: Float, cz: Float, rx: Float, rz: Float, alpha: Float = 0.65f)
 
     fun drawGlowRibbon(
@@ -401,8 +409,57 @@ internal object PerformanceRoomRenderer {
     }
 
     /**
-     * Secondary seated cheering/applauding concert audience placed around the stage perimeter
-     * so sightlines to the grand piano and pianist always stay unobstructed.
+     * Neat straight parallel auditorium seating coordinates placed strictly below the stage lip
+     * and outside the grand piano, bench, and crimson velvet aisles. Shared by both chair
+     * rendering and 100% GLB seated humans so feet and hips never float or clip.
+     */
+    fun audienceSeatsFor(
+        env: PerformanceEnvironmentPreset,
+        density: Float
+    ): List<Triple<Float, Float, Float>> {
+        if (env == PerformanceEnvironmentPreset.MINIMAL_MODERN) return emptyList()
+        val d = density.coerceIn(0f, 1f)
+        if (d <= 0.01f) return emptyList()
+
+        val allSeats = ArrayList<Triple<Float, Float, Float>>()
+        when (env) {
+            PerformanceEnvironmentPreset.CONCERT_HALL -> {
+                val seatY = FLOOR_Y - 0.30f // exact top of continuous main hall floor slab
+                val rows = listOf(9.4f, 11.2f, 13.0f, 14.8f)
+                // Keep twin crimson velvet aisles (±4.2f, width 1.45f) completely clear
+                val cols = listOf(-8.6f, -7.2f, -5.8f, -2.25f, -0.75f, 0.75f, 2.25f, 5.8f, 7.2f, 8.6f)
+                val activeRows = (1 + (d * (rows.size - 1)).toInt()).coerceIn(1, rows.size)
+                for (r in 0 until activeRows) {
+                    val rz = rows[r]
+                    for (cx in cols) allSeats.add(Triple(cx, rz, seatY))
+                }
+            }
+            PerformanceEnvironmentPreset.THEATRE_STAGE -> {
+                val rows = listOf(5.8f, 7.5f, 9.2f)
+                val cols = listOf(-6.0f, -4.5f, -3.0f, -1.5f, 0.0f, 1.5f, 3.0f, 4.5f, 6.0f)
+                val activeRows = (1 + (d * (rows.size - 1)).toInt()).coerceIn(1, rows.size)
+                for (r in 0 until activeRows) {
+                    val rz = rows[r]
+                    for (cx in cols) allSeats.add(Triple(cx, rz, FLOOR_Y))
+                }
+            }
+            else -> {
+                // Smaller studio rooms: tidy parallel rows well behind the bench keeping center sightline open
+                val rows = listOf(5.2f, 6.8f)
+                val cols = listOf(-5.0f, -3.4f, -1.8f, 1.8f, 3.4f, 5.0f)
+                val activeRows = if (d >= 0.5f) 2 else 1
+                for (r in 0 until activeRows) {
+                    val rz = rows[r]
+                    for (cx in cols) allSeats.add(Triple(cx, rz, FLOOR_Y))
+                }
+            }
+        }
+        return allSeats
+    }
+
+    /**
+     * Secondary seated cheering/applauding concert audience placed in neat straight rows
+     * below the stage lip so sightlines to the grand piano and pianist always stay unobstructed.
      */
     fun drawAudience(
         ctx: StageDrawContext,
@@ -422,36 +479,10 @@ internal object PerformanceRoomRenderer {
         val vis = visibility.coerceIn(0.28f, 1f)
         if (clampedDensity <= 0.01f) return
 
+        val seats = audienceSeatsFor(env, clampedDensity)
+        if (seats.isEmpty()) return
         val isHallOrTheatre = env == PerformanceEnvironmentPreset.CONCERT_HALL || env == PerformanceEnvironmentPreset.THEATRE_STAGE
-        val maxForeground = if (isHallOrTheatre) 12 else 6
-        val foregroundCount = (4 + (clampedDensity * (maxForeground - 4)).toInt()).coerceIn(0, maxForeground)
 
-        // Seated arc carefully placed outside the piano & camera sightline (every viewer faces the piano center!)
-        val foregroundSeats = if (isHallOrTheatre) {
-            listOf(
-                Triple(-6.8f, 3.4f, FLOOR_Y),
-                Triple(6.8f, 3.4f, FLOOR_Y),
-                Triple(-8.2f, 0.4f, FLOOR_Y),
-                Triple(8.2f, 0.4f, FLOOR_Y),
-                Triple(-6.4f, 8.2f, FLOOR_Y - 0.30f),
-                Triple(-3.4f, 8.5f, FLOOR_Y - 0.30f),
-                Triple(0.0f, 8.7f, FLOOR_Y - 0.30f),
-                Triple(3.4f, 8.5f, FLOOR_Y - 0.30f),
-                Triple(6.4f, 8.2f, FLOOR_Y - 0.30f),
-                Triple(-5.0f, 10.6f, FLOOR_Y - 0.14f),
-                Triple(0.0f, 10.9f, FLOOR_Y - 0.14f),
-                Triple(5.0f, 10.6f, FLOOR_Y - 0.14f)
-            )
-        } else {
-            listOf(
-                Triple(-6.8f, 3.6f, FLOOR_Y),
-                Triple(6.8f, 3.6f, FLOOR_Y),
-                Triple(-5.2f, 5.8f, FLOOR_Y),
-                Triple(5.2f, 5.8f, FLOOR_Y),
-                Triple(-2.6f, 6.7f, FLOOR_Y),
-                Triple(2.6f, 6.7f, FLOOR_Y)
-            )
-        }
         val coatPalette = arrayOf(
             floatArrayOf(0.18f, 0.22f, 0.34f), // Midnight Navy
             floatArrayOf(0.42f, 0.14f, 0.20f), // Burgundy Velvet
@@ -477,32 +508,31 @@ internal object PerformanceRoomRenderer {
         val chairB = if (isHallOrTheatre) 0.12f * vis else 0.20f * vis
         val cheer = applauseIntensity.coerceIn(0f, 1f)
 
-        // Detailed seated listeners with full arms (sway/nod while playing, cheer & clap overhead on applause!)
-        for (i in 0 until foregroundCount) {
-            val (sx, sz, seatFloor) = foregroundSeats[i]
+        for (i in seats.indices) {
+            val (sx, sz, seatFloor) = seats[i]
             val yawRad = atan2(-sx, -sz - 0.5f)
-            val yawDeg = Math.toDegrees(yawRad.toDouble()).toFloat()
-            val fwdX = sin(yawRad)
-            val fwdZ = cos(yawRad)
-            val rightX = cos(yawRad)
-            val rightZ = -sin(yawRad)
+            val yawDeg = Math.toDegrees(yawRad.toDouble()).toFloat().coerceIn(-14f, 14f) + 180f
+            val fwdX = sin(Math.toRadians(yawDeg.toDouble())).toFloat()
+            val fwdZ = cos(Math.toRadians(yawDeg.toDouble())).toFloat()
+            val rightX = cos(Math.toRadians(yawDeg.toDouble())).toFloat()
+            val rightZ = -sin(Math.toRadians(yawDeg.toDouble())).toFloat()
 
-            ctx.drawSoftShadow(sx, seatFloor + 0.02f, sz, 0.62f, 0.62f, alpha = 0.46f * vis)
+            ctx.drawSoftShadow(sx, seatFloor + 0.015f, sz, 0.56f, 0.56f, alpha = 0.44f * vis)
             // Plush velvet theatre seat + curved backrest + brass armrest trims
-            ctx.drawBox(sx, seatFloor + 0.46f, sz, 0.56f, 0.09f, 0.52f, chairR, chairG, chairB, 0.14f, 12f, rotY = yawDeg)
+            ctx.drawBox(sx, seatFloor + 0.46f, sz, 0.54f, 0.09f, 0.50f, chairR, chairG, chairB, 0.14f, 12f, rotY = yawDeg)
             ctx.drawBox(
                 sx - fwdX * 0.22f, seatFloor + 0.88f, sz - fwdZ * 0.22f,
-                0.54f, 0.78f, 0.09f, chairR * 0.9f, chairG * 0.9f, chairB * 0.9f, 0.14f, 12f, rotY = yawDeg
+                0.52f, 0.78f, 0.09f, chairR * 0.9f, chairG * 0.9f, chairB * 0.9f, 0.14f, 12f, rotY = yawDeg
             )
             for (side in listOf(-1f, 1f)) {
                 ctx.drawLimb(
-                    Vec3(sx + rightX * (side * 0.27f), seatFloor, sz + rightZ * (side * 0.27f)),
-                    Vec3(sx + rightX * (side * 0.27f), seatFloor + 0.62f, sz + rightZ * (side * 0.27f)),
-                    0.028f, 0.18f, 0.15f, 0.14f, 0.58f, 44f
+                    Vec3(sx + rightX * (side * 0.26f), seatFloor, sz + rightZ * (side * 0.26f)),
+                    Vec3(sx + rightX * (side * 0.26f), seatFloor + 0.62f, sz + rightZ * (side * 0.26f)),
+                    0.026f, 0.18f, 0.15f, 0.14f, 0.58f, 44f
                 )
                 ctx.drawBox(
-                    sx + rightX * (side * 0.27f), seatFloor + 0.64f, sz + rightZ * (side * 0.27f),
-                    0.07f, 0.04f, 0.42f, 0.78f * vis, 0.62f * vis, 0.30f * vis, 0.82f, 68f, rotY = yawDeg
+                    sx + rightX * (side * 0.26f), seatFloor + 0.64f, sz + rightZ * (side * 0.26f),
+                    0.065f, 0.04f, 0.40f, 0.78f * vis, 0.62f * vis, 0.30f * vis, 0.82f, 68f, rotY = yawDeg
                 )
             }
 
@@ -516,7 +546,6 @@ internal object PerformanceRoomRenderer {
             val breath = sin(phase * 0.9f) * (0.012f + cheer * 0.038f)
             val leanFwd = 0.04f + cheer * 0.09f
 
-            // Seated thighs & lower legs grounded on floor
             val hipL = Vec3(sx - rightX * 0.12f, seatFloor + 0.55f, sz - rightZ * 0.12f)
             val hipR = Vec3(sx + rightX * 0.12f, seatFloor + 0.55f, sz + rightZ * 0.12f)
             val kneeL = Vec3(sx - rightX * 0.12f + fwdX * 0.36f, seatFloor + 0.52f, sz - rightZ * 0.12f + fwdZ * 0.36f)
@@ -526,43 +555,25 @@ internal object PerformanceRoomRenderer {
             ctx.drawLimb(kneeL, Vec3(kneeL.x, seatFloor + 0.04f, kneeL.z), 0.076f, coat[0] * 0.60f * vis, coat[1] * 0.60f * vis, coat[2] * 0.60f * vis, 0.10f, 10f)
             ctx.drawLimb(kneeR, Vec3(kneeR.x, seatFloor + 0.04f, kneeR.z), 0.076f, coat[0] * 0.60f * vis, coat[1] * 0.60f * vis, coat[2] * 0.60f * vis, 0.10f, 10f)
 
-            // Tailored torso + crisp white collar shirt accent
             val torsoY = seatFloor + 0.96f + breath
             ctx.drawSphere(
                 Vec3(sx + fwdX * (leanFwd * 0.5f), torsoY, sz + fwdZ * (leanFwd * 0.5f)),
-                0.23f, 0.36f, 0.15f,
-                coat[0] * vis, coat[1] * vis, coat[2] * vis,
-                0.14f, 14f,
-                rotY = yawDeg
+                0.23f, 0.36f, 0.15f, coat[0] * vis, coat[1] * vis, coat[2] * vis, 0.14f, 14f, rotY = yawDeg
             )
-            ctx.drawSphere(
-                Vec3(sx + fwdX * (leanFwd + 0.05f), torsoY + 0.25f, sz + fwdZ * (leanFwd + 0.05f)),
-                0.085f, 0.08f, 0.085f,
-                0.92f * vis, 0.90f * vis, 0.86f * vis,
-                0.12f, 10f,
-                rotY = yawDeg
-            )
-            // Head with attentive music sway / joyful cheer bob
             val headPos = Vec3(sx + fwdX * (leanFwd + 0.03f), seatFloor + 1.44f + breath + nod * 0.45f, sz + fwdZ * (leanFwd + 0.03f))
             ctx.drawSphere(
-                headPos, 0.125f, 0.15f, 0.13f,
-                skin[0] * vis, skin[1] * vis, skin[2] * vis,
-                0.16f, 16f,
+                headPos, 0.125f, 0.15f, 0.13f, skin[0] * vis, skin[1] * vis, skin[2] * vis, 0.16f, 16f,
                 rotY = yawDeg + sin(phase * 0.7f) * (4f + cheer * 6f)
             )
             ctx.drawSphere(
                 Vec3(headPos.x - fwdX * 0.02f, headPos.y + 0.055f, headPos.z - fwdZ * 0.02f),
-                0.132f, 0.105f, 0.138f,
-                hair[0] * vis, hair[1] * vis, hair[2] * vis,
-                0.20f, 22f,
-                rotY = yawDeg
+                0.132f, 0.105f, 0.138f, hair[0] * vis, hair[1] * vis, hair[2] * vis, 0.20f, 22f, rotY = yawDeg
             )
 
-            // Full shoulders -> elbows -> hands (calm lap rest normally, clapping/cheering overhead during applause!)
             val shL = Vec3(sx - rightX * 0.22f + fwdX * leanFwd, torsoY + 0.20f, sz - rightZ * 0.22f + fwdZ * leanFwd)
             val shR = Vec3(sx + rightX * 0.22f + fwdX * leanFwd, torsoY + 0.20f, sz + rightZ * 0.22f + fwdZ * leanFwd)
             val clapOsc = abs(sin(audiencePhase * 11.5f + i * 1.4f)) * 0.085f * cheer
-            val cheerLift = cheer * (0.28f + if (i % 3 == 0) 0.26f else 0.0f) // Every 3rd fan raises arms high cheering!
+            val cheerLift = cheer * (0.28f + if (i % 3 == 0) 0.26f else 0.0f)
             val elbowL = Vec3(
                 sx - rightX * (0.26f - cheer * 0.06f) + fwdX * (0.12f + cheer * 0.14f),
                 torsoY - 0.06f + cheerLift * 0.85f,
@@ -590,24 +601,6 @@ internal object PerformanceRoomRenderer {
             ctx.drawLimb(elbowR, handR, 0.052f, coat[0] * 0.95f * vis, coat[1] * 0.95f * vis, coat[2] * 0.95f * vis, 0.12f, 12f)
             ctx.drawSphere(handL, 0.044f, 0.038f, 0.050f, skin[0] * vis, skin[1] * vis, skin[2] * vis, 0.14f, 14f)
             ctx.drawSphere(handR, 0.044f, 0.038f, 0.050f, skin[0] * vis, skin[1] * vis, skin[2] * vis, 0.14f, 14f)
-        }
-
-        // Secondary rear seating rows on the patched concert hall floor for depth & packed atmosphere
-        if (env == PerformanceEnvironmentPreset.CONCERT_HALL) {
-            val rows = listOf(13.8f to (FLOOR_Y - 0.10f), 16.6f to (FLOOR_Y + 0.12f))
-            val rowCount = (5 + (clampedDensity * 5).toInt()).coerceIn(4, 10)
-            for ((rowIdx, pair) in rows.withIndex()) {
-                val (bz, by) = pair
-                for (j in 0 until rowCount) {
-                    val frac = if (rowCount <= 1) 0.5f else j.toFloat() / (rowCount - 1)
-                    val bx = -9.6f + frac * 19.2f
-                    if (abs(bx) in 3.2f..5.2f) continue // Keep velvet aisles clear!
-                    val coat = coatPalette[(j + rowIdx * 2) % coatPalette.size]
-                    val bob = sin(audiencePhase * (1.2f + cheer * 2.8f) + j * 0.9f + rowIdx) * (0.015f + cheer * 0.05f)
-                    ctx.drawSphere(Vec3(bx, by + 0.92f + bob, bz), 0.22f, 0.34f, 0.14f, coat[0] * 0.55f * vis, coat[1] * 0.55f * vis, coat[2] * 0.55f * vis, 0.06f, 8f)
-                    ctx.drawSphere(Vec3(bx, by + 1.38f + bob, bz), 0.115f, 0.135f, 0.115f, 0.48f * vis, 0.36f * vis, 0.30f * vis, 0.08f, 10f)
-                }
-            }
         }
     }
 }

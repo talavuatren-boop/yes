@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -16,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.ui.components.StudioEmptyState
 import com.example.ui.components.StudioSectionHeader
 import com.example.ui.components.StudioTokens
 import com.example.ui.theme.StudioTheme
@@ -47,12 +50,19 @@ fun StudioMixerPanel(
             subtitle = "Real-time gain, stereo pan, mute/solo & peak metering"
         )
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+        if (project.tracks.isEmpty()) {
+            StudioEmptyState(
+                icon = Icons.Outlined.Tune,
+                title = "Chưa có track nào trong Mixer",
+                description = "Hãy thêm nhạc cụ ở tab Arrange hoặc Instruments để trộn âm lượng, pan và Mute/Solo tại đây."
+            )
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
             project.tracks.forEach { track ->
                 val col = Color(track.colorArgb)
                 val peak = (trackPeaks[track.id] ?: 0f).coerceIn(0f, 1f)
@@ -173,6 +183,7 @@ fun StudioMixerPanel(
                     }
                 }
             }
+        }
         }
 
         // Master Bus & Real DSP Effect Inserts

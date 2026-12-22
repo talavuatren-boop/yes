@@ -83,7 +83,8 @@ fun ScoreStudioScreen(
     stageAppearanceSettings: StageAppearanceSettings = StageAppearanceSettings(),
     onGuiModeChange: (AppGuiMode) -> Unit = {},
     onStageAppearanceChange: (StageAppearanceSettings) -> Unit = {},
-    onPickCustomBackground: () -> Unit = {}
+    onPickCustomBackground: () -> Unit = {},
+    onOpenGuide: () -> Unit = {}
 ) {
     val c = StudioTheme.colors
     val engineMode by viewModel.engineMode.collectAsStateWithLifecycle()
@@ -205,7 +206,8 @@ fun ScoreStudioScreen(
                 stageAppearanceSettings = stageAppearanceSettings,
                 onGuiModeChange = onGuiModeChange,
                 onStageAppearanceChange = onStageAppearanceChange,
-                onPickCustomBackground = onPickCustomBackground
+                onPickCustomBackground = onPickCustomBackground,
+                onOpenGuide = onOpenGuide
             )
         }
     }
@@ -231,7 +233,8 @@ private fun NotationScoreStudioContent(
     stageAppearanceSettings: StageAppearanceSettings,
     onGuiModeChange: (AppGuiMode) -> Unit,
     onStageAppearanceChange: (StageAppearanceSettings) -> Unit,
-    onPickCustomBackground: () -> Unit
+    onPickCustomBackground: () -> Unit,
+    onOpenGuide: () -> Unit
 ) {
     val c = StudioTheme.colors
     var zoomFactor by remember { mutableFloatStateOf(1.0f) }
@@ -445,6 +448,20 @@ private fun NotationScoreStudioContent(
                                     selectedLeadingIconColor = c.onSecondaryContainer
                                 ),
                                 modifier = Modifier.testTag("toggle_source_comparison")
+                            )
+                        }
+
+                        IconButton(
+                            onClick = onOpenGuide,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("score_guide_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.HelpOutline,
+                                contentDescription = "Hướng dẫn Score Studio",
+                                tint = c.primary,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
 

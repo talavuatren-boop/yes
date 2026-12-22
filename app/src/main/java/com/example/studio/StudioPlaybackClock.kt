@@ -82,22 +82,46 @@ class StudioPlaybackClock(
         lastMetronomeBeat = -1
     }
 
-    fun auditionNote(instrument: StudioInstrumentType, trackId: String, midi: Int, velocity: Int = 96) {
+    fun auditionNote(
+        instrument: StudioInstrumentType,
+        trackId: String,
+        midi: Int,
+        velocity: Int = 96,
+        durationMs: Long = 380L
+    ) {
         synthEngine.start()
         val vid = "aud_${UUID.randomUUID()}"
         if (instrument == StudioInstrumentType.ACOUSTIC_GRAND || instrument == StudioInstrumentType.UPRIGHT_PIANO) {
             pianoAudioEngine.noteOn(vid, midi, velocity)
             scope.launch {
-                delay(380)
+                delay(durationMs.coerceAtLeast(80L))
                 pianoAudioEngine.noteOff(vid)
             }
         } else {
             synthEngine.setTrackMix(trackId, 0.9f, 0f)
             synthEngine.noteOn(vid, trackId, instrument, midi, velocity)
             scope.launch {
-                delay(380)
+                delay(durationMs.coerceAtLeast(80L))
                 synthEngine.noteOff(vid)
             }
+        }
+    }
+
+    fun noteOnHold(voiceId: String, instrument: StudioInstrumentType, trackId: String, midi: Int, velocity: Int = 96) {
+        synthEngine.start()
+        if (instrument == StudioInstrumentType.ACOUSTIC_GRAND || instrument == StudioInstrumentType.UPRIGHT_PIANO) {
+            pianoAudioEngine.noteOn(voiceId, midi, velocity)
+        } else {
+            synthEngine.setTrackMix(trackId, 0.9f, 0f)
+            synthEngine.noteOn(voiceId, trackId, instrument, midi, velocity)
+        }
+    }
+
+    fun noteOffHold(voiceId: String, instrument: StudioInstrumentType) {
+        if (instrument == StudioInstrumentType.ACOUSTIC_GRAND || instrument == StudioInstrumentType.UPRIGHT_PIANO) {
+            pianoAudioEngine.noteOff(voiceId)
+        } else {
+            synthEngine.noteOff(voiceId)
         }
     }
 

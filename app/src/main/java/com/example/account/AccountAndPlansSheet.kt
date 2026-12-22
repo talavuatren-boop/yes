@@ -38,6 +38,7 @@ fun AccountAndPlansSheet(
     onSelectTier: (SubscriptionTier) -> Unit,
     onSyncActiveScoreToCloud: () -> Unit,
     onOpenOwnerDashboard: () -> Unit,
+    onOpenGuide: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val c = StudioTheme.colors
@@ -75,11 +76,19 @@ fun AccountAndPlansSheet(
                         color = c.textMuted
                     )
                 }
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(Icons.Filled.Close, contentDescription = "Close", tint = c.textSecondary)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onOpenGuide,
+                        modifier = Modifier.size(48.dp).testTag("account_guide_button")
+                    ) {
+                        Icon(Icons.Outlined.HelpOutline, contentDescription = "Hướng dẫn Tài khoản & Gói", tint = c.primary)
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close", tint = c.textSecondary)
+                    }
                 }
             }
 

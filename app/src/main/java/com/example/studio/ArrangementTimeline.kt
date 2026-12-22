@@ -61,15 +61,15 @@ fun ArrangementTimeline(
     var renameTarget by remember { mutableStateOf<StudioTrack?>(null) }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Clip & Track quick toolbar
+        // Compact Clip & Track toolbar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(c.surface)
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+                .padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             StudioPrimaryButton(
                 text = "+ Track",
@@ -91,6 +91,7 @@ fun ArrangementTimeline(
                     onSelectClip(t.id, newClip.id)
                 },
                 enabled = selTrack != null,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                 shape = StudioTokens.ControlShape,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
@@ -103,29 +104,28 @@ fun ArrangementTimeline(
                     onOpenClipInPianoRoll(t.id, cl.id)
                 },
                 enabled = selClip != null && selClip.kind == StudioClipKind.MIDI,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                 shape = StudioTokens.ControlShape,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("studio_open_clip_pianoroll")
             ) {
-                Text("Edit Notes", style = MaterialTheme.typography.labelMedium, color = c.secondary)
+                Text("Sửa nốt", style = MaterialTheme.typography.labelMedium, color = c.secondary)
             }
-            OutlinedButton(
+            IconButton(
                 onClick = {
-                    val t = selTrack ?: return@OutlinedButton
-                    val cl = selClip ?: return@OutlinedButton
+                    val t = selTrack ?: return@IconButton
+                    val cl = selClip ?: return@IconButton
                     val copy = cl.copy(id = UUID.randomUUID().toString(), name = "${cl.name} (2)", startBeat = cl.startBeat + cl.lengthBeats)
                     onUpdateTrack(t.id) { it.copy(clips = it.clips + copy) }
                     onSelectClip(t.id, copy.id)
                 },
-                enabled = selClip != null,
-                shape = StudioTokens.ControlShape,
-                modifier = Modifier.heightIn(min = 48.dp)
+                enabled = selClip != null
             ) {
-                Text("Duplicate", style = MaterialTheme.typography.labelMedium)
+                Icon(Icons.Outlined.ContentCopy, contentDescription = "Nhân đôi clip", tint = if (selClip != null) c.textPrimary else c.textMuted, modifier = Modifier.size(18.dp))
             }
-            OutlinedButton(
+            IconButton(
                 onClick = {
-                    val t = selTrack ?: return@OutlinedButton
-                    val cl = selClip ?: return@OutlinedButton
+                    val t = selTrack ?: return@IconButton
+                    val cl = selClip ?: return@IconButton
                     val mid = cl.lengthBeats / 2.0
                     if (mid >= 1.0) {
                         val first = cl.copy(lengthBeats = mid, notes = cl.notes.filter { it.startBeat < mid })
@@ -139,11 +139,9 @@ fun ArrangementTimeline(
                         onUpdateTrack(t.id) { it.copy(clips = it.clips.flatMap { x -> if (x.id == cl.id) listOf(first, second) else listOf(x) }) }
                     }
                 },
-                enabled = selClip != null && selClip.lengthBeats >= 2.0,
-                shape = StudioTokens.ControlShape,
-                modifier = Modifier.heightIn(min = 48.dp)
+                enabled = selClip != null && selClip.lengthBeats >= 2.0
             ) {
-                Text("Split", style = MaterialTheme.typography.labelMedium)
+                Icon(Icons.Outlined.ContentCut, contentDescription = "Cắt đôi clip", tint = if (selClip != null && selClip.lengthBeats >= 2.0) c.textPrimary else c.textMuted, modifier = Modifier.size(18.dp))
             }
             IconButton(
                 onClick = {
@@ -153,7 +151,7 @@ fun ArrangementTimeline(
                 },
                 enabled = selClip != null
             ) {
-                Icon(Icons.Outlined.Delete, contentDescription = "Delete clip", tint = if (selClip != null) c.error else c.textMuted)
+                Icon(Icons.Outlined.Delete, contentDescription = "Xoá clip", tint = if (selClip != null) c.error else c.textMuted, modifier = Modifier.size(18.dp))
             }
         }
 

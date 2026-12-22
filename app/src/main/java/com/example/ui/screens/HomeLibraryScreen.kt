@@ -54,6 +54,10 @@ import com.example.ui.components.StudioSegmentedTabs
 import com.example.ui.components.StudioStatusBadge
 import com.example.ui.components.StudioTokens
 import com.example.ui.theme.*
+import com.example.ui.tutorials.HomeTutorialCenterSection
+import com.example.ui.tutorials.TutorialArticle
+import com.example.ui.tutorials.TutorialCategory
+import com.example.ui.tutorials.TutorialProgressSnapshot
 import com.example.ui.viewmodel.LibraryCollectionTab
 import com.example.ui.viewmodel.LibraryFilterState
 
@@ -90,13 +94,21 @@ fun HomeLibraryScreen(
     onDownloadOnlineItem: (OnlineSheetItem) -> Unit,
     onImportFromUrl: (url: String, title: String, composer: String, genre: String) -> Unit,
     onNavigateToAiLab: () -> Unit = {},
+    onNavigateToLearn: () -> Unit = {},
+    onOpenGuide: () -> Unit = {},
+    showWelcomeBanner: Boolean = false,
+    onDismissWelcomeBanner: () -> Unit = {},
     onOpenAppearanceSettings: () -> Unit = {},
     authSession: AuthSessionState = AuthSessionState.Guest,
     activeTier: SubscriptionTier = SubscriptionTier.FREE,
     cloudScores: List<UserCloudScore> = emptyList(),
     onOpenAccountSheet: () -> Unit = {},
     onOpenCloudScore: (UserCloudScore) -> Unit = {},
-    hasStageBackdrop: Boolean = false
+    hasStageBackdrop: Boolean = false,
+    tutorialProgress: TutorialProgressSnapshot = TutorialProgressSnapshot(),
+    onOpenTutorial: (TutorialArticle) -> Unit = {},
+    onViewAllTutorials: (TutorialCategory?) -> Unit = {},
+    onOpenTutorialFaq: () -> Unit = {}
 ) {
     val c = StudioTheme.colors
     var activeTab by remember { mutableStateOf(LibrarySourceTab.LOCAL) }
@@ -269,6 +281,12 @@ fun HomeLibraryScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        IconButton(
+                            onClick = onOpenGuide,
+                            modifier = Modifier.testTag("home_guide_button")
+                        ) {
+                            Icon(Icons.Outlined.HelpOutline, contentDescription = "Hướng dẫn", tint = c.primary)
+                        }
                         accountButton()
                         appearanceButton()
                     }
@@ -302,6 +320,12 @@ fun HomeLibraryScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        }
+                        IconButton(
+                            onClick = onOpenGuide,
+                            modifier = Modifier.testTag("home_guide_button_wide")
+                        ) {
+                            Icon(Icons.Outlined.HelpOutline, contentDescription = "Hướng dẫn", tint = c.primary)
                         }
                         accountButton()
                         appearanceButton()
@@ -355,9 +379,56 @@ fun HomeLibraryScreen(
                         contentPadding = PaddingValues(top = 14.dp, bottom = 28.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
+                        if (showWelcomeBanner) {
+                            item {
+                                Surface(
+                                    color = c.primary.copy(alpha = 0.11f),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(0.9.dp, c.primary.copy(alpha = 0.4f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp)
+                                        .testTag("home_welcome_banner")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(Icons.Outlined.HelpOutline, contentDescription = null, tint = c.primary)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                "Mới dùng lần đầu?",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = c.textPrimary,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                "Xem hướng dẫn Học đàn, Studio và Sân khấu 3D.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = c.textSecondary
+                                            )
+                                        }
+                                        TextButton(
+                                            onClick = onOpenGuide,
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Text("Xem", color = c.primary, fontWeight = FontWeight.Bold)
+                                        }
+                                        IconButton(
+                                            onClick = onDismissWelcomeBanner,
+                                            modifier = Modifier.testTag("home_welcome_dismiss")
+                                        ) {
+                                            Icon(Icons.Outlined.Close, contentDescription = "Ẩn", tint = c.textMuted, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         item {
                             ConcertHeroShowcaseCard(
                                 scoreCount = scores.size,
+                                onOpenLearn = onNavigateToLearn,
                                 onOpenAiLab = onNavigateToAiLab,
                                 onBrowseOnline = { activeTab = LibrarySourceTab.ONLINE },
                                 modifier = Modifier.padding(horizontal = 16.dp)
@@ -547,6 +618,16 @@ fun HomeLibraryScreen(
                                         .animateItem()
                                 )
                             }
+                        }
+
+                        item(key = "home_tutorial_center") {
+                            HomeTutorialCenterSection(
+                                progress = tutorialProgress,
+                                onOpenTutorial = onOpenTutorial,
+                                onViewAll = onViewAllTutorials,
+                                onOpenFaq = onOpenTutorialFaq,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
                         }
 
                         item {
@@ -1187,6 +1268,7 @@ private fun LibraryEmptyStateCard(
 @Composable
 private fun ConcertHeroShowcaseCard(
     scoreCount: Int,
+    onOpenLearn: () -> Unit,
     onOpenAiLab: () -> Unit,
     onBrowseOnline: () -> Unit,
     modifier: Modifier = Modifier
@@ -1202,7 +1284,7 @@ private fun ConcertHeroShowcaseCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            StudioStatusBadge(text = "PDF & MIDI WORKSTATION", tone = StudioBadgeTone.ACCENT, showDot = true)
+            StudioStatusBadge(text = "LEARN · STUDIO · 3D", tone = StudioBadgeTone.ACCENT, showDot = true)
             StudioStatusBadge(text = "$scoreCount Saved", tone = StudioBadgeTone.INFO)
         }
         Text(
@@ -1213,17 +1295,23 @@ private fun ConcertHeroShowcaseCard(
             overflow = TextOverflow.Ellipsis
         )
         Text(
-            text = "Open MusicXML/MIDI directly, run Audiveris OMR for PDFs, arrange multi-track songs in Studio, or perform with 3D hands.",
+            text = "Học đàn với Sheet lớn & phím Waterfall không vướng tay, phối khí đa track trong Studio, hoặc trình diễn trên sân khấu 3D.",
             style = MaterialTheme.typography.bodySmall,
             color = c.textSecondary,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
+        StudioPrimaryButton(
+            text = "Bắt đầu Học đàn (Learn Mode)",
+            icon = Icons.Filled.School,
+            onClick = onOpenLearn,
+            modifier = Modifier.fillMaxWidth().testTag("hero_learn_button")
+        )
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            StudioPrimaryButton(
+            StudioSecondaryButton(
                 text = "AI Lab",
                 icon = Icons.Filled.AutoAwesome,
                 onClick = onOpenAiLab,

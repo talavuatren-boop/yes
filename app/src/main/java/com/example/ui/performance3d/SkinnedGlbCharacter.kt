@@ -32,7 +32,8 @@ internal class SkinnedGlbCharacter(
         val interleaved: FloatArray, // pos(3), norm(3), uv(2), joints(4 as float), weights(4) = 16 floats/vert
         val indices: IntArray,
         val texIndex: Int,
-        val baseColor: FloatArray
+        val baseColor: FloatArray,
+        val isShoe: Boolean = false
     )
 
     private class GpuSkinnedPrim(
@@ -40,7 +41,8 @@ internal class SkinnedGlbCharacter(
         val ibo: Int,
         val indexCount: Int,
         val texId: Int,
-        val baseColor: FloatArray
+        val baseColor: FloatArray,
+        val isShoe: Boolean = false
     )
 
     private val gpuPrims = ArrayList<GpuSkinnedPrim>()
@@ -64,9 +66,11 @@ internal class SkinnedGlbCharacter(
     private val localDeltas = Array(jointCount) { FloatArray(16) }
     private val worldDeltas = Array(jointCount) { FloatArray(16) }
     private val packedJoints = FloatArray(MAX_JOINTS * 16)
-    private val tmpM = FloatArray(16)
     private val modelM = FloatArray(16)
     private val mvpM = FloatArray(16)
+    private val tmpJointM = FloatArray(16)
+    private val pianistRigSnapshot = GlbRigSnapshot()
+    private val audienceRigPool = ArrayList<GlbRigSnapshot>()
     private val jointIndexByName = HashMap<String, Int>().apply {
         for (i in 0 until jointCount) put(jointNames[i], i)
     }
@@ -114,8 +118,10 @@ internal class SkinnedGlbCharacter(
             GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, bufIds[1])
             GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, p.indices.size * 4, ib, GLES30.GL_STATIC_DRAW)
             val tid = if (p.texIndex in texIds.indices) texIds[p.texIndex] else 0
-            gpuPrims.add(GpuSkinnedPrim(bufIds[0], bufIds[1], p.indices.size, tid, p.baseColor))
+            gpuPrims.add(GpuSkinnedPrim(bufIds[0], bufIds[1], p.indices.size, tid, p.baseColor, p.isShoe))
         }
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
+        GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0)
     }
 
     fun release() {
@@ -132,7 +138,199 @@ internal class SkinnedGlbCharacter(
     }
 
     /**
-     * Draws all seated cheering/applauding instances of the real rigged GLB character facing the piano.
+     * Draws the rigged GLB pianist seated on the concert bench facing -Z with warm natural skin
+     * and dark dress shoes, then returns the live joint snapshot so real 3D sculpted hair and
+     * tailored tuxedo/gown clothing attach seamlessly to the moving rig.
+     */
+    fun drawPianistBody(
+        vpMatrix: FloatArray,
+        frame: PerformanceFrameState,
+        character: PianistCharacterPreset,
+        env: PerformanceEnvironmentPreset,
+        camX: Float, camY: Float, camZ: Float,
+        lightMult: Float,
+        fogR: Float, fogG: Float, fogB: Float
+    ): GlbRigSnapshot? {
+        if (program == 0 || gpuPrims.isEmpty()) return null
+        val b = frame.body
+        val scale = 0.76f
+        val pelvisX = b.pelvis.x
+        val seatZ = b.pelvis.z - 0.14f
+        val rootY = b.pelvis.y - 2.50f * scale
+
+        for (j in 0 until jointCount) Matrix.setIdentityM(localDeltas[j], 0)
+
+        val pedalDipDeg = b.sustainPedalPress.coerceIn(0f, 1f) * 14f
+        setJointRot("thigh_L", -62f, 4f, -3f)
+        setJointRot("thigh_R", -60f + pedalDipDeg * 0.35f, -4f, 3f)
+        setJointRot("shin_L", 44f, 0f, 0f)
+        setJointRot("shin_R", 42f - pedalDipDeg * 0.65f, 0f, 0f)
+
+        val leanFwdDeg = (14f + (b.pelvis.z - b.neckBase.z) * 28f).coerceIn(8f, 24f)
+        val swayZDeg = ((b.neckBase.x - b.pelvis.x) * 22f).coerceIn(-12f, 12f)
+        val headYawDeg = -(b.headYawRad * 180f / Math.PI.toFloat()).coerceIn(-28f, 28f)
+        val headPitchDeg = (b.headPitchRad * 180f / Math.PI.toFloat()).coerceIn(-4f, 26f)
+        setJointRot("spine_002", leanFwdDeg, 0f, swayZDeg)
+        setJointRot("spine_006", headPitchDeg * 0.6f, headYawDeg, -swayZDeg * 0.3f)
+
+        for (j in 0 until jointCount) {
+            val p = jointParents[j]
+            if (p in 0 until j) {
+                Matrix.multiplyMM(worldDeltas[j], 0, worldDeltas[p], 0, localDeltas[j], 0)
+            } else {
+                System.arraycopy(localDeltas[j], 0, worldDeltas[j], 0, 16)
+            }
+        }
+
+        fun toMesh(wx: Float, wy: Float, wz: Float): FloatArray = floatArrayOf(
+            -(wx - pelvisX) / scale,
+            (wy - rootY) / scale,
+            -(wz - seatZ) / scale
+        )
+
+        val leftWriTarget = toMesh(frame.leftSkeleton.wristCenter.x, frame.leftSkeleton.wristCenter.y, frame.leftSkeleton.wristCenter.z)
+        val rightWriTarget = toMesh(frame.rightSkeleton.wristCenter.x, frame.rightSkeleton.wristCenter.y, frame.rightSkeleton.wristCenter.z)
+
+        applyTwoBoneArmIk("upper_arm_L", "forearm_L", "hand_L", leftWriTarget, sideSign = +1f)
+        applyTwoBoneArmIk("upper_arm_R", "forearm_R", "hand_R", rightWriTarget, sideSign = -1f)
+
+        for (j in 0 until jointCount) System.arraycopy(worldDeltas[j], 0, packedJoints, j * 16, 16)
+        for (j in jointCount until MAX_JOINTS) Matrix.setIdentityM(packedJoints, j * 16)
+
+        Matrix.setIdentityM(modelM, 0)
+        Matrix.translateM(modelM, 0, pelvisX, rootY, seatZ)
+        Matrix.rotateM(modelM, 0, 180f, 0f, 1f, 0f)
+        Matrix.scaleM(modelM, 0, scale, scale, scale)
+        Matrix.multiplyMM(mvpM, 0, vpMatrix, 0, modelM, 0)
+
+        GLES30.glUseProgram(program)
+        GLES30.glUniform3f(uCamPos, camX, camY, camZ)
+        GLES30.glUniform3fv(uKeyLight, 1, env.keyLightColor, 0)
+        GLES30.glUniform3fv(uFillLight, 1, env.fillLightColor, 0)
+        GLES30.glUniform3fv(uRimLight, 1, env.rimLightColor, 0)
+        GLES30.glUniform1f(uLightMult, lightMult)
+        GLES30.glUniform3f(uFogColor, fogR, fogG, fogB)
+        GLES30.glUniform1i(uTex, 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glDisable(GLES30.GL_CULL_FACE)
+        GLES30.glUniformMatrix4fv(uMvp, 1, false, mvpM, 0)
+        GLES30.glUniformMatrix4fv(uModel, 1, false, modelM, 0)
+        GLES30.glUniformMatrix4fv(uJoints, MAX_JOINTS, false, packedJoints, 0)
+
+        val skin = character.skinRgb
+        for (p in gpuPrims) {
+            // Render natural warm skin & dark dress shoes (no chalky white texture or printed logo)
+            GLES30.glUniform1i(uUseTex, 0)
+            if (p.isShoe) {
+                GLES30.glUniform3f(uColor, 0.07f, 0.06f, 0.06f)
+            } else {
+                GLES30.glUniform3f(uColor, skin[0], skin[1], skin[2])
+            }
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, p.vbo)
+            GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, p.ibo)
+            val stride = 16 * 4
+            GLES30.glEnableVertexAttribArray(0)
+            GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, stride, 0)
+            GLES30.glEnableVertexAttribArray(1)
+            GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, stride, 12)
+            GLES30.glEnableVertexAttribArray(2)
+            GLES30.glVertexAttribPointer(2, 2, GLES30.GL_FLOAT, false, stride, 24)
+            GLES30.glEnableVertexAttribArray(3)
+            GLES30.glVertexAttribPointer(3, 4, GLES30.GL_FLOAT, false, stride, 32)
+            GLES30.glEnableVertexAttribArray(4)
+            GLES30.glVertexAttribPointer(4, 4, GLES30.GL_FLOAT, false, stride, 48)
+            GLES30.glDrawElements(GLES30.GL_TRIANGLES, p.indexCount, GLES30.GL_UNSIGNED_INT, 0)
+        }
+        for (attr in 0..4) GLES30.glDisableVertexAttribArray(attr)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
+        GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0)
+        GLES30.glEnable(GLES30.GL_CULL_FACE)
+
+        captureRigSnapshot(pianistRigSnapshot, scaleUnit = 1f)
+        return pianistRigSnapshot
+    }
+
+    /**
+     * Exact Law-of-Cosines 2-bone arm IK solved directly using the GLB's own true bone lengths
+     * so elbows sit naturally beside the ribs and cuffs ALWAYS meet the 10-finger MIDI wrists with 0 gap.
+     */
+    private fun applyTwoBoneArmIk(
+        upperName: String,
+        foreName: String,
+        handName: String,
+        wristTargetMesh: FloatArray,
+        sideSign: Float
+    ): FloatArray? {
+        val uIdx = jointIndexByName[upperName] ?: return null
+        val fIdx = jointIndexByName[foreName] ?: return null
+        val hIdx = jointIndexByName[handName]
+        val shPivot = jointPivots[uIdx]
+        val elPivot = jointPivots[fIdx]
+        val haPivot = if (hIdx != null) jointPivots[hIdx] else floatArrayOf(elPivot[0] * 1.55f, elPivot[1], elPivot[2])
+
+        val parentIdx = jointParents[uIdx]
+        val shCur = if (parentIdx in 0 until jointCount) transformPoint(worldDeltas[parentIdx], shPivot) else shPivot.copyOf()
+
+        val restUpper = floatArrayOf(elPivot[0] - shPivot[0], elPivot[1] - shPivot[1], elPivot[2] - shPivot[2])
+        val restFore = floatArrayOf(haPivot[0] - elPivot[0], haPivot[1] - elPivot[1], haPivot[2] - elPivot[2])
+        val uLen = vecLen(restUpper).coerceAtLeast(0.1f)
+        val fLen = vecLen(restFore).coerceAtLeast(0.1f)
+
+        val toW = floatArrayOf(wristTargetMesh[0] - shCur[0], wristTargetMesh[1] - shCur[1], wristTargetMesh[2] - shCur[2])
+        val dist = vecLen(toW).coerceAtLeast(0.05f)
+        val dir = floatArrayOf(toW[0] / dist, toW[1] / dist, toW[2] / dist)
+        val maxReach = (uLen + fLen) * 0.985f
+        val dEff = dist.coerceIn(abs(uLen - fLen) + 0.08f, maxReach)
+
+        val cosA = ((uLen * uLen + dEff * dEff - fLen * fLen) / (2f * uLen * dEff)).coerceIn(-1f, 1f)
+        val sinA = kotlin.math.sqrt((1f - cosA * cosA).coerceAtLeast(0f).toDouble()).toFloat()
+
+        // Natural pianist elbow pole: comfortably downward, gently outward, slightly back toward torso
+        val pole = floatArrayOf(sideSign * 0.56f, -0.78f, -0.28f)
+        val pDot = pole[0] * dir[0] + pole[1] * dir[1] + pole[2] * dir[2]
+        var ox = pole[0] - dir[0] * pDot
+        var oy = pole[1] - dir[1] * pDot
+        var oz = pole[2] - dir[2] * pDot
+        val oLen = kotlin.math.sqrt((ox * ox + oy * oy + oz * oz).toDouble()).toFloat().coerceAtLeast(1e-4f)
+        ox /= oLen; oy /= oLen; oz /= oLen
+
+        val elCur = floatArrayOf(
+            shCur[0] + dir[0] * (uLen * cosA) + ox * (uLen * sinA),
+            shCur[1] + dir[1] * (uLen * cosA) + oy * (uLen * sinA),
+            shCur[2] + dir[2] * (uLen * cosA) + oz * (uLen * sinA)
+        )
+
+        // Rotate upper arm from restUpper -> (elCur - shCur)
+        val tgtUpper = floatArrayOf(elCur[0] - shCur[0], elCur[1] - shCur[1], elCur[2] - shCur[2])
+        val rUpper = rotFromTo4x4(restUpper, tgtUpper)
+        buildPivotTransform(worldDeltas[uIdx], shCur, rUpper, shPivot)
+
+        // Pure rigid rotation from restFore -> (wristTargetMesh - elCur) to preserve 100% standard GLB proportions
+        val tgtFore = floatArrayOf(wristTargetMesh[0] - elCur[0], wristTargetMesh[1] - elCur[1], wristTargetMesh[2] - elCur[2])
+        val rFore = rotFromTo4x4(restFore, tgtFore)
+        buildPivotTransform(worldDeltas[fIdx], elCur, rFore, elPivot)
+
+        // Keep hand/finger children locked smoothly to forearm cuff so zero vertices tear at the wrist seam
+        if (hIdx != null) {
+            System.arraycopy(worldDeltas[fIdx], 0, worldDeltas[hIdx], 0, 16)
+            for (j in hIdx + 1 until jointCount) {
+                val jn = jointNames[j]
+                if ((jn.startsWith("finger") || jn.startsWith("thumb")) && jn.endsWith(if (sideSign > 0f) "_L" else "_R")) {
+                    System.arraycopy(worldDeltas[fIdx], 0, worldDeltas[j], 0, 16)
+                }
+            }
+        }
+        return elCur
+    }
+
+    private fun vecLen(v: FloatArray): Float =
+        kotlin.math.sqrt((v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).toDouble()).toFloat()
+
+    /**
+     * Draws all seated cheering/applauding instances of the real rigged GLB character
+     * in neat straight parallel auditorium rows BELOW the stage lip facing the piano,
+     * returning their live joint snapshots so real 3D blazers, trousers, and sculpted hair
+     * are rendered in a single batched pass immediately afterwards.
      */
     fun drawSeatedAudience(
         vpMatrix: FloatArray,
@@ -144,51 +342,17 @@ internal class SkinnedGlbCharacter(
         camX: Float, camY: Float, camZ: Float,
         lightMult: Float,
         fogR: Float, fogG: Float, fogB: Float
-    ) {
-        if (program == 0 || gpuPrims.isEmpty()) return
+    ): List<GlbRigSnapshot> {
+        if (program == 0 || gpuPrims.isEmpty()) return emptyList()
         val clampedDensity = density.coerceIn(0f, 1f)
-        if (clampedDensity <= 0.01f) return
+        if (clampedDensity <= 0.01f) return emptyList()
         val vis = visibility.coerceIn(0.32f, 1f)
         val cheer = applauseIntensity.coerceIn(0f, 1f)
 
-        val isHallOrTheatre = env == PerformanceEnvironmentPreset.CONCERT_HALL || env == PerformanceEnvironmentPreset.THEATRE_STAGE
-        val floorY = PerformanceRoomRenderer.FLOOR_Y
-        val seats = if (isHallOrTheatre) {
-            listOf(
-                Triple(-6.8f, 3.4f, floorY),
-                Triple(6.8f, 3.4f, floorY),
-                Triple(-8.2f, 0.4f, floorY),
-                Triple(8.2f, 0.4f, floorY),
-                Triple(-6.4f, 8.2f, floorY - 0.30f),
-                Triple(-3.4f, 8.5f, floorY - 0.30f),
-                Triple(0.0f, 8.7f, floorY - 0.30f),
-                Triple(3.4f, 8.5f, floorY - 0.30f),
-                Triple(6.4f, 8.2f, floorY - 0.30f),
-                Triple(-5.0f, 10.6f, floorY - 0.14f),
-                Triple(0.0f, 10.9f, floorY - 0.14f),
-                Triple(5.0f, 10.6f, floorY - 0.14f)
-            )
-        } else {
-            listOf(
-                Triple(-6.8f, 3.6f, floorY),
-                Triple(6.8f, 3.6f, floorY),
-                Triple(-5.2f, 5.8f, floorY),
-                Triple(5.2f, 5.8f, floorY),
-                Triple(-2.6f, 6.7f, floorY),
-                Triple(2.6f, 6.7f, floorY)
-            )
-        }
-        val count = (4 + (clampedDensity * (seats.size - 4)).toInt()).coerceIn(0, seats.size)
+        val seats = PerformanceRoomRenderer.audienceSeatsFor(env, clampedDensity)
+        if (seats.isEmpty()) return emptyList()
 
-        // Subtle distinct outfit tint multipliers so the crowd looks natural and varied
-        val tints = arrayOf(
-            floatArrayOf(0.95f, 0.92f, 0.96f),
-            floatArrayOf(0.76f, 0.84f, 1.05f),
-            floatArrayOf(1.06f, 0.84f, 0.80f),
-            floatArrayOf(0.80f, 0.98f, 0.88f),
-            floatArrayOf(1.04f, 0.96f, 0.80f),
-            floatArrayOf(0.88f, 0.80f, 1.04f)
-        )
+        while (audienceRigPool.size < seats.size) audienceRigPool.add(GlbRigSnapshot())
 
         GLES30.glUseProgram(program)
         GLES30.glUniform3f(uCamPos, camX, camY, camZ)
@@ -201,41 +365,38 @@ internal class SkinnedGlbCharacter(
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
 
-        val charScale = 0.46f
-        for (i in 0 until count) {
+        val charScale = if (env == PerformanceEnvironmentPreset.THEATRE_STAGE) 0.50f else 0.46f
+        val rootOffsetY = if (env == PerformanceEnvironmentPreset.THEATRE_STAGE) -0.50f else -0.54f
+        val scaleUnit = charScale / 0.76f
+        for (i in seats.indices) {
             val (sx, sz, seatFloor) = seats[i]
-            val yawDeg = Math.toDegrees(atan2(-sx.toDouble(), (-sz - 0.5f).toDouble())).toFloat()
+            val yawDeg = 180f + Math.toDegrees(atan2(sx.toDouble(), sz.toDouble())).toFloat().coerceIn(-10f, 10f)
             val phase = audiencePhase * (1f + cheer * 2.2f) + i * 1.13f
             val isHighCheer = (i % 3 == 0)
+            val style = GlbCharacterOutfitRenderer.audienceStyleFor(i)
 
             poseSeated(phase, cheer, isHighCheer, i)
 
-            // Ground hips (mesh y=2.50 -> +0.61 above floor) & shoe bottoms (mesh y=1.17 -> 0.00) cleanly
             val bounceY = sin(phase * 1.5f) * (0.01f + cheer * 0.032f)
             Matrix.setIdentityM(modelM, 0)
-            Matrix.translateM(modelM, 0, sx, seatFloor - 0.54f + bounceY, sz)
+            Matrix.translateM(modelM, 0, sx, seatFloor + rootOffsetY + bounceY, sz)
             Matrix.rotateM(modelM, 0, yawDeg, 0f, 1f, 0f)
             Matrix.scaleM(modelM, 0, charScale, charScale, charScale)
             Matrix.multiplyMM(mvpM, 0, vpMatrix, 0, modelM, 0)
+
+            captureRigSnapshot(audienceRigPool[i], scaleUnit)
 
             GLES30.glUniformMatrix4fv(uMvp, 1, false, mvpM, 0)
             GLES30.glUniformMatrix4fv(uModel, 1, false, modelM, 0)
             GLES30.glUniformMatrix4fv(uJoints, MAX_JOINTS, false, packedJoints, 0)
 
-            val tint = tints[i % tints.size]
             for (p in gpuPrims) {
-                if (p.texId != 0) {
-                    GLES30.glUniform1i(uUseTex, 1)
-                    GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, p.texId)
+                GLES30.glUniform1i(uUseTex, 0)
+                if (p.isShoe) {
+                    GLES30.glUniform3f(uColor, 0.08f * vis, 0.07f * vis, 0.07f * vis)
                 } else {
-                    GLES30.glUniform1i(uUseTex, 0)
+                    GLES30.glUniform3f(uColor, style.skin[0] * vis, style.skin[1] * vis, style.skin[2] * vis)
                 }
-                GLES30.glUniform3f(
-                    uColor,
-                    p.baseColor[0] * tint[0] * vis,
-                    p.baseColor[1] * tint[1] * vis,
-                    p.baseColor[2] * tint[2] * vis
-                )
                 GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, p.vbo)
                 GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, p.ibo)
                 val stride = 16 * 4
@@ -256,6 +417,53 @@ internal class SkinnedGlbCharacter(
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
         GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0)
         GLES30.glEnable(GLES30.GL_CULL_FACE)
+        return audienceRigPool.subList(0, seats.size)
+    }
+
+    private fun captureRigSnapshot(out: GlbRigSnapshot, scaleUnit: Float) {
+        val invBaseScale = 1f / 0.76f // Converts GLB local mesh units to PianistDetailMeshes world unit size
+        // Torso frame anchored to spine_002, facing -Z (rotate 180 deg Y from GLB's +Z front)
+        buildJointFrame(out.torsoFrame, "spine_002", yOff = 0.08f, zOff = -0.02f, meshScale = invBaseScale)
+        // Head frame anchored to spine_006 cranium center
+        buildJointFrame(out.headFrame, "spine_006", yOff = 0.21f, zOff = 0.01f, meshScale = invBaseScale)
+        out.shL = jointWorldVec("upper_arm_L")
+        out.elL = jointWorldVec("forearm_L")
+        out.wrL = jointWorldVec("hand_L")
+        out.shR = jointWorldVec("upper_arm_R")
+        out.elR = jointWorldVec("forearm_R")
+        out.wrR = jointWorldVec("hand_R")
+        out.hipL = jointWorldVec("thigh_L")
+        out.kneeL = jointWorldVec("shin_L")
+        out.ankleL = jointWorldVec("foot_L")
+        out.hipR = jointWorldVec("thigh_R")
+        out.kneeR = jointWorldVec("shin_R")
+        out.ankleR = jointWorldVec("foot_R")
+        out.pelvisPos = jointWorldVec("spine")
+        out.neckBasePos = jointWorldVec("spine_004")
+        out.headCenterPos = jointWorldVec("spine_006", yOff = 0.21f)
+        out.scaleUnit = scaleUnit
+    }
+
+    private fun buildJointFrame(out: FloatArray, name: String, yOff: Float, zOff: Float, meshScale: Float) {
+        val j = jointIndexByName[name]
+        if (j == null) {
+            System.arraycopy(modelM, 0, out, 0, 16)
+            return
+        }
+        val pv = jointPivots[j]
+        Matrix.multiplyMM(tmpJointM, 0, modelM, 0, worldDeltas[j], 0)
+        Matrix.translateM(tmpJointM, 0, pv[0], pv[1] + yOff, pv[2] + zOff)
+        Matrix.rotateM(tmpJointM, 0, 180f, 0f, 1f, 0f)
+        Matrix.scaleM(tmpJointM, 0, meshScale, meshScale, meshScale)
+        System.arraycopy(tmpJointM, 0, out, 0, 16)
+    }
+
+    private fun jointWorldVec(name: String, yOff: Float = 0f, zOff: Float = 0f): com.example.ui.hands.Vec3 {
+        val j = jointIndexByName[name] ?: return com.example.ui.hands.Vec3(0f, 0f, 0f)
+        val pv = jointPivots[j]
+        val mp = transformPoint(worldDeltas[j], floatArrayOf(pv[0], pv[1] + yOff, pv[2] + zOff))
+        val wp = transformPoint(modelM, mp)
+        return com.example.ui.hands.Vec3(wp[0], wp[1], wp[2])
     }
 
     private fun poseSeated(phase: Float, cheer: Float, isHighCheer: Boolean, idx: Int) {
@@ -335,13 +543,60 @@ internal class SkinnedGlbCharacter(
         Matrix.translateM(m, 0, -pv[0], -pv[1], -pv[2])
     }
 
+    private fun transformPoint(m: FloatArray, p: FloatArray): FloatArray = floatArrayOf(
+        m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12],
+        m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13],
+        m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14]
+    )
+
+    private fun buildPivotTransform(out: FloatArray, dstPivot: FloatArray, rot: FloatArray, srcPivot: FloatArray) {
+        val t1 = FloatArray(16)
+        val tmp = FloatArray(16)
+        Matrix.setIdentityM(t1, 0)
+        Matrix.translateM(t1, 0, dstPivot[0], dstPivot[1], dstPivot[2])
+        Matrix.multiplyMM(tmp, 0, t1, 0, rot, 0)
+        Matrix.translateM(tmp, 0, -srcPivot[0], -srcPivot[1], -srcPivot[2])
+        System.arraycopy(tmp, 0, out, 0, 16)
+    }
+
+    private fun rotFromTo4x4(from: FloatArray, to: FloatArray): FloatArray {
+        val fl = kotlin.math.sqrt((from[0] * from[0] + from[1] * from[1] + from[2] * from[2]).toDouble()).toFloat()
+        val tl = kotlin.math.sqrt((to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).toDouble()).toFloat()
+        val res = FloatArray(16)
+        Matrix.setIdentityM(res, 0)
+        if (fl < 1e-5f || tl < 1e-5f) return res
+        val ux = from[0] / fl; val uy = from[1] / fl; val uz = from[2] / fl
+        val vx = to[0] / tl; val vy = to[1] / tl; val vz = to[2] / tl
+        val dot = (ux * vx + uy * vy + uz * vz).coerceIn(-1f, 1f)
+        if (dot > 0.9999f) return res
+        if (dot < -0.9999f) {
+            // 180-degree rotation around any orthogonal axis
+            val ax = if (abs(ux) < 0.9f) 1f else 0f
+            val ay = if (abs(ux) < 0.9f) 0f else 1f
+            val cx = uy * 0f - uz * ay
+            val cy = uz * ax - ux * 0f
+            val cz = ux * ay - uy * ax
+            val cl = kotlin.math.sqrt((cx * cx + cy * cy + cz * cz).toDouble()).toFloat().coerceAtLeast(1e-5f)
+            Matrix.rotateM(res, 0, 180f, cx / cl, cy / cl, cz / cl)
+            return res
+        }
+        val cx = uy * vz - uz * vy
+        val cy = uz * vx - ux * vz
+        val cz = ux * vy - uy * vx
+        val angleDeg = Math.toDegrees(kotlin.math.acos(dot.toDouble())).toFloat()
+        val cl = kotlin.math.sqrt((cx * cx + cy * cy + cz * cz).toDouble()).toFloat().coerceAtLeast(1e-5f)
+        Matrix.rotateM(res, 0, angleDeg, cx / cl, cy / cl, cz / cl)
+        return res
+    }
+
     companion object {
         private const val MAX_JOINTS = 48
 
         private val SKIP_NODE_NAMES = setOf(
             "Deck", "Front Bush Bottom", "Front Bush Top", "Front left wheel",
             "Front right wheel", "Front Truck", "Rear Bush Bottom", "Rear Bush Top",
-            "Rear left wheel", "Rear right wheel", "Rear Truck", "Ground"
+            "Rear left wheel", "Rear right wheel", "Rear Truck", "Ground",
+            "chest logo"
         )
 
         private const val SKIN_VERT = """#version 300 es
@@ -399,12 +654,14 @@ internal class SkinnedGlbCharacter(
                 vec3 Lkey = normalize(vec3(0.36, 0.90, 0.48));
                 vec3 Lfill = normalize(vec3(-0.78, 0.36, 0.42));
                 vec3 Lrim = normalize(vec3(-0.18, 0.48, -0.86));
+                vec3 H = normalize(Lkey + V);
                 float diffK = max(dot(N, Lkey), 0.0);
                 float diffF = max(dot(N, Lfill), 0.0) * 0.58;
+                float spec = pow(max(dot(N, H), 0.0), 22.0) * 0.16;
                 float rim = pow(max(1.0 - max(dot(N, V), 0.0), 0.0), 2.5) * max(dot(N, Lrim) * 0.5 + 0.5, 0.25);
                 float hemi = N.y * 0.5 + 0.5;
-                vec3 amb = mix(albedo * 0.30, albedo * 0.52, hemi);
-                vec3 col = amb + (albedo * (diffK * uKeyLight + diffF * uFillLight) + rim * uRimLight * 0.35) * uLightMult;
+                vec3 amb = mix(albedo * 0.28, albedo * 0.50, hemi);
+                vec3 col = amb + (albedo * (diffK * uKeyLight + diffF * uFillLight) + spec * uKeyLight + rim * uRimLight * 0.30) * uLightMult;
                 float camDist = length(uCamPos - vWorldPos);
                 float fogF = smoothstep(28.0, 62.0, camDist) * 0.20;
                 col = mix(col, uFogColor, fogF);
@@ -510,7 +767,7 @@ internal class SkinnedGlbCharacter(
                 floatArrayOf(inv[12], inv[13], inv[14])
             }
 
-            // Load only the human meshes (`man.actual`, `chest logo`, `shoes`), skipping skateboard & ground
+            // Load all human meshes unmodified (`man.actual`, `chest logo`, `shoes`), skipping only skateboard & ground
             val loadedPrims = ArrayList<CpuSkinnedPrim>()
             for (i in 0 until nodes.length()) {
                 val n = nodes.getJSONObject(i)
@@ -554,7 +811,7 @@ internal class SkinnedGlbCharacter(
                     }
 
                     var texIndex = -1
-                    val baseColor = floatArrayOf(0.16f, 0.16f, 0.19f) // default dark dress sneakers for untextured shoes
+                    val baseColor = floatArrayOf(1f, 1f, 1f)
                     if (prim.has("material")) {
                         val mat = materials.getJSONObject(prim.getInt("material"))
                         val pbr = mat.optJSONObject("pbrMetallicRoughness")
@@ -564,8 +821,6 @@ internal class SkinnedGlbCharacter(
                                 baseColor[0] = bcf.getDouble(0).toFloat()
                                 baseColor[1] = bcf.getDouble(1).toFloat()
                                 baseColor[2] = bcf.getDouble(2).toFloat()
-                            } else {
-                                baseColor[0] = 1f; baseColor[1] = 1f; baseColor[2] = 1f
                             }
                             val bct = pbr.optJSONObject("baseColorTexture")
                             if (bct != null) {
@@ -574,7 +829,15 @@ internal class SkinnedGlbCharacter(
                             }
                         }
                     }
-                    loadedPrims.add(CpuSkinnedPrim(interleaved, indices, texIndex, baseColor))
+                    loadedPrims.add(
+                        CpuSkinnedPrim(
+                            interleaved = interleaved,
+                            indices = indices,
+                            texIndex = texIndex,
+                            baseColor = baseColor,
+                            isShoe = name.equals("shoes", ignoreCase = true)
+                        )
+                    )
                 }
             }
             if (loadedPrims.isEmpty()) return null

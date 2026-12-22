@@ -69,6 +69,7 @@ fun PerformanceStudioScreen(
     onToggleFocusMode: (Boolean) -> Unit,
     onOpenLoopDialog: () -> Unit,
     onImportMidiClick: () -> Unit,
+    onOpenGuide: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val c = StudioTheme.colors
@@ -276,6 +277,12 @@ fun PerformanceStudioScreen(
                         modifier = Modifier.testTag("perf3d_focus_mode_button")
                     ) {
                         Icon(Icons.Outlined.VisibilityOff, contentDescription = "Hide UI Focus Mode", tint = Color.White)
+                    }
+                    IconButton(
+                        onClick = onOpenGuide,
+                        modifier = Modifier.testTag("perf3d_guide_button")
+                    ) {
+                        Icon(Icons.Outlined.HelpOutline, contentDescription = "Hướng dẫn Sân khấu 3D", tint = Color.White)
                     }
                     IconButton(
                         onClick = { showSettingsSheet = true },
@@ -940,7 +947,7 @@ fun PerformanceStudioScreen(
                             Slider(
                                 value = settings.handSizeScale,
                                 onValueChange = { settings = settings.copy(handSizeScale = it) },
-                                valueRange = 0.85f..1.18f,
+                                valueRange = 0.85f..1.32f,
                                 modifier = Modifier.testTag("perf3d_hand_size_slider")
                             )
                             Text("Hand Animation Speed (${(settings.animationIntensity * 100).roundToInt()}%)", style = MaterialTheme.typography.labelSmall)

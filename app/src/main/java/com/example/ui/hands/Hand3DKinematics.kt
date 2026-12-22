@@ -103,7 +103,7 @@ object Hand3DKinematics {
 
     fun worldXToNormX(worldX: Float): Float = (worldX / KEYBED_WIDTH) + 0.5f
 
-    const val MAX_SPAN_WHITE_KEYS_BASE = 10.8f // ~11th–12th maximum anatomical span
+    const val MAX_SPAN_WHITE_KEYS_BASE = 11.2f // ~11th–12th maximum anatomical adult span
 
     /**
      * Computes full 3D anatomical hand skeleton and 3-joint IK finger positions over the keybed.
@@ -116,15 +116,15 @@ object Hand3DKinematics {
         pressedFingerToMidi: Map<Int, Int>,
         keys: List<KeyRect>,
         keyMap: Map<Int, KeyRect>,
-        handSizeScale: Float = 1.0f
+        handSizeScale: Float = 1.12f
     ): Hand3DSkeleton {
         val isLeft = hand == Hand.LEFT
         val mirror = if (isLeft) -1f else 1f
-        val safeUserScale = handSizeScale.coerceIn(0.85f, 1.18f)
+        val safeUserScale = handSizeScale.coerceIn(0.85f, 1.32f)
         val whiteKeyNormW = keys.firstOrNull { !it.isBlack }?.widthFraction ?: (1f / 52f)
         val whiteKeyWorldW = (whiteKeyNormW * KEYBED_WIDTH).coerceIn(0.078f, 0.22f)
         // Proportional anatomical scale keeping palm/fingers consistent with real grand piano key widths
-        val baseKeyScale = (whiteKeyWorldW / 0.088f).coerceIn(0.92f, 1.38f)
+        val baseKeyScale = (whiteKeyWorldW / 0.082f).coerceIn(1.02f, 1.44f)
         val handScale = baseKeyScale * safeUserScale
 
         val centerWorldX = normXToWorldX(pose.centerXNorm)

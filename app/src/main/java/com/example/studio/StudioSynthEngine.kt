@@ -187,15 +187,20 @@ class StudioSynthEngine(private val sampleRate: Int = 44100) {
             localPeaks[v.trackId] = peak
             val maxRel = when (v.instrument) {
                 StudioInstrumentType.STRINGS, StudioInstrumentType.VIOLIN, StudioInstrumentType.VIOLA,
-                StudioInstrumentType.CELLO, StudioInstrumentType.SYNTH_PAD -> 0.72
+                StudioInstrumentType.CELLO, StudioInstrumentType.DOUBLE_BASS, StudioInstrumentType.SYNTH_PAD,
+                StudioInstrumentType.HARP, StudioInstrumentType.VIBRAPHONE, StudioInstrumentType.ORCHESTRAL_BELLS,
+                StudioInstrumentType.DAN_TRANH, StudioInstrumentType.GUZHENG, StudioInstrumentType.KOTO -> 0.78
                 StudioInstrumentType.VOCAL_BASS, StudioInstrumentType.VOCAL_TENOR,
-                StudioInstrumentType.VOCAL_ALTO, StudioInstrumentType.VOCAL_SOPRANO -> 0.55
+                StudioInstrumentType.VOCAL_ALTO, StudioInstrumentType.VOCAL_SOPRANO,
+                StudioInstrumentType.DAN_BAU, StudioInstrumentType.DAN_NHI, StudioInstrumentType.ERHU -> 0.60
                 StudioInstrumentType.ELECTRIC_PIANO, StudioInstrumentType.ACOUSTIC_GUITAR,
-                StudioInstrumentType.ELECTRIC_GUITAR_CLEAN -> 0.48
-                StudioInstrumentType.DRUM_KIT -> 0.38
-                else -> 0.28
+                StudioInstrumentType.CLASSICAL_GUITAR, StudioInstrumentType.ELECTRIC_GUITAR_CLEAN,
+                StudioInstrumentType.DAN_NGUYET, StudioInstrumentType.DAN_TY_BA, StudioInstrumentType.PIPA -> 0.50
+                StudioInstrumentType.DRUM_KIT, StudioInstrumentType.ELECTRONIC_DRUMS,
+                StudioInstrumentType.LATIN_PERCUSSION -> 0.44
+                else -> 0.30
             }
-            if ((v.releasing && v.releaseSec > maxRel) || (v.instrument == StudioInstrumentType.DRUM_KIT && v.ageSec > 0.45)) {
+            if ((v.releasing && v.releaseSec > maxRel) || (v.instrument.isDrumKit && v.ageSec > 0.50)) {
                 removeIds.add(v.id)
             }
         }
@@ -276,30 +281,77 @@ class StudioSynthEngine(private val sampleRate: Int = 44100) {
 
     private fun stepVoiceSample(v: Voice, freq: Double, dt: Double): Float {
         val twopi = 2.0 * PI
-        val env = when (v.instrument) {
-            StudioInstrumentType.DRUM_KIT -> exp(-v.ageSec * 14.0).toFloat()
-            StudioInstrumentType.ELECTRIC_PIANO, StudioInstrumentType.CLAVINET -> {
-                val atk = (v.ageSec / 0.006).coerceIn(0.0, 1.0)
-                val dec = exp(-v.ageSec * (if (v.instrument == StudioInstrumentType.CLAVINET) 3.2 else 1.35))
+        val inst = v.instrument
+        val env = when (inst) {
+            StudioInstrumentType.DRUM_KIT, StudioInstrumentType.ELECTRONIC_DRUMS, StudioInstrumentType.LATIN_PERCUSSION ->
+                exp(-v.ageSec * 12.0).toFloat()
+            StudioInstrumentType.ELECTRIC_PIANO, StudioInstrumentType.CLAVINET, StudioInstrumentType.HARPSICHORD -> {
+                val atk = (v.ageSec / 0.004).coerceIn(0.0, 1.0)
+                val decRate = when (inst) {
+                    StudioInstrumentType.HARPSICHORD -> 2.1
+                    StudioInstrumentType.CLAVINET -> 3.2
+                    else -> 1.35
+                }
+                val dec = exp(-v.ageSec * decRate)
                 val rel = if (v.releasing) exp(-v.releaseSec * 9.0) else 1.0
                 (atk * dec * rel).toFloat()
             }
-            StudioInstrumentType.ACOUSTIC_GUITAR, StudioInstrumentType.ELECTRIC_GUITAR_CLEAN -> {
-                val atk = (v.ageSec / 0.005).coerceIn(0.0, 1.0)
-                val dec = exp(-v.ageSec * (if (v.instrument == StudioInstrumentType.ACOUSTIC_GUITAR) 1.55 else 1.25))
+            StudioInstrumentType.ACOUSTIC_GUITAR, StudioInstrumentType.CLASSICAL_GUITAR,
+            StudioInstrumentType.ELECTRIC_GUITAR_CLEAN, StudioInstrumentType.BANJO, StudioInstrumentType.MANDOLIN,
+            StudioInstrumentType.DAN_NGUYET, StudioInstrumentType.DAN_TY_BA, StudioInstrumentType.PIPA -> {
+                val atk = (v.ageSec / 0.004).coerceIn(0.0, 1.0)
+                val decRate = when (inst) {
+                    StudioInstrumentType.BANJO -> 3.1
+                    StudioInstrumentType.MANDOLIN, StudioInstrumentType.PIPA, StudioInstrumentType.DAN_TY_BA -> 2.5
+                    StudioInstrumentType.CLASSICAL_GUITAR -> 1.65
+                    else -> 1.4
+                }
+                val dec = exp(-v.ageSec * decRate)
                 val rel = if (v.releasing) exp(-v.releaseSec * 8.5) else 1.0
                 (atk * dec * rel).toFloat()
             }
-            StudioInstrumentType.ELECTRIC_GUITAR_DRIVE -> {
-                val atk = (v.ageSec / 0.006).coerceIn(0.0, 1.0)
-                val dec = exp(-v.ageSec * 0.72)
-                val rel = if (v.releasing) exp(-v.releaseSec * 10.5) else 1.0
+            StudioInstrumentType.HARP, StudioInstrumentType.DAN_TRANH, StudioInstrumentType.GUZHENG, StudioInstrumentType.KOTO -> {
+                val atk = (v.ageSec / 0.005).coerceIn(0.0, 1.0)
+                val dec = exp(-v.ageSec * (if (inst == StudioInstrumentType.HARP) 0.95 else 1.25))
+                val rel = if (v.releasing) exp(-v.releaseSec * 5.2) else 1.0
                 (atk * dec * rel).toFloat()
             }
-            StudioInstrumentType.STRINGS, StudioInstrumentType.VIOLIN,
-            StudioInstrumentType.VIOLA, StudioInstrumentType.CELLO, StudioInstrumentType.SYNTH_PAD -> {
-                val atk = (v.ageSec / (if (v.instrument == StudioInstrumentType.SYNTH_PAD) 0.28 else 0.14)).coerceIn(0.0, 1.0)
-                val rel = if (v.releasing) exp(-v.releaseSec * 3.6) else 1.0
+            StudioInstrumentType.DAN_BAU -> {
+                val atk = (v.ageSec / 0.015).coerceIn(0.0, 1.0)
+                val dec = exp(-v.ageSec * 0.65)
+                val rel = if (v.releasing) exp(-v.releaseSec * 4.2) else 1.0
+                (atk * dec * rel).toFloat()
+            }
+            StudioInstrumentType.XYLOPHONE, StudioInstrumentType.MARIMBA,
+            StudioInstrumentType.VIBRAPHONE, StudioInstrumentType.ORCHESTRAL_BELLS, StudioInstrumentType.TIMPANI -> {
+                val atk = (v.ageSec / 0.003).coerceIn(0.0, 1.0)
+                val decRate = when (inst) {
+                    StudioInstrumentType.XYLOPHONE -> 5.8
+                    StudioInstrumentType.MARIMBA -> 3.8
+                    StudioInstrumentType.TIMPANI -> 2.2
+                    StudioInstrumentType.VIBRAPHONE -> 1.2
+                    else -> 1.05
+                }
+                val dec = exp(-v.ageSec * decRate)
+                val rel = if (v.releasing) exp(-v.releaseSec * 6.0) else 1.0
+                (atk * dec * rel).toFloat()
+            }
+            StudioInstrumentType.ELECTRIC_GUITAR_DRIVE, StudioInstrumentType.SYNTH_PLUCK -> {
+                val atk = (v.ageSec / 0.005).coerceIn(0.0, 1.0)
+                val dec = exp(-v.ageSec * (if (inst == StudioInstrumentType.SYNTH_PLUCK) 3.4 else 0.72))
+                val rel = if (v.releasing) exp(-v.releaseSec * 10.0) else 1.0
+                (atk * dec * rel).toFloat()
+            }
+            StudioInstrumentType.STRINGS, StudioInstrumentType.VIOLIN, StudioInstrumentType.VIOLA,
+            StudioInstrumentType.CELLO, StudioInstrumentType.DOUBLE_BASS, StudioInstrumentType.SYNTH_PAD,
+            StudioInstrumentType.DAN_NHI, StudioInstrumentType.ERHU -> {
+                val atkSec = when (inst) {
+                    StudioInstrumentType.SYNTH_PAD -> 0.28
+                    StudioInstrumentType.DAN_NHI, StudioInstrumentType.ERHU -> 0.065
+                    else -> 0.13
+                }
+                val atk = (v.ageSec / atkSec).coerceIn(0.0, 1.0)
+                val rel = if (v.releasing) exp(-v.releaseSec * 3.8) else 1.0
                 (atk * rel).toFloat()
             }
             StudioInstrumentType.VOCAL_BASS, StudioInstrumentType.VOCAL_TENOR,
@@ -308,62 +360,88 @@ class StudioSynthEngine(private val sampleRate: Int = 44100) {
                 val rel = if (v.releasing) exp(-v.releaseSec * 4.5) else 1.0
                 (atk * rel).toFloat()
             }
-            StudioInstrumentType.BASS, StudioInstrumentType.SLAP_BASS, StudioInstrumentType.UPRIGHT_BASS -> {
-                val atk = (v.ageSec / 0.009).coerceIn(0.0, 1.0)
-                val decRate = when (v.instrument) {
+            StudioInstrumentType.BASS, StudioInstrumentType.SLAP_BASS, StudioInstrumentType.UPRIGHT_BASS,
+            StudioInstrumentType.SUB_BASS, StudioInstrumentType.ACID_BASS -> {
+                val atk = (v.ageSec / 0.008).coerceIn(0.0, 1.0)
+                val decRate = when (inst) {
                     StudioInstrumentType.SLAP_BASS -> 3.6
+                    StudioInstrumentType.ACID_BASS -> 2.4
                     StudioInstrumentType.UPRIGHT_BASS -> 2.8
+                    StudioInstrumentType.SUB_BASS -> 1.1
                     else -> 2.0
                 }
                 val dec = exp(-v.ageSec * decRate)
                 val rel = if (v.releasing) exp(-v.releaseSec * 11.0) else 1.0
                 (atk * dec * rel).toFloat()
             }
-            StudioInstrumentType.TENOR_SAX, StudioInstrumentType.TRUMPET -> {
-                val atk = (v.ageSec / 0.032).coerceIn(0.0, 1.0)
-                val rel = if (v.releasing) exp(-v.releaseSec * 9.0) else 1.0
-                (atk * rel).toFloat()
-            }
             else -> {
-                val atk = (v.ageSec / 0.02).coerceIn(0.0, 1.0)
-                val rel = if (v.releasing) exp(-v.releaseSec * 8.0) else 1.0
+                val atk = (v.ageSec / 0.025).coerceIn(0.0, 1.0)
+                val rel = if (v.releasing) exp(-v.releaseSec * 8.5) else 1.0
                 (atk * rel).toFloat()
             }
         }
         v.envLevel = env
-        if (env < 0.0005f && (v.releasing || v.instrument == StudioInstrumentType.DRUM_KIT)) return 0f
+        if (env < 0.0005f && (v.releasing || inst.isDrumKit)) return 0f
 
-        val raw = when (v.instrument) {
-            StudioInstrumentType.DRUM_KIT -> {
+        val raw = when (inst) {
+            StudioInstrumentType.DRUM_KIT, StudioInstrumentType.ELECTRONIC_DRUMS, StudioInstrumentType.LATIN_PERCUSSION -> {
+                val isElec = inst == StudioInstrumentType.ELECTRONIC_DRUMS
+                val isLatin = inst == StudioInstrumentType.LATIN_PERCUSSION
                 when (v.midi) {
-                    35, 36 -> { // Kick
-                        val f = 50.0 + 120.0 * exp(-v.ageSec * 28.0)
+                    35, 36 -> {
+                        val f = if (isElec) 46.0 + 160.0 * exp(-v.ageSec * 22.0) else 50.0 + 120.0 * exp(-v.ageSec * 28.0)
                         v.phase += f * dt
-                        sin(twopi * v.phase).toFloat() * exp(-v.ageSec * 8.8).toFloat() * 1.38f
+                        val body = sin(twopi * v.phase).toFloat() * exp(-v.ageSec * (if (isElec) 5.5 else 8.8)).toFloat()
+                        if (isElec) tanh(body * 1.65f) else body * 1.38f
                     }
-                    38, 40 -> { // Snare
-                        v.phase += 190.0 * dt
+                    38, 40 -> {
+                        val tone = if (isElec) 220.0 else 190.0
+                        v.phase += tone * dt
                         val body = sin(twopi * v.phase).toFloat() * exp(-v.ageSec * 18.0).toFloat() * 0.55f
-                        val noise = (Random.nextFloat() * 2f - 1f) * exp(-v.ageSec * 14.0).toFloat() * 0.72f
+                        val noise = (Random.nextFloat() * 2f - 1f) * exp(-v.ageSec * (if (isElec) 11.0 else 14.0)).toFloat() * 0.72f
                         body + noise
                     }
-                    39 -> { // Clap
-                        val burst = if (v.ageSec < 0.04) 1f else 0.7f
-                        (Random.nextFloat() * 2f - 1f) * exp(-v.ageSec * 22.0).toFloat() * burst * 0.8f
+                    39 -> {
+                        val burst = if (v.ageSec < 0.036) 1.05f else 0.72f
+                        (Random.nextFloat() * 2f - 1f) * exp(-v.ageSec * 20.0).toFloat() * burst * 0.85f
                     }
-                    41, 43, 45, 47, 48 -> { // Toms
-                        val base = 90.0 + (v.midi - 41) * 18.0
-                        v.phase += (base + 45.0 * exp(-v.ageSec * 18.0)) * dt
-                        sin(twopi * v.phase).toFloat() * exp(-v.ageSec * 10.0).toFloat()
+                    37 -> {
+                        v.phase += 820.0 * dt
+                        sin(twopi * v.phase).toFloat() * exp(-v.ageSec * 42.0).toFloat() * 0.9f
                     }
-                    else -> { // Hi-hat / Crash
+                    41, 43, 45, 47, 48 -> {
+                        val base = (if (isLatin) 180.0 else 90.0) + (v.midi - 41) * 18.0
+                        v.phase += (base + 55.0 * exp(-v.ageSec * 18.0)) * dt
+                        sin(twopi * v.phase).toFloat() * exp(-v.ageSec * (if (isLatin) 14.0 else 10.0)).toFloat()
+                    }
+                    else -> {
                         val n = (Random.nextFloat() * 2f - 1f)
                         val hp = n - v.filterState
                         v.filterState = n * 0.65f + v.filterState * 0.35f
-                        val decay = if (v.midi == 49 || v.midi == 51) 7.5 else 36.0
-                        hp * exp(-v.ageSec * decay).toFloat() * 0.62f
+                        val decay = when {
+                            v.midi == 49 || v.midi == 51 -> 7.0
+                            v.midi == 46 -> 10.5
+                            isLatin -> 24.0
+                            else -> 36.0
+                        }
+                        hp * exp(-v.ageSec * decay).toFloat() * 0.64f
                     }
                 }
+            }
+            StudioInstrumentType.HARPSICHORD -> {
+                v.phase = (v.phase + freq * dt) % 1.0
+                val bright = (v.phase * 2.0 - 1.0) * 0.55 + sin(twopi * v.phase * 2.0) * 0.25 + sin(twopi * v.phase * 4.0) * 0.20
+                val cut = (0.30f + 0.55f * exp(-v.ageSec * 5.0).toFloat()).coerceIn(0.18f, 0.88f)
+                v.filterState += (bright.toFloat() - v.filterState) * cut
+                v.filterState * 0.88f
+            }
+            StudioInstrumentType.ACCORDION -> {
+                v.phase = (v.phase + freq * dt) % 1.0
+                v.phase2 = (v.phase2 + freq * 1.006 * dt) % 1.0
+                val r1 = (v.phase * 2.0 - 1.0) * 0.45 + sin(twopi * v.phase * 2.0) * 0.22
+                val r2 = (v.phase2 * 2.0 - 1.0) * 0.42 + sin(twopi * v.phase2 * 0.5) * 0.18
+                v.filterState += (((r1 + r2) * 0.65).toFloat() - v.filterState) * 0.28f
+                v.filterState
             }
             StudioInstrumentType.ELECTRIC_PIANO -> {
                 v.phase += freq * dt
@@ -378,16 +456,136 @@ class StudioSynthEngine(private val sampleRate: Int = 44100) {
                 v.filterState += (bright - v.filterState) * cut
                 v.filterState * 0.95f
             }
-            StudioInstrumentType.ACOUSTIC_GUITAR -> {
-                // Bright woody plucked string harmonics + gentle pick transient
+            StudioInstrumentType.ACOUSTIC_GUITAR, StudioInstrumentType.CLASSICAL_GUITAR,
+            StudioInstrumentType.BANJO, StudioInstrumentType.MANDOLIN -> {
+                val detune = if (inst == StudioInstrumentType.MANDOLIN) 1.005 else 1.0
                 v.phase = (v.phase + freq * dt) % 1.0
-                val h = sin(twopi * v.phase) * 0.52 +
-                    sin(twopi * v.phase * 2.0) * 0.28 * exp(-v.ageSec * 1.4) +
-                    sin(twopi * v.phase * 3.0) * 0.18 * exp(-v.ageSec * 2.6) +
-                    sin(twopi * v.phase * 4.0) * 0.12 * exp(-v.ageSec * 4.0) +
-                    sin(twopi * v.phase * 5.0) * 0.08 * exp(-v.ageSec * 5.5)
-                val pick = if (v.ageSec < 0.015) (Random.nextFloat() * 2f - 1f) * 0.22f * exp(-v.ageSec * 180.0).toFloat() else 0f
+                v.phase2 = (v.phase2 + freq * detune * dt) % 1.0
+                val bd = if (inst == StudioInstrumentType.CLASSICAL_GUITAR) 2.2 else if (inst == StudioInstrumentType.BANJO) 0.9 else 1.4
+                val h = sin(twopi * v.phase) * 0.48 +
+                    sin(twopi * v.phase * 2.0) * 0.28 * exp(-v.ageSec * bd) +
+                    sin(twopi * v.phase * 3.0) * 0.20 * exp(-v.ageSec * bd * 1.6) +
+                    sin(twopi * v.phase2 * 4.0) * (if (inst == StudioInstrumentType.BANJO || inst == StudioInstrumentType.MANDOLIN) 0.22 else 0.11) * exp(-v.ageSec * 3.5)
+                val pick = if (v.ageSec < 0.015) (Random.nextFloat() * 2f - 1f) * (if (inst == StudioInstrumentType.BANJO) 0.32f else 0.20f) * exp(-v.ageSec * 190.0).toFloat() else 0f
                 h.toFloat() * 0.95f + pick
+            }
+            StudioInstrumentType.HARP, StudioInstrumentType.DAN_TRANH,
+            StudioInstrumentType.GUZHENG, StudioInstrumentType.KOTO -> {
+                val vib = if (inst == StudioInstrumentType.DAN_TRANH || inst == StudioInstrumentType.GUZHENG) {
+                    sin(twopi * 5.0 * v.ageSec) * 0.005 * (v.ageSec / 0.28).coerceIn(0.0, 1.0)
+                } else 0.0
+                v.phase = (v.phase + freq * (1.0 + vib) * dt) % 1.0
+                val p = twopi * v.phase
+                val h = sin(p) * 0.56 + sin(p * 2.0) * 0.28 * exp(-v.ageSec * 1.6) +
+                    sin(p * 3.0) * 0.18 * exp(-v.ageSec * 2.8) +
+                    sin(p * 5.0) * (if (inst == StudioInstrumentType.KOTO) 0.22 else 0.11) * exp(-v.ageSec * 4.2)
+                val silk = if (v.ageSec < 0.012) (Random.nextFloat() * 2f - 1f) * 0.18f * exp(-v.ageSec * 240.0).toFloat() else 0f
+                h.toFloat() * 0.96f + silk
+            }
+            StudioInstrumentType.DAN_BAU -> {
+                val bend = exp(-v.ageSec * 9.0) * -0.08 + sin(twopi * 5.4 * v.ageSec) * 0.011 * (v.ageSec / 0.18).coerceIn(0.0, 1.0)
+                v.phase = (v.phase + freq * (1.0 + bend) * dt) % 1.0
+                val p = twopi * v.phase
+                (sin(p) * 0.68 + sin(p * 2.0) * 0.22 + sin(p * 3.0) * 0.10).toFloat() * 1.05f
+            }
+            StudioInstrumentType.DAN_NGUYET, StudioInstrumentType.DAN_TY_BA, StudioInstrumentType.PIPA -> {
+                val bend = if (inst == StudioInstrumentType.DAN_NGUYET) sin(twopi * 5.2 * v.ageSec) * 0.008 else 0.0
+                v.phase = (v.phase + freq * (1.0 + bend) * dt) % 1.0
+                val p = twopi * v.phase
+                val body = sin(p) * 0.44 + sin(p * 2.0) * 0.28 + sin(p * 3.0) * 0.22 + sin(p * 4.0) * 0.14
+                val pl = if (v.ageSec < 0.014) (Random.nextFloat() * 2f - 1f) * 0.28f * exp(-v.ageSec * 200.0).toFloat() else 0f
+                val cut = (0.28f + 0.52f * exp(-v.ageSec * 5.0).toFloat()).coerceIn(0.18f, 0.85f)
+                v.filterState += ((body.toFloat() + pl) - v.filterState) * cut
+                v.filterState
+            }
+            StudioInstrumentType.DAN_NHI, StudioInstrumentType.ERHU -> {
+                val vib = sin(twopi * 5.8 * v.ageSec) * 0.010 * (v.ageSec / 0.20).coerceIn(0.0, 1.0)
+                val slide = exp(-v.ageSec * 14.0) * -0.04
+                v.phase = (v.phase + freq * (1.0 + vib + slide) * dt) % 1.0
+                val p = twopi * v.phase
+                val bow = sin(p) * 0.42 + sin(p * 2.0) * 0.34 + sin(p * 3.0) * 0.26 + sin(p * 4.0) * 0.14
+                v.filterState += (bow.toFloat() - v.filterState) * 0.34f
+                v.filterState
+            }
+            StudioInstrumentType.SAO_TRUC, StudioInstrumentType.TIEU, StudioInstrumentType.SHAKUHACHI,
+            StudioInstrumentType.PICCOLO, StudioInstrumentType.RECORDER -> {
+                val fm = if (inst == StudioInstrumentType.PICCOLO) 2.0 else 1.0
+                val vib = sin(twopi * 5.2 * v.ageSec) * (if (inst == StudioInstrumentType.RECORDER) 0.002 else 0.006)
+                v.phase = (v.phase + freq * fm * (1.0 + vib) * dt) % 1.0
+                val air = when (inst) {
+                    StudioInstrumentType.SHAKUHACHI -> 0.13f
+                    StudioInstrumentType.SAO_TRUC, StudioInstrumentType.TIEU -> 0.09f
+                    StudioInstrumentType.RECORDER -> 0.025f
+                    else -> 0.05f
+                }
+                sin(twopi * v.phase).toFloat() * 0.80f + sin(twopi * v.phase * 2.0).toFloat() * 0.12f + (Random.nextFloat() * 2f - 1f) * air
+            }
+            StudioInstrumentType.CLARINET -> {
+                v.phase = (v.phase + freq * dt) % 1.0
+                val p = twopi * v.phase
+                v.filterState += ((sin(p) * 0.62 + sin(p * 3.0) * 0.28 + sin(p * 5.0) * 0.12).toFloat() - v.filterState) * 0.32f
+                v.filterState
+            }
+            StudioInstrumentType.OBOE, StudioInstrumentType.BASSOON -> {
+                val vib = sin(twopi * 4.8 * v.ageSec) * 0.004
+                v.phase = (v.phase + freq * (1.0 + vib) * dt) % 1.0
+                val p = twopi * v.phase
+                val nasal = sin(p) * 0.38 + sin(p * 2.0) * 0.34 + sin(p * 3.0) * 0.26 + sin(p * 4.0) * 0.18
+                v.filterState += (nasal.toFloat() - v.filterState) * (if (inst == StudioInstrumentType.BASSOON) 0.18f else 0.38f)
+                v.filterState
+            }
+            StudioInstrumentType.SOPRANO_SAX, StudioInstrumentType.ALTO_SAX, StudioInstrumentType.BARITONE_SAX -> {
+                v.phase = (v.phase + freq * dt) % 1.0
+                val vib = sin(twopi * 5.0 * v.ageSec) * 0.005 * (v.ageSec / 0.25).coerceIn(0.0, 1.0)
+                val reed = sin(twopi * (v.phase + vib)) * 0.50 + sin(twopi * (v.phase + vib) * 2.0) * 0.30 + sin(twopi * (v.phase + vib) * 3.0) * 0.18
+                val cut = when (inst) { StudioInstrumentType.SOPRANO_SAX -> 0.36f; StudioInstrumentType.ALTO_SAX -> 0.30f; else -> 0.19f }
+                v.filterState += (reed.toFloat() - v.filterState) * cut
+                v.filterState
+            }
+            StudioInstrumentType.FRENCH_HORN, StudioInstrumentType.TROMBONE,
+            StudioInstrumentType.TUBA, StudioInstrumentType.EUPHONIUM -> {
+                v.phase = (v.phase + freq * dt) % 1.0
+                val saw = (v.phase * 2.0 - 1.0).toFloat()
+                val baseCut = if (inst == StudioInstrumentType.TROMBONE) 0.14f else 0.10f
+                val bright = (baseCut + 0.28f * (v.ageSec / 0.07).coerceIn(0.0, 1.0).toFloat()).coerceIn(0.08f, 0.58f)
+                v.filterState += ((saw * 0.78f + sin(twopi * v.phase).toFloat() * 0.25f) - v.filterState) * bright
+                v.filterState * 0.94f
+            }
+            StudioInstrumentType.XYLOPHONE, StudioInstrumentType.MARIMBA,
+            StudioInstrumentType.VIBRAPHONE, StudioInstrumentType.ORCHESTRAL_BELLS, StudioInstrumentType.TIMPANI -> {
+                v.phase = (v.phase + freq * dt) % 1.0
+                val p = twopi * v.phase
+                when (inst) {
+                    StudioInstrumentType.XYLOPHONE -> (sin(p) * 0.65 + sin(p * 3.0) * 0.25 * exp(-v.ageSec * 14.0)).toFloat()
+                    StudioInstrumentType.MARIMBA -> (sin(p) * 0.80 + sin(p * 4.0) * 0.18 * exp(-v.ageSec * 12.0)).toFloat()
+                    StudioInstrumentType.VIBRAPHONE -> ((sin(p) * 0.76 + sin(p * 2.75) * 0.16 * exp(-v.ageSec * 4.5)) * (0.75 + 0.25 * sin(twopi * 5.8 * v.ageSec))).toFloat()
+                    StudioInstrumentType.TIMPANI -> {
+                        v.phase2 = (v.phase2 + freq * (1.0 + 0.06 * exp(-v.ageSec * 18.0)) * dt) % 1.0
+                        (sin(twopi * v.phase2) * 0.78 + sin(twopi * v.phase2 * 1.5) * 0.22).toFloat() * 1.15f
+                    }
+                    else -> (sin(p * 2.0) * 0.62 + sin(p * 4.0) * 0.26 * exp(-v.ageSec * 3.2) + sin(p * 5.4) * 0.14 * exp(-v.ageSec * 5.0)).toFloat()
+                }
+            }
+            StudioInstrumentType.DOUBLE_BASS -> {
+                v.phase = (v.phase + freq * dt) % 1.0
+                v.filterState += (((v.phase * 2.0 - 1.0).toFloat() * 0.55f + sin(twopi * v.phase).toFloat() * 0.45f) - v.filterState) * 0.09f
+                v.filterState * 1.1f
+            }
+            StudioInstrumentType.SYNTH_PLUCK -> {
+                v.phase = (v.phase + freq * dt) % 1.0
+                val cut = (0.08f + 0.65f * exp(-v.ageSec * 14.0).toFloat()).coerceIn(0.06f, 0.82f)
+                v.filterState += ((v.phase * 2.0 - 1.0).toFloat() - v.filterState) * cut
+                v.filterState * 0.96f
+            }
+            StudioInstrumentType.SUB_BASS -> {
+                v.phase = (v.phase + freq * dt) % 1.0
+                tanh((sin(twopi * v.phase).toFloat() * 0.88f + (1f - 4f * abs(v.phase.toFloat() - 0.5f)) * 0.20f) * 1.35f)
+            }
+            StudioInstrumentType.ACID_BASS -> {
+                v.phase = (v.phase + freq * dt) % 1.0
+                val cut = (0.12f + 0.70f * exp(-v.ageSec * 7.5).toFloat()).coerceIn(0.08f, 0.84f)
+                v.filterState += ((v.phase * 2.0 - 1.0).toFloat() - v.filterState) * cut
+                v.filterState * 1.18f
             }
             StudioInstrumentType.ELECTRIC_GUITAR_CLEAN -> {
                 // Slight chorus detune + bell-like neck pickup tone

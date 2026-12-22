@@ -447,11 +447,7 @@ private class PerformanceSceneRenderer(
     private lateinit var grandBodyMesh: GpuMesh
     private lateinit var grandRimMesh: GpuMesh
     private lateinit var grandLidMesh: GpuMesh
-    private lateinit var headMesh: GpuMesh
-    private lateinit var torsoMesh: GpuMesh
-    private lateinit var upperLimbMesh: GpuMesh
-    private lateinit var lowerLimbMesh: GpuMesh
-    private lateinit var shoeMesh: GpuMesh
+    private lateinit var pianistMeshes: PianistDetailMeshes
 
     private val leftHandBuf = AnatomicalHandMeshBuffer(Hand.LEFT)
     private val rightHandBuf = AnatomicalHandMeshBuffer(Hand.RIGHT)
@@ -562,11 +558,22 @@ private class PerformanceSceneRenderer(
         grandRimMesh = GpuMesh(PerformanceSceneMeshBuilder.buildHollowRimWall(outline, thickness = 0.14f, yBottom = 0.04f, yTop = 0.16f))
         grandLidMesh = GpuMesh(PerformanceSceneMeshBuilder.buildExtrudedPolygon(outline, 0f, 0.052f))
 
-        headMesh = GpuMesh(PerformanceSceneMeshBuilder.buildSculptedHead())
-        torsoMesh = GpuMesh(PerformanceSceneMeshBuilder.buildTailoredTorso())
-        upperLimbMesh = GpuMesh(PerformanceSceneMeshBuilder.buildSculptedLimb(1.0f, 1.08f, 0.76f))
-        lowerLimbMesh = GpuMesh(PerformanceSceneMeshBuilder.buildSculptedLimb(0.95f, 1.05f, 0.64f))
-        shoeMesh = GpuMesh(PerformanceSceneMeshBuilder.buildDressShoe())
+        pianistMeshes = PianistDetailMeshes(
+            headMesh = GpuMesh(PerformanceSceneMeshBuilder.buildSculptedHead()),
+            torsoMesh = GpuMesh(PerformanceSceneMeshBuilder.buildTailoredTorso()),
+            upperLimbMesh = GpuMesh(PerformanceSceneMeshBuilder.buildSculptedLimb(1.0f, 1.06f, 0.78f)),
+            lowerLimbMesh = GpuMesh(PerformanceSceneMeshBuilder.buildSculptedLimb(0.96f, 1.04f, 0.68f)),
+            shoeMesh = GpuMesh(PerformanceSceneMeshBuilder.buildDressShoe()),
+            hairCapMesh = GpuMesh(PerformancePianistGeometry.buildHairCapMesh()),
+            hairLockMesh = GpuMesh(PerformancePianistGeometry.buildHairLockMesh()),
+            hollowCuffMesh = GpuMesh(PerformancePianistGeometry.buildHollowCuffMesh(innerRatio = 0.76f)),
+            openCollarMesh = GpuMesh(PerformancePianistGeometry.buildOpenCollarMesh()),
+            lapelLeftMesh = GpuMesh(PerformancePianistGeometry.buildLapelMesh(-1f)),
+            lapelRightMesh = GpuMesh(PerformancePianistGeometry.buildLapelMesh(1f)),
+            shirtBibMesh = GpuMesh(PerformancePianistGeometry.buildDressShirtBibMesh()),
+            bowTieMesh = GpuMesh(PerformancePianistGeometry.buildBowTieMesh()),
+            seatedSkirtMesh = GpuMesh(PerformancePianistGeometry.buildSeatedSkirtMesh())
+        )
 
         val ids = IntArray(4)
         GLES30.glGenBuffers(4, ids, 0)
@@ -586,7 +593,7 @@ private class PerformanceSceneRenderer(
         boxMesh.release(); cylMesh.release(); taperedCylMesh.release()
         sphereMesh.release(); shadowDiscMesh.release()
         grandBodyMesh.release(); grandRimMesh.release(); grandLidMesh.release()
-        headMesh.release(); torsoMesh.release(); upperLimbMesh.release(); lowerLimbMesh.release(); shoeMesh.release()
+        pianistMeshes.release()
         GLES30.glDeleteBuffers(4, intArrayOf(leftHandVbo, leftHandIbo, rightHandVbo, rightHandIbo), 0)
         GLES30.glDeleteProgram(program)
         GLES30.glDeleteProgram(glbProgram)
@@ -700,7 +707,7 @@ private class PerformanceSceneRenderer(
             drawPeople = !useGlbAudience
         )
         if (useGlbAudience) {
-            audienceGlb?.drawSeatedAudience(
+            val rigs = audienceGlb?.drawSeatedAudience(
                 vpMatrix = vpM,
                 env = env,
                 density = s.audienceDensity,
@@ -710,8 +717,20 @@ private class PerformanceSceneRenderer(
                 camX = camX, camY = camY, camZ = camZ,
                 lightMult = lightMult,
                 fogR = fogR, fogG = fogG, fogB = fogB
-            )
+            ).orEmpty()
             GLES30.glUseProgram(program)
+            val vis = s.audienceVisibility.coerceIn(0.32f, 1f)
+            for (i in rigs.indices) {
+                GlbCharacterOutfitRenderer.drawAudienceOutfitAndHair(
+                    ctx = this,
+                    rig = rigs[i],
+                    style = GlbCharacterOutfitRenderer.audienceStyleFor(i),
+                    vis = vis,
+                    meshes = pianistMeshes,
+                    sphereMesh = sphereMesh,
+                    boxMesh = boxMesh
+                )
+            }
         }
         drawSoftShadow(-0.35f, -1.258f, -1.95f, 3.6f, 3.8f, alpha = 0.68f)
 
@@ -732,11 +751,58 @@ private class PerformanceSceneRenderer(
         }
         PerformancePianoAndPianistRenderer.drawConcertBench(this, f, benchZ)
 
-        // 3. Animated 88 Keys & Sculpted Articulated Pianist + Hands
+        // 3. Animated 88 Keys & Rigged GLB Pianist dressed in real 3D hair & tailored concert wear
         if (frame != null) {
             PerformancePianoAndPianistRenderer.drawKeyboardKeys(this, frame, s.fallingNoteColorMode, s.showKeyGlowRibbons)
-            PerformancePianoAndPianistRenderer.drawPianistBody(this, frame.body, s.character, headMesh, torsoMesh, upperLimbMesh, lowerLimbMesh, shoeMesh)
-            drawArticulatedHands(frame, s.character, camX, camY, camZ, env, lightMult)
+            val useGlbPianist = s.useGlbModels && audienceGlb != null
+            if (useGlbPianist) {
+                val pianistRig = audienceGlb?.drawPianistBody(
+                    vpMatrix = vpM,
+                    frame = frame,
+                    character = s.character,
+                    env = env,
+                    camX = camX, camY = camY, camZ = camZ,
+                    lightMult = lightMult,
+                    fogR = fogR, fogG = fogG, fogB = fogB
+                )
+                GLES30.glUseProgram(program)
+                if (pianistRig != null) {
+                    GlbCharacterOutfitRenderer.drawPianistOutfitAndHair(
+                        ctx = this,
+                        rig = pianistRig,
+                        ch = s.character,
+                        meshes = pianistMeshes,
+                        sphereMesh = sphereMesh,
+                        boxMesh = boxMesh
+                    )
+                    // Always render two complete articulated 5-finger hands (individual thumb + 4 fingers)
+                    // actively playing and touching every MIDI piano key, anchored to the live GLB wrists/elbows!
+                    val leftDir = (frame.leftSkeleton.wristCenter - pianistRig.elL).normalized()
+                    val rightDir = (frame.rightSkeleton.wristCenter - pianistRig.elR).normalized()
+                    val leftBackDir = Vec3(-leftDir.x, -leftDir.y, -leftDir.z)
+                    val rightBackDir = Vec3(-rightDir.x, -rightDir.y, -rightDir.z)
+                    leftHandBuf.updateFromSkeleton(frame.leftSkeleton, HandSkinPreset.STUDIO_3D, externalSleeve = true, overrideForearmDir = leftBackDir)
+                    rightHandBuf.updateFromSkeleton(frame.rightSkeleton, HandSkinPreset.STUDIO_3D, externalSleeve = true, overrideForearmDir = rightBackDir)
+                    uploadFloatVbo(leftHandVbo, leftHandBuf.vertexData)
+                    uploadFloatVbo(rightHandVbo, rightHandBuf.vertexData)
+                    GLES30.glUseProgram(handProgram)
+                    GLES30.glUniformMatrix4fv(hMvp, 1, false, vpM, 0)
+                    GLES30.glUniform3fv(hSkin, 1, s.character.skinRgb, 0)
+                    GLES30.glUniform3fv(hSleeve, 1, s.character.coatRgb, 0)
+                    GLES30.glUniform1f(hLightMult, lightMult)
+                    GLES30.glUniform3fv(hKeyLight, 1, env.keyLightColor, 0)
+                    GLES30.glUniform3fv(hRimLight, 1, env.rimLightColor, 0)
+                    GLES30.glUniform3f(hCamPos, camX, camY, camZ)
+                    drawHandMesh(leftHandVbo, leftHandIbo, leftHandBuf.indexCount)
+                    drawHandMesh(rightHandVbo, rightHandIbo, rightHandBuf.indexCount)
+                    GLES30.glUseProgram(program)
+                } else {
+                    drawArticulatedHands(frame, s.character, camX, camY, camZ, env, lightMult)
+                }
+            } else {
+                PerformancePianoAndPianistRenderer.drawPianistBody(this, frame.body, s.character, pianistMeshes, sphereMesh, boxMesh)
+                drawArticulatedHands(frame, s.character, camX, camY, camZ, env, lightMult)
+            }
             if (s.showCalibrationDebug && frame.calibrationEntries.isNotEmpty()) {
                 for (entry in frame.calibrationEntries) {
                     val (cr, cg, cb) = when {
@@ -909,21 +975,86 @@ private class PerformanceSceneRenderer(
         lightMult: Float
     ) {
         val coat = ch.coatRgb
-        // Orient forearms seamlessly from each elbow straight toward each real wrist position!
-        for ((elbow, wrist) in listOf(
-            frame.body.leftElbow to frame.leftSkeleton.wristCenter,
-            frame.body.rightElbow to frame.rightSkeleton.wristCenter
-        )) {
-            val dir = (wrist - elbow).normalized()
-            val sleeveEnd = wrist - dir * 0.22f
-            val cuffStart = wrist - dir * 0.25f
-            val cuffEnd = wrist - dir * 0.14f
-            drawCustomLimb(lowerLimbMesh, elbow, sleeveEnd, 0.122f, 0.118f, coat[0], coat[1], coat[2], 0.16f, 16f, texId = textures.fabricTex, texScale = 2f)
-            drawLimb(cuffStart, cuffEnd, 0.082f, 0.94f, 0.92f, 0.89f, 0.14f, 14f)
+        val isGown = ch == PianistCharacterPreset.CONCERT_TAILCOAT || ch == PianistCharacterPreset.MIDNIGHT_VELVET
+        val isIvory = ch == PianistCharacterPreset.CONSERVATORY_IVORY
+        val coatSpec = if (isGown) 0.28f else 0.16f
+        val coatShine = if (isGown) 30f else 16f
+
+        val leftDir = (frame.leftSkeleton.wristCenter - frame.body.leftElbow).normalized()
+        val rightDir = (frame.rightSkeleton.wristCenter - frame.body.rightElbow).normalized()
+        val leftBackDir = Vec3(-leftDir.x, -leftDir.y, -leftDir.z)
+        val rightBackDir = Vec3(-rightDir.x, -rightDir.y, -rightDir.z)
+
+        // Draw single continuous sleeve -> hollow cuff hem -> shirt cuff / bracelet straight from elbow to wrist!
+        val worldUp = Vec3(0f, 1f, 0f)
+        for ((idx, triple) in listOf(
+            Triple(frame.body.leftElbow, frame.leftSkeleton.wristCenter, leftDir),
+            Triple(frame.body.rightElbow, frame.rightSkeleton.wristCenter, rightDir)
+        ).withIndex()) {
+            val (elbow, wrist, dir) = triple
+            val sideSign = if (idx == 0) -1f else 1f
+            val sleeveEnd = wrist - dir * 0.195f
+            // Swap (sleeveEnd, elbow) so buildSculptedLimb's wide end sits at the elbow and tapered end at the wrist!
+            drawCustomLimb(pianistMeshes.lowerLimbMesh, sleeveEnd, elbow, 0.130f, 0.122f, coat[0], coat[1], coat[2], coatSpec, coatShine)
+
+            // Real 3D hollow jacket/gown sleeve hem rim (inner opening 0.082 x 0.070 cleanly encloses shirt cuff)
+            drawCustomLimb(
+                pianistMeshes.hollowCuffMesh,
+                wrist - dir * 0.255f,
+                wrist - dir * 0.185f,
+                0.108f, 0.092f,
+                coat[0] * 1.05f, coat[1] * 1.05f, coat[2] * 1.05f,
+                coatSpec + 0.05f, coatShine + 6f
+            )
+
+            // Outward forearm axis for placing cuff buttons / cufflinks cleanly on the lateral side
+            val sideAxis = (dir.cross(worldUp).normalized() * sideSign)
+            if (isGown) {
+                // Dainty scalloped satin sleeve cuff edge + delicate brushed gold wrist bracelet
+                drawCustomLimb(
+                    pianistMeshes.hollowCuffMesh,
+                    wrist - dir * 0.195f,
+                    wrist - dir * 0.140f,
+                    0.082f, 0.066f,
+                    coat[0] * 1.22f, coat[1] * 1.22f, coat[2] * 1.26f,
+                    0.42f, 40f
+                )
+                drawCustomLimb(
+                    pianistMeshes.hollowCuffMesh,
+                    wrist - dir * 0.072f,
+                    wrist - dir * 0.048f,
+                    0.074f, 0.056f,
+                    0.92f, 0.78f, 0.42f,
+                    0.96f, 94f
+                )
+            } else {
+                // Crisp 3D hollow white dress-shirt cuff (outer 0.080 x 0.064 inside jacket hem; inner 0.061 x 0.049 around wrist skin)
+                drawCustomLimb(
+                    pianistMeshes.hollowCuffMesh,
+                    wrist - dir * 0.205f,
+                    wrist - dir * 0.085f,
+                    0.080f, 0.064f,
+                    0.95f, 0.94f, 0.91f,
+                    0.16f, 16f
+                )
+                // Metallic cufflink dot on outer shirt cuff
+                val linkPos = wrist - dir * 0.132f + sideAxis * 0.080f
+                drawSphere(linkPos, 0.013f, 0.013f, 0.013f, 0.90f, 0.76f, 0.36f, 0.96f, 94f)
+
+                // 3 subtle tailoring buttons aligned neatly along outer jacket sleeve cuff
+                val btnR = if (isIvory) 0.28f else 0.16f
+                val btnG = if (isIvory) 0.22f else 0.16f
+                val btnB = if (isIvory) 0.16f else 0.18f
+                for (bIdx in 0..2) {
+                    val bPos = wrist - dir * (0.22f + bIdx * 0.052f) + sideAxis * 0.106f
+                    drawSphere(bPos, 0.013f, 0.013f, 0.013f, btnR, btnG, btnB, 0.78f, 70f)
+                }
+            }
         }
 
-        leftHandBuf.updateFromSkeleton(frame.leftSkeleton, HandSkinPreset.STUDIO_3D)
-        rightHandBuf.updateFromSkeleton(frame.rightSkeleton, HandSkinPreset.STUDIO_3D)
+        // Aim each hand mesh's short wrist stub strictly toward its real elbow with NO painted black sleeve cap!
+        leftHandBuf.updateFromSkeleton(frame.leftSkeleton, HandSkinPreset.STUDIO_3D, externalSleeve = true, overrideForearmDir = leftBackDir)
+        rightHandBuf.updateFromSkeleton(frame.rightSkeleton, HandSkinPreset.STUDIO_3D, externalSleeve = true, overrideForearmDir = rightBackDir)
         uploadFloatVbo(leftHandVbo, leftHandBuf.vertexData)
         uploadFloatVbo(rightHandVbo, rightHandBuf.vertexData)
 
@@ -1015,6 +1146,17 @@ private class PerformanceSceneRenderer(
         if (rotZ != 0f) Matrix.rotateM(modelM, 0, rotZ, 0f, 0f, 1f)
         Matrix.translateM(modelM, 0, -pivotX, -pivotY, -pivotZ)
         Matrix.scaleM(modelM, 0, sx, sy, sz)
+        drawMesh(mesh, r, g, b, spec, shine, texId, texScaleU, texScaleV, 0f)
+    }
+
+    override fun drawMatrixMesh(
+        mesh: GpuMesh,
+        matrix: FloatArray,
+        r: Float, g: Float, b: Float,
+        spec: Float, shine: Float,
+        texId: Int, texScaleU: Float, texScaleV: Float
+    ) {
+        System.arraycopy(matrix, 0, modelM, 0, 16)
         drawMesh(mesh, r, g, b, spec, shine, texId, texScaleU, texScaleV, 0f)
     }
 

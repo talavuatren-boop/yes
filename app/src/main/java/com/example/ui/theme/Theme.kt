@@ -13,7 +13,7 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.unit.dp
 
-val LocalStudioPalette = staticCompositionLocalOf { LuxuryNoirPalette }
+val LocalStudioPalette = staticCompositionLocalOf { LuxuryLightPalette }
 
 object StudioTheme {
     val colors: StudioPalette
@@ -100,7 +100,7 @@ val StudioShapes = Shapes(
 @Composable
 fun resolveStudioPalette(
     guiMode: AppGuiMode,
-    themeAdaptationMode: ThemeAdaptationMode = ThemeAdaptationMode.DARK
+    themeAdaptationMode: ThemeAdaptationMode = ThemeAdaptationMode.LIGHT
 ): StudioPalette {
     if (guiMode == AppGuiMode.FALLING_NOTE) return FallingNotePalette
     val systemDark = isSystemInDarkTheme()
@@ -114,7 +114,7 @@ fun resolveStudioPalette(
 @Composable
 fun PianoStudioTheme(
     guiMode: AppGuiMode = AppGuiMode.LUXURY_NOIR,
-    themeAdaptationMode: ThemeAdaptationMode = ThemeAdaptationMode.DARK,
+    themeAdaptationMode: ThemeAdaptationMode = ThemeAdaptationMode.LIGHT,
     content: @Composable () -> Unit
 ) {
     val palette = resolveStudioPalette(guiMode = guiMode, themeAdaptationMode = themeAdaptationMode)

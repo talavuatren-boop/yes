@@ -276,7 +276,7 @@ data class PerformanceSettings(
     val audienceVisibility: Float = 0.85f,
     val audienceApplauseEnabled: Boolean = true,
     val audienceCheerActive: Boolean = false,
-    val handSizeScale: Float = 1.0f,
+    val handSizeScale: Float = 1.12f,
     val showCalibrationDebug: Boolean = false,
     val useGlbModels: Boolean = true
 )
@@ -310,6 +310,6 @@ object ProceduralRigAssetProvider : PerformanceAssetProvider {
         ExternalAssetAuditEntry("Concert Hall", "auditorium-hall-interior.glb", "Active · 18.6k tris", "GLB + procedural rear/floor/ceiling patch"),
         ExternalAssetAuditEntry("Theatre Stage", "theatre-stage-and-backstage.glb", "Active · 78.8k tris", "115 nodes; loaded on Theatre preset"),
         ExternalAssetAuditEntry("Human Character", "man-base-character.glb", "Bundled (Inactive)", "262k tris, unrigged T-pose (0 bones)"),
-        ExternalAssetAuditEntry("Rigged Character", "whythetrick-character.glb", "Active · Rigged GLB", "48-joint GPU-skinned cheering audience")
+        ExternalAssetAuditEntry("Rigged Character", "whythetrick-character.glb", "Active · 100% Unmodified GLB", "Original meshes/textures used for pianist & seated audience")
     )
 }

@@ -136,14 +136,26 @@ class AnatomicalHandMeshBuffer(val hand: Hand) {
 
     /**
      * Skins and poses the entire anatomical 3D hand directly from [skeleton] in < 0.25 ms.
+     *
+     * When [externalSleeve] is true (e.g. full-body pianist with real 3D jacket sleeve & hollow cuff),
+     * no painted black sleeve cap is baked into the mesh and the short wrist stub aims strictly along
+     * [overrideForearmDir] (toward the real elbow) so it tucks cleanly inside the 3D cuff without forking.
      */
-    fun updateFromSkeleton(skeleton: Hand3DSkeleton, skin: HandSkinPreset) {
+    fun updateFromSkeleton(
+        skeleton: Hand3DSkeleton,
+        skin: HandSkinPreset,
+        externalSleeve: Boolean = false,
+        overrideForearmDir: Vec3? = null
+    ) {
         val isLeft = skeleton.hand == Hand.LEFT
         val mirror = if (isLeft) -1f else 1f
         val s = skeleton.palmRadiusX / 0.205f
 
         val wrist = skeleton.wristCenter
-        val forearmEnd = skeleton.forearmEnd
+        val rawForearmVec = skeleton.forearmEnd - wrist
+        val rawForearmLen = rawForearmVec.length()
+        val forearmAxis = overrideForearmDir?.normalized() ?: rawForearmVec.normalized()
+        val effectiveForearmLen = if (externalSleeve) 0.17f * s else rawForearmLen
         val idxMcp = skeleton.fingers[2]?.mcp ?: (wrist + Vec3(-mirror * 0.09f * s, 0.015f * s, -0.25f * s))
         val midMcp = skeleton.fingers[3]?.mcp ?: (wrist + Vec3(-mirror * 0.026f * s, 0.018f * s, -0.27f * s))
         val pinkyMcp = skeleton.fingers[5]?.mcp ?: (wrist + Vec3(mirror * 0.094f * s, 0.008f * s, -0.22f * s))
@@ -159,18 +171,21 @@ class AnatomicalHandMeshBuffer(val hand: Hand) {
         val palmLat = (baseLat * cosRoll + baseUp * sinRoll).normalized()
         val palmUp = (baseUp * cosRoll - baseLat * sinRoll).normalized()
 
-        val forearmAxis = (forearmEnd - wrist).normalized()
-        val sleeveStartU = if (skin.santaCuff || skin.noirCuff) 0.22f else 0.08f
+        val sleeveStartU = when {
+            externalSleeve -> -1f
+            skin.santaCuff || skin.noirCuff -> 0.22f
+            else -> 0.08f
+        }
         val palmWidthScale = ((pinkyMcp - idxMcp).length() / (0.195f * s)).coerceIn(0.85f, 1.32f)
         val palmLen = (midMcp - wrist).length()
 
-        // 1. Build Forearm -> Wrist -> Palm -> Knuckle Arch
+        // 1. Build Wrist Stub (or Forearm when standalone) -> Palm -> Knuckle Arch
         val palmCenterLine = Array(PALM_RINGS) { r ->
-            val u = r.toFloat() / (PALM_RINGS - 1) // 0 = far forearm, 0.32 = wrist, 1.0 = knuckle cap
+            val u = r.toFloat() / (PALM_RINGS - 1) // 0 = proximal wrist/forearm end, 0.32 = wrist, 1.0 = knuckle cap
             when {
                 u < 0.32f -> {
                     val fFrac = (0.32f - u) / 0.32f // 1 at far end, 0 at wrist
-                    val distBack = fFrac * (forearmEnd - wrist).length()
+                    val distBack = fFrac * effectiveForearmLen
                     wrist + forearmAxis * distBack
                 }
                 else -> {
@@ -187,14 +202,21 @@ class AnatomicalHandMeshBuffer(val hand: Hand) {
             val pFrac = ((u - 0.32f) / 0.68f).coerceIn(0f, 1f)
             val isSleeve = if (u <= sleeveStartU) 1f else 0f
 
-            // Anatomical width & thickness along forearm -> wrist -> mid-palm -> knuckles
+            // Anatomical width & thickness along wrist -> mid-palm -> knuckles
             val (halfW, topH, botH, centerLatOff) = when {
                 u < 0.32f -> {
                     val fFrac = (0.32f - u) / 0.32f
-                    val sleeveFlare = if (isSleeve > 0.5f && skin.santaCuff) 1.36f else if (isSleeve > 0.5f) 1.16f else 1.0f
-                    val w = (0.088f + 0.032f * fFrac) * s * sleeveFlare
-                    val h = (0.056f + 0.022f * fFrac) * s * sleeveFlare
-                    floatArrayOf(w, h, h, 0f)
+                    if (externalSleeve) {
+                        // Slim oval bare wrist tapering slightly inside the 3D hollow shirt cuff (zero protruding flare)
+                        val w = (0.084f - 0.008f * fFrac) * s
+                        val h = (0.055f - 0.004f * fFrac) * s
+                        floatArrayOf(w, h, h, 0f)
+                    } else {
+                        val sleeveFlare = if (isSleeve > 0.5f && skin.santaCuff) 1.36f else if (isSleeve > 0.5f) 1.16f else 1.0f
+                        val w = (0.088f + 0.032f * fFrac) * s * sleeveFlare
+                        val h = (0.056f + 0.022f * fFrac) * s * sleeveFlare
+                        floatArrayOf(w, h, h, 0f)
+                    }
                 }
                 else -> {
                     // Smooth taper from wrist (0.088) to knuckle row (0.145 * palmWidthScale), rounded at cap (pFrac > 0.88)
@@ -273,8 +295,8 @@ class AnatomicalHandMeshBuffer(val hand: Hand) {
         // Palm cap apexes
         val distalCapPos = palmCenterLine[PALM_RINGS - 1] + palmForward * (0.004f * s)
         writeVertex(PALM_RINGS * PALM_RADIAL, distalCapPos, 0f, 0.2f, 0f, 0.85f)
-        val proxCapPos = palmCenterLine[0] + forearmAxis * (0.02f * s)
-        writeVertex(PALM_RINGS * PALM_RADIAL + 1, proxCapPos, 0f, 0f, 1f, 0.75f)
+        val proxCapPos = palmCenterLine[0] + forearmAxis * (if (externalSleeve) 0.004f * s else 0.02f * s)
+        writeVertex(PALM_RINGS * PALM_RADIAL + 1, proxCapPos, 0f, 0f, if (externalSleeve) 0f else 1f, 0.75f)
 
         // 2. Build 5 Anatomical Fingers & Thumb
         for (f in 0 until 5) {

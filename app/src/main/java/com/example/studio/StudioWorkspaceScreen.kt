@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -41,23 +42,44 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import android.content.Context
+import com.example.audio.GlobalMidiEventListener
+import com.example.audio.MidiInputController
 import com.example.audio.PianoAudioEngine
 import com.example.music.model.ScoreDocument
 import com.example.ui.components.*
 import com.example.ui.theme.StudioTheme
+import com.example.ui.tutorials.TutorialModuleContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.UUID
 
 private enum class StudioSubTab(val label: String) {
-    HOME("Projects"),
-    ARRANGE("Arrange"),
-    PIANO_ROLL("Piano Roll"),
-    MIXER("Mixer"),
-    INSTRUMENTS("Instruments"),
-    VOICE_SATB("Voice & SATB"),
-    EXPORT("Export")
+    HOME("Dự án"),
+    ARRANGE("Track"),
+    PLAY_KEYS("Keys"),
+    PIANO_ROLL("Roll"),
+    MIXER("Mix"),
+    BEAT_MAKER("Beat"),
+    INSTRUMENTS("Nhạc cụ"),
+    VOICE_SATB("SATB"),
+    EXPORT("Xuất file")
 }
+
+private val PRIMARY_STUDIO_TABS = listOf(
+    StudioSubTab.PLAY_KEYS,
+    StudioSubTab.ARRANGE,
+    StudioSubTab.PIANO_ROLL,
+    StudioSubTab.MIXER
+)
+
+private val EXTRA_STUDIO_TABS = listOf(
+    StudioSubTab.BEAT_MAKER,
+    StudioSubTab.INSTRUMENTS,
+    StudioSubTab.VOICE_SATB,
+    StudioSubTab.HOME,
+    StudioSubTab.EXPORT
+)
 
 private val PC_PIANO_KEY_MAP: Map<Key, Int> = mapOf(
     Key.A to 60, // C4
@@ -99,8 +121,13 @@ fun StudioWorkspaceScreen(
     activeScoreDocument: ScoreDocument?,
     focusMode: Boolean,
     onToggleFocusMode: (Boolean) -> Unit,
-    onSendScoreToDestination: (ScoreDocument, String) -> Unit, // "score", "play", "hands", "3d"
+    onSendScoreToDestination: (ScoreDocument, String) -> Unit, // "score", "play", "hands", "3d", "learn"
     onImportMidiIntoStudio: () -> Unit,
+    onOpenGuide: () -> Unit = {},
+    onOpenContextGuide: ((TutorialModuleContext) -> Unit)? = null,
+    midiInputController: MidiInputController? = null,
+    connectedMidiCount: Int = 0,
+    onOpenMidiSheet: () -> Unit = {},
     onNotify: (String) -> Unit
 ) {
     val c = StudioTheme.colors
@@ -129,6 +156,15 @@ fun StudioWorkspaceScreen(
     var saveStatusText by remember { mutableStateOf("Saved locally") }
     var isExporting by remember { mutableStateOf(false) }
     var instrumentCategory by remember { mutableStateOf("All") }
+    var instrumentSearchQuery by remember { mutableStateOf("") }
+    var showFavoritesOnly by remember { mutableStateOf(false) }
+    val favPrefs = remember(context) { context.getSharedPreferences("piano_studio_inst_prefs", Context.MODE_PRIVATE) }
+    var favoriteInstruments by remember(favPrefs) {
+        mutableStateOf(favPrefs.getStringSet("favorite_instruments", emptySet())?.toSet() ?: emptySet())
+    }
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var renameDraft by remember { mutableStateOf("") }
+    var moreTabsMenuOpen by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         runCatching { focusRequester.requestFocus() }
@@ -136,10 +172,25 @@ fun StudioWorkspaceScreen(
 
     val isPlaying by clock.isPlaying.collectAsState()
     val isRecAudio by clock.isRecordingAudio.collectAsState()
+    val isRecMidi by clock.isRecordingMidi.collectAsState()
     val metronomeOn by clock.metronomeEnabled.collectAsState()
     val currentBeat by clock.currentBeat.collectAsState()
     val trackPeaks by clock.trackPeaks.collectAsState()
     val masterPeak by clock.masterPeak.collectAsState()
+
+    val latestProject by rememberUpdatedState(project)
+    val latestTrackId by rememberUpdatedState(selectedTrackId)
+    val latestClipId by rememberUpdatedState(selectedClipId)
+    val latestPlaying by rememberUpdatedState(isPlaying)
+    val latestRecMidi by rememberUpdatedState(isRecMidi)
+    val latestBeat by rememberUpdatedState(currentBeat)
+    val midiPendingStarts = remember { mutableStateMapOf<Int, Pair<Double, Int>>() }
+
+    fun toggleFavoriteInstrument(name: String) {
+        val next = if (name in favoriteInstruments) favoriteInstruments - name else favoriteInstruments + name
+        favoriteInstruments = next
+        favPrefs.edit().putStringSet("favorite_instruments", next).apply()
+    }
 
     fun commitProject(next: StudioProject, pushUndo: Boolean = true) {
         if (pushUndo) {
@@ -149,6 +200,80 @@ fun StudioWorkspaceScreen(
         project = next
         clock.syncProjectParameters(next)
         saveStatusText = "Unsaved..."
+    }
+
+    // Real Global Hardware MIDI playback & multi-track recording listener
+    DisposableEffect(midiInputController) {
+        val controller = midiInputController ?: return@DisposableEffect onDispose {}
+        val listener = object : GlobalMidiEventListener {
+            override fun onMidiNoteOn(midi: Int, velocity: Int, channel: Int) {
+                val p = latestProject
+                val activeTrack = p.tracks.firstOrNull { it.id == latestTrackId } ?: p.tracks.firstOrNull()
+                val inst = activeTrack?.instrument ?: StudioInstrumentType.ACOUSTIC_GRAND
+                val tid = activeTrack?.id ?: "midi_live"
+                clock.noteOnHold("hw_$midi", inst, tid, midi, velocity)
+                if (latestRecMidi && activeTrack != null) {
+                    scope.launch {
+                        midiPendingStarts[midi] = latestBeat to velocity
+                    }
+                }
+            }
+
+            override fun onMidiNoteOff(midi: Int, channel: Int) {
+                val p = latestProject
+                val activeTrack = p.tracks.firstOrNull { it.id == latestTrackId } ?: p.tracks.firstOrNull()
+                val inst = activeTrack?.instrument ?: StudioInstrumentType.ACOUSTIC_GRAND
+                clock.noteOffHold("hw_$midi", inst)
+                scope.launch {
+                    val started = midiPendingStarts.remove(midi)
+                    if (started != null && activeTrack != null && latestRecMidi) {
+                        val (startBeat, vel) = started
+                        val endBeat = latestBeat.coerceAtLeast(startBeat + 0.125)
+                        val dur = (endBeat - startBeat).coerceAtLeast(0.125)
+                        val curClip = activeTrack.clips.firstOrNull { it.id == latestClipId }
+                            ?: activeTrack.clips.firstOrNull()
+                        if (curClip != null) {
+                            val relStart = (startBeat - curClip.startBeat).coerceAtLeast(0.0)
+                            val newNote = StudioMidiNote(midi = midi, startBeat = relStart, durationBeats = dur, velocity = vel)
+                            val nextLen = maxOf(curClip.lengthBeats, relStart + dur + 0.5)
+                            val nextBars = maxOf(p.totalBars, kotlin.math.ceil((curClip.startBeat + nextLen) / p.timeSigNumerator.coerceAtLeast(1)).toInt())
+                            commitProject(
+                                p.copy(
+                                    totalBars = nextBars,
+                                    tracks = p.tracks.map { t ->
+                                        if (t.id == activeTrack.id) t.copy(
+                                            clips = t.clips.map { cl ->
+                                                if (cl.id == curClip.id) cl.copy(notes = cl.notes + newNote, lengthBeats = nextLen) else cl
+                                            }
+                                        ) else t
+                                    }
+                                ),
+                                pushUndo = false
+                            )
+                        } else {
+                            val nc = StudioClip(
+                                name = "MIDI Rec",
+                                kind = StudioClipKind.MIDI,
+                                startBeat = 0.0,
+                                lengthBeats = maxOf(8.0, startBeat + dur + 1.0),
+                                notes = listOf(StudioMidiNote(midi = midi, startBeat = startBeat, durationBeats = dur, velocity = vel))
+                            )
+                            commitProject(
+                                p.copy(tracks = p.tracks.map { t -> if (t.id == activeTrack.id) t.copy(clips = t.clips + nc) else t }),
+                                pushUndo = false
+                            )
+                            selectedClipId = nc.id
+                        }
+                    }
+                }
+            }
+
+            override fun onSustainPedal(isDown: Boolean) {
+                pianoAudioEngine.setSustainPedal(isDown)
+            }
+        }
+        controller.addEventListener(listener)
+        onDispose { controller.removeEventListener(listener) }
     }
 
     // Autosave debounce
@@ -322,11 +447,12 @@ fun StudioWorkspaceScreen(
                     }
                     event.key == Key.One && noMod -> { subTab = StudioSubTab.HOME; true }
                     event.key == Key.Two && noMod -> { subTab = StudioSubTab.ARRANGE; true }
-                    event.key == Key.Three && noMod -> { subTab = StudioSubTab.PIANO_ROLL; true }
-                    event.key == Key.Four && noMod -> { subTab = StudioSubTab.MIXER; true }
-                    event.key == Key.Five && noMod -> { subTab = StudioSubTab.INSTRUMENTS; true }
-                    event.key == Key.Six && noMod -> { subTab = StudioSubTab.VOICE_SATB; true }
-                    event.key == Key.Seven && noMod -> { subTab = StudioSubTab.EXPORT; true }
+                    event.key == Key.Three && noMod -> { subTab = StudioSubTab.PLAY_KEYS; true }
+                    event.key == Key.Four && noMod -> { subTab = StudioSubTab.PIANO_ROLL; true }
+                    event.key == Key.Five && noMod -> { subTab = StudioSubTab.MIXER; true }
+                    event.key == Key.Six && noMod -> { subTab = StudioSubTab.INSTRUMENTS; true }
+                    event.key == Key.Seven && noMod -> { subTab = StudioSubTab.VOICE_SATB; true }
+                    event.key == Key.Eight && noMod -> { subTab = StudioSubTab.EXPORT; true }
                     noMod && PC_PIANO_KEY_MAP.containsKey(event.key) -> {
                         val midi = PC_PIANO_KEY_MAP[event.key]!!
                         val activeTrack = project.tracks.firstOrNull { it.id == selectedTrackId } ?: project.tracks.firstOrNull()
@@ -341,33 +467,108 @@ fun StudioWorkspaceScreen(
         val isWideDesktop = maxWidth >= 900.dp
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top Studio Header (hidden in Focus Mode)
+            // Compact Top Studio Header + Scientific 5-Slot Workflow Bar (hidden in Focus Mode)
             AnimatedVisibility(visible = !focusMode) {
                 Column(modifier = Modifier.fillMaxWidth().background(c.surface)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable {
+                                    renameDraft = project.title
+                                    showRenameDialog = true
+                                }
+                                .testTag("studio_rename_trigger")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = project.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = c.textPrimary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Icon(
+                                    Icons.Outlined.Edit,
+                                    contentDescription = "Đổi tên dự án",
+                                    tint = c.textMuted,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
                             Text(
-                                text = project.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = c.textPrimary,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${project.bpm} BPM · ${project.timeSigNumerator}/${project.timeSigDenominator} · $saveStatusText",
-                                style = MaterialTheme.typography.labelSmall,
+                                text = "${project.bpm} BPM · ${project.timeSigNumerator}/${project.timeSigDenominator} · ${project.tracks.size} track · $saveStatusText",
+                                fontSize = 10.5.sp,
                                 color = c.textMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        }
+                        // Global Hardware MIDI status pill
+                        Surface(
+                            onClick = onOpenMidiSheet,
+                            shape = RoundedCornerShape(50),
+                            color = if (connectedMidiCount > 0) c.successContainer else c.surfaceElevated,
+                            border = BorderStroke(1.dp, if (connectedMidiCount > 0) c.success.copy(alpha = 0.5f) else c.border),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("studio_midi_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Cable,
+                                    contentDescription = "Kết nối MIDI",
+                                    tint = if (connectedMidiCount > 0) c.success else c.textSecondary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = if (connectedMidiCount > 0) "MIDI $connectedMidiCount" else "MIDI",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (connectedMidiCount > 0) c.success else c.textSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                val ctx = when (subTab) {
+                                    StudioSubTab.HOME -> TutorialModuleContext.STUDIO_HOME
+                                    StudioSubTab.PLAY_KEYS -> TutorialModuleContext.STUDIO_KEYS
+                                    StudioSubTab.ARRANGE -> TutorialModuleContext.STUDIO_ARRANGE
+                                    StudioSubTab.BEAT_MAKER -> TutorialModuleContext.STUDIO_ARRANGE
+                                    StudioSubTab.PIANO_ROLL -> TutorialModuleContext.STUDIO_PIANO_ROLL
+                                    StudioSubTab.MIXER -> TutorialModuleContext.STUDIO_MIXER
+                                    StudioSubTab.INSTRUMENTS -> TutorialModuleContext.STUDIO_INSTRUMENTS
+                                    StudioSubTab.VOICE_SATB -> TutorialModuleContext.STUDIO_VOICE_SATB
+                                    StudioSubTab.EXPORT -> TutorialModuleContext.STUDIO_EXPORT
+                                }
+                                if (onOpenContextGuide != null) {
+                                    onOpenContextGuide(ctx)
+                                } else {
+                                    onOpenGuide()
+                                }
+                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("studio_guide_button")
+                        ) {
+                            Icon(Icons.Outlined.HelpOutline, contentDescription = "Hướng dẫn tab Studio hiện tại", tint = c.primary, modifier = Modifier.size(20.dp))
                         }
                         IconButton(
                             onClick = {
@@ -376,51 +577,159 @@ fun StudioWorkspaceScreen(
                                 localProjects = projectMgr.listLocalProjects()
                                 scope.launch {
                                     projectMgr.syncProjectToCloud(saved)
-                                        .onSuccess { saveStatusText = "Synced to cloud"; onNotify("Project saved & synced to cloud.") }
-                                        .onFailure { saveStatusText = "Saved locally"; onNotify("Saved locally.") }
+                                        .onSuccess { saveStatusText = "Đã đồng bộ"; onNotify("Đã lưu & đồng bộ dự án.") }
+                                        .onFailure { saveStatusText = "Đã lưu máy"; onNotify("Đã lưu trên máy.") }
                                 }
                             },
                             modifier = Modifier.testTag("studio_save_button")
                         ) {
-                            Icon(Icons.Outlined.Save, contentDescription = "Save Project", tint = c.secondary)
+                            Icon(Icons.Outlined.Save, contentDescription = "Lưu dự án", tint = c.secondary, modifier = Modifier.size(20.dp))
                         }
                         IconButton(
                             onClick = { onToggleFocusMode(true) },
                             modifier = Modifier.testTag("studio_focus_button")
                         ) {
-                            Icon(Icons.Outlined.Fullscreen, contentDescription = "Focus Mode", tint = c.textSecondary)
+                            Icon(Icons.Outlined.Fullscreen, contentDescription = "Toàn màn hình", tint = c.textSecondary, modifier = Modifier.size(20.dp))
                         }
                     }
 
-                    // Scrollable Sub-Tabs
-                    Row(
+                    // Symmetric 5-Slot Studio Workflow Bar (no chaotic scrolling!)
+                    Surface(
+                        color = c.surfaceElevated,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(0.7.dp, c.border),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
-                        StudioSubTab.entries.forEach { tab ->
-                            val selected = subTab == tab
-                            FilterChip(
-                                selected = selected,
-                                onClick = { subTab = tab },
-                                shape = StudioTokens.ControlShape,
-                                label = {
-                                    Text(
-                                        tab.label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = c.secondaryContainer,
-                                    selectedLabelColor = c.secondary
-                                ),
-                                modifier = Modifier.testTag("studio_tab_${tab.name.lowercase()}")
-                            )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            PRIMARY_STUDIO_TABS.forEach { tab ->
+                                val selected = subTab == tab
+                                val icon = when (tab) {
+                                    StudioSubTab.PLAY_KEYS -> Icons.Outlined.Piano
+                                    StudioSubTab.ARRANGE -> Icons.Outlined.Layers
+                                    StudioSubTab.PIANO_ROLL -> Icons.Outlined.GridOn
+                                    StudioSubTab.MIXER -> Icons.Outlined.Tune
+                                    else -> Icons.Outlined.MoreHoriz
+                                }
+                                Surface(
+                                    onClick = { subTab = tab },
+                                    color = if (selected) c.secondaryContainer else Color.Transparent,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = if (selected) BorderStroke(0.9.dp, c.secondary.copy(alpha = 0.7f)) else null,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 42.dp)
+                                        .testTag("studio_tab_${tab.name.lowercase()}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            icon,
+                                            contentDescription = null,
+                                            tint = if (selected) c.secondary else c.textMuted,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = tab.label,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) c.secondary else c.textSecondary,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+
+                            // 5th Slot: Clean "Thêm ▾" menu housing secondary Studio tools
+                            val inExtra = subTab in EXTRA_STUDIO_TABS
+                            Box(modifier = Modifier.weight(1f)) {
+                                Surface(
+                                    onClick = { moreTabsMenuOpen = true },
+                                    color = if (inExtra) c.secondaryContainer else Color.Transparent,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = if (inExtra) BorderStroke(0.9.dp, c.secondary.copy(alpha = 0.7f)) else null,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 42.dp)
+                                        .testTag("studio_tab_more")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Text(
+                                            text = if (inExtra) subTab.label else "Thêm",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = if (inExtra) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (inExtra) c.secondary else c.textSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Icon(
+                                            Icons.Outlined.ArrowDropDown,
+                                            contentDescription = "Công cụ khác",
+                                            tint = if (inExtra) c.secondary else c.textMuted,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                DropdownMenu(
+                                    expanded = moreTabsMenuOpen,
+                                    onDismissRequest = { moreTabsMenuOpen = false }
+                                ) {
+                                    EXTRA_STUDIO_TABS.forEach { tab ->
+                                        val icon = when (tab) {
+                                            StudioSubTab.BEAT_MAKER -> Icons.Outlined.GridView
+                                            StudioSubTab.INSTRUMENTS -> Icons.Outlined.MusicNote
+                                            StudioSubTab.VOICE_SATB -> Icons.Outlined.RecordVoiceOver
+                                            StudioSubTab.HOME -> Icons.Outlined.FolderOpen
+                                            StudioSubTab.EXPORT -> Icons.Outlined.FileDownload
+                                            else -> Icons.Outlined.MoreHoriz
+                                        }
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    when (tab) {
+                                                        StudioSubTab.BEAT_MAKER -> "Beat Maker & Drum Machine"
+                                                        StudioSubTab.INSTRUMENTS -> "Kho Nhạc cụ (${StudioInstrumentType.entries.size})"
+                                                        StudioSubTab.VOICE_SATB -> "Vocal & SATB"
+                                                        StudioSubTab.HOME -> "Dự án của tôi"
+                                                        StudioSubTab.EXPORT -> "Xuất file / Gửi mode"
+                                                        else -> tab.label
+                                                    },
+                                                    fontWeight = if (subTab == tab) FontWeight.Bold else FontWeight.Normal
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    icon,
+                                                    contentDescription = null,
+                                                    tint = if (subTab == tab) c.secondary else c.textSecondary
+                                                )
+                                            },
+                                            onClick = {
+                                                subTab = tab
+                                                moreTabsMenuOpen = false
+                                            },
+                                            modifier = Modifier.testTag("studio_tab_${tab.name.lowercase()}")
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                     HorizontalDivider(thickness = StudioTokens.BorderHairline, color = c.border)
@@ -571,6 +880,74 @@ fun StudioWorkspaceScreen(
                         )
                     }
 
+                    StudioSubTab.PLAY_KEYS -> {
+                        StudioSingAlongKeyboard(
+                            project = project,
+                            clock = clock,
+                            isPlaying = isPlaying,
+                            currentBeat = currentBeat,
+                            isRecAudio = isRecAudio,
+                            focusMode = focusMode,
+                            onToggleFocusMode = onToggleFocusMode,
+                            onStartPlayback = { if (!isPlaying) clock.play(project) },
+                            onPausePlayback = { if (isPlaying) clock.pause() },
+                            onToggleMicRecord = ::toggleRecordAudio,
+                            onToggleMuteTrack = { tid ->
+                                commitProject(
+                                    project.copy(
+                                        tracks = project.tracks.map { if (it.id == tid) it.copy(muted = !it.muted) else it }
+                                    ),
+                                    pushUndo = false
+                                )
+                            },
+                            onUpsertRoleClip = { role, inst, clipName, notes, replaceExisting ->
+                                val endBeat = (notes.maxOfOrNull { it.startBeat + it.durationBeats } ?: 4.0).coerceAtLeast(4.0)
+                                val newClip = StudioClip(
+                                    name = clipName,
+                                    kind = StudioClipKind.MIDI,
+                                    startBeat = 0.0,
+                                    lengthBeats = endBeat,
+                                    notes = notes
+                                )
+                                val existing = project.tracks.firstOrNull { it.name == role.trackName }
+                                val nextBars = maxOf(project.totalBars, kotlin.math.ceil(endBeat / project.timeSigNumerator.coerceAtLeast(1)).toInt() + 1)
+                                if (existing != null) {
+                                    commitProject(
+                                        project.copy(
+                                            totalBars = nextBars,
+                                            loopEndBeat = maxOf(project.loopEndBeat, (nextBars * project.timeSigNumerator).toDouble()),
+                                            tracks = project.tracks.map { t ->
+                                                if (t.id == existing.id) {
+                                                    val clips = if (replaceExisting) listOf(newClip) else t.clips + newClip
+                                                    t.copy(instrument = inst, clips = clips)
+                                                } else t
+                                            }
+                                        )
+                                    )
+                                    selectedTrackId = existing.id
+                                    selectedClipId = newClip.id
+                                } else {
+                                    val newTrack = StudioTrack(
+                                        name = role.trackName,
+                                        instrument = inst,
+                                        colorArgb = role.colorArgb,
+                                        clips = listOf(newClip)
+                                    )
+                                    commitProject(
+                                        project.copy(
+                                            totalBars = nextBars,
+                                            loopEndBeat = maxOf(project.loopEndBeat, (nextBars * project.timeSigNumerator).toDouble()),
+                                            tracks = project.tracks + newTrack
+                                        )
+                                    )
+                                    selectedTrackId = newTrack.id
+                                    selectedClipId = newClip.id
+                                }
+                            },
+                            onNotify = onNotify
+                        )
+                    }
+
                     StudioSubTab.PIANO_ROLL -> {
                         val track = project.tracks.firstOrNull { it.id == selectedTrackId } ?: project.tracks.firstOrNull()
                         val clip = track?.clips?.firstOrNull { it.id == selectedClipId } ?: track?.clips?.firstOrNull()
@@ -636,11 +1013,74 @@ fun StudioWorkspaceScreen(
                         )
                     }
 
+                    StudioSubTab.BEAT_MAKER -> {
+                        BeatMakerPanel(
+                            project = project,
+                            synthEngine = clock.synthEngine,
+                            onBpmChange = { newBpm ->
+                                commitProject(project.copy(bpm = newBpm.coerceIn(40, 240)), pushUndo = false)
+                            },
+                            onInsertPatternIntoTracks = { drumKit, drumNotes, bassNotes, genreLabel ->
+                                val newTracks = ArrayList<StudioTrack>()
+                                val existingDrum = project.tracks.firstOrNull { it.instrument.isDrumKit }
+                                var updatedTracks = project.tracks
+                                val drumClip = StudioClip(
+                                    name = "$genreLabel Drums",
+                                    kind = StudioClipKind.MIDI,
+                                    startBeat = 0.0,
+                                    lengthBeats = 4.0,
+                                    notes = drumNotes
+                                )
+                                if (existingDrum != null) {
+                                    updatedTracks = updatedTracks.map { t ->
+                                        if (t.id == existingDrum.id) t.copy(instrument = drumKit, clips = t.clips + drumClip) else t
+                                    }
+                                } else {
+                                    newTracks += StudioTrack(
+                                        name = "$genreLabel Kit",
+                                        instrument = drumKit,
+                                        colorArgb = StudioTrackColors.palette[updatedTracks.size % StudioTrackColors.palette.size],
+                                        clips = listOf(drumClip)
+                                    )
+                                }
+                                if (bassNotes.isNotEmpty()) {
+                                    val bassClip = StudioClip(
+                                        name = "$genreLabel Bass",
+                                        kind = StudioClipKind.MIDI,
+                                        startBeat = 0.0,
+                                        lengthBeats = 4.0,
+                                        notes = bassNotes
+                                    )
+                                    newTracks += StudioTrack(
+                                        name = "$genreLabel Bass",
+                                        instrument = StudioInstrumentType.SUB_BASS,
+                                        colorArgb = StudioTrackColors.palette[(updatedTracks.size + newTracks.size) % StudioTrackColors.palette.size],
+                                        clips = listOf(bassClip)
+                                    )
+                                }
+                                val finalTracks = updatedTracks + newTracks
+                                commitProject(project.copy(tracks = finalTracks))
+                                selectedTrackId = newTracks.firstOrNull()?.id ?: existingDrum?.id
+                                selectedClipId = drumClip.id
+                                subTab = StudioSubTab.ARRANGE
+                                onNotify("Đã chèn pattern $genreLabel vào Timeline!")
+                            }
+                        )
+                    }
+
                     StudioSubTab.INSTRUMENTS -> {
                         val categories = remember { listOf("All") + StudioInstrumentType.entries.map { it.category }.distinct() }
-                        val filteredInstruments = remember(instrumentCategory) {
-                            if (instrumentCategory == "All") StudioInstrumentType.entries
-                            else StudioInstrumentType.entries.filter { it.category == instrumentCategory }
+                        val filteredInstruments = remember(instrumentCategory, instrumentSearchQuery, showFavoritesOnly, favoriteInstruments) {
+                            val q = instrumentSearchQuery.trim().lowercase()
+                            StudioInstrumentType.entries.filter { inst ->
+                                val matchCat = instrumentCategory == "All" || inst.category == instrumentCategory
+                                val matchFav = !showFavoritesOnly || inst.name in favoriteInstruments
+                                val matchQuery = q.isEmpty() ||
+                                    inst.displayName.lowercase().contains(q) ||
+                                    inst.category.lowercase().contains(q) ||
+                                    inst.engineLabel.lowercase().contains(q)
+                                matchCat && matchFav && matchQuery
+                            }
                         }
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
@@ -649,8 +1089,28 @@ fun StudioWorkspaceScreen(
                         ) {
                             item {
                                 StudioSectionHeader(
-                                    label = "Virtual Instrument Library (${StudioInstrumentType.entries.size})",
-                                    subtitle = "All ${StudioInstrumentType.entries.size} instruments play real audio via Salamander samples or built-in DSP synthesis."
+                                    label = "Kho Nhạc cụ (${StudioInstrumentType.entries.size} loại)",
+                                    subtitle = "Piano mộc dùng Salamander Sample Bank. Các nhạc cụ còn lại dùng DSP tổng hợp thời gian thực & đánh dấu trung thực các slot sẵn sàng mở rộng SF2."
+                                )
+                            }
+                            item {
+                                OutlinedTextField(
+                                    value = instrumentSearchQuery,
+                                    onValueChange = { instrumentSearchQuery = it },
+                                    singleLine = true,
+                                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = c.textMuted) },
+                                    trailingIcon = {
+                                        if (instrumentSearchQuery.isNotEmpty()) {
+                                            IconButton(onClick = { instrumentSearchQuery = "" }) {
+                                                Icon(Icons.Outlined.Close, contentDescription = "Xoá tìm kiếm", tint = c.textMuted)
+                                            }
+                                        }
+                                    },
+                                    placeholder = { Text("Tìm Piano, Đàn tranh, Sáo trúc, 808, Guitar...") },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("studio_inst_search")
                                 )
                             }
                             item {
@@ -660,6 +1120,31 @@ fun StudioWorkspaceScreen(
                                         .horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
+                                    FilterChip(
+                                        selected = showFavoritesOnly,
+                                        onClick = { showFavoritesOnly = !showFavoritesOnly },
+                                        leadingIcon = {
+                                            Icon(
+                                                if (showFavoritesOnly) Icons.Outlined.Star else Icons.Outlined.StarOutline,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        shape = StudioTokens.ControlShape,
+                                        label = {
+                                            Text(
+                                                text = "Yêu thích (${favoriteInstruments.size})",
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
+                                        },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = c.primaryContainer,
+                                            selectedLabelColor = c.onPrimaryContainer
+                                        ),
+                                        modifier = Modifier.testTag("studio_inst_fav_filter")
+                                    )
                                     categories.forEach { cat ->
                                         val selected = instrumentCategory == cat
                                         FilterChip(
@@ -684,19 +1169,62 @@ fun StudioWorkspaceScreen(
                                     }
                                 }
                             }
+                            if (filteredInstruments.isEmpty()) {
+                                item {
+                                    StudioEmptyState(
+                                        icon = Icons.Outlined.SearchOff,
+                                        title = "Không tìm thấy nhạc cụ",
+                                        description = "Thử xoá từ khoá hoặc tắt bộ lọc Yêu thích."
+                                    )
+                                }
+                            }
                             items(filteredInstruments, key = { it.name }) { inst ->
+                                val isFav = inst.name in favoriteInstruments
+                                val badgeText = when {
+                                    inst.isSampleBacked -> "Salamander"
+                                    inst.engineLabel.contains("SF2", ignoreCase = true) -> "DSP · SF2 Ready"
+                                    else -> "Built-in DSP"
+                                }
                                 StudioCard {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        IconButton(
+                                            onClick = { toggleFavoriteInstrument(inst.name) },
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        ) {
+                                            Icon(
+                                                if (isFav) Icons.Outlined.Star else Icons.Outlined.StarOutline,
+                                                contentDescription = if (isFav) "Bỏ yêu thích" else "Thêm yêu thích",
+                                                tint = if (isFav) c.secondary else c.textMuted,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(inst.displayName, style = MaterialTheme.typography.titleSmall, color = c.textPrimary)
-                                            Text("${inst.category} · ${inst.engineLabel}", style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(inst.category, style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
+                                                Surface(
+                                                    color = if (inst.isSampleBacked) c.successContainer else c.primaryContainer,
+                                                    shape = RoundedCornerShape(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = badgeText,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = if (inst.isSampleBacked) c.success else c.onPrimaryContainer,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            StudioSecondaryButton(text = "Test", onClick = {
+                                            StudioSecondaryButton(text = "Nghe", onClick = {
                                                 clock.auditionNote(inst, "preview", if (inst.isDrumKit) 36 else 60, 100)
                                             })
                                             StudioPrimaryButton(text = "+ Track", onClick = { addTrackForInstrument(inst) })
@@ -767,6 +1295,14 @@ fun StudioWorkspaceScreen(
                                         onSendScoreToDestination(StudioProjectManager.toScoreDocument(project), "3d")
                                     })
                                 }
+                                StudioPrimaryButton(
+                                    text = "Send to Learn Mode (Học đàn)",
+                                    icon = Icons.Outlined.School,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = {
+                                        onSendScoreToDestination(StudioProjectManager.toScoreDocument(project), "learn")
+                                    }
+                                )
                             }
                             StudioCard {
                                 StudioSectionHeader(label = "Export Files", subtitle = "Lossless real file exports preserving tempo, pitch, duration & tracks")
@@ -810,79 +1346,121 @@ fun StudioWorkspaceScreen(
                 }
             }
 
-            // Shared Bottom Transport Bar (always retained even in Focus Mode!)
+            // Clean Balanced Bottom Transport Bar (retained in Focus Mode)
             HorizontalDivider(thickness = StudioTokens.BorderHairline, color = c.border)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(c.surface)
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 IconButton(onClick = { clock.stop() }, modifier = Modifier.testTag("studio_stop")) {
-                    Icon(Icons.Outlined.Stop, contentDescription = "Stop", tint = c.textPrimary)
+                    Icon(Icons.Outlined.Stop, contentDescription = "Dừng", tint = c.textPrimary)
                 }
                 FilledIconButton(
                     onClick = { if (isPlaying) clock.pause() else clock.play(project) },
                     colors = IconButtonDefaults.filledIconButtonColors(containerColor = c.secondary, contentColor = c.onSecondary),
                     modifier = Modifier.size(48.dp).testTag("studio_play_pause")
                 ) {
-                    Icon(if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, contentDescription = if (isPlaying) "Pause" else "Play")
+                    Icon(if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, contentDescription = if (isPlaying) "Tạm dừng" else "Phát")
                 }
                 IconButton(
-                    onClick = { toggleRecordAudio() },
-                    modifier = Modifier.testTag("studio_record_button")
+                    onClick = {
+                        val next = !isRecMidi
+                        clock.setMidiRecording(next)
+                        if (next && !isPlaying) clock.play(project)
+                        onNotify(
+                            if (next) {
+                                if (connectedMidiCount > 0) "Đang thu MIDI trực tiếp từ bàn phím..."
+                                else "Đã bật thu MIDI — kết nối bàn phím MIDI để ghi nốt thật."
+                            } else "Đã tắt thu MIDI."
+                        )
+                    },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("studio_record_midi_button")
                 ) {
                     Icon(
                         Icons.Outlined.FiberManualRecord,
-                        contentDescription = "Record Audio",
-                        tint = if (isRecAudio) c.error else c.textSecondary
+                        contentDescription = "Thu MIDI từ đàn thật",
+                        tint = if (isRecMidi) c.error else c.textSecondary,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
-                FilterChip(
-                    selected = project.loopEnabled,
-                    onClick = { commitProject(project.copy(loopEnabled = !project.loopEnabled), pushUndo = false) },
-                    label = { Text("Loop", style = MaterialTheme.typography.labelSmall) },
-                    shape = StudioTokens.ControlShape
-                )
-                FilterChip(
-                    selected = metronomeOn,
-                    onClick = { clock.setMetronome(!metronomeOn) },
-                    label = { Text("Click", style = MaterialTheme.typography.labelSmall) },
-                    shape = StudioTokens.ControlShape
-                )
+                IconButton(
+                    onClick = { toggleRecordAudio() },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("studio_record_button")
+                ) {
+                    Icon(
+                        Icons.Outlined.Mic,
+                        contentDescription = "Thu Mic",
+                        tint = if (isRecAudio) c.error else c.textSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
                 val bar = (currentBeat / project.timeSigNumerator).toInt() + 1
                 val beat = (currentBeat % project.timeSigNumerator).toInt() + 1
-                Surface(color = c.bg, shape = StudioTokens.ControlShape, border = BorderStroke(0.6.dp, c.border)) {
+                Surface(color = c.bg, shape = RoundedCornerShape(8.dp), border = BorderStroke(0.6.dp, c.border)) {
                     Text(
-                        text = "Bar $bar.$beat",
-                        style = MaterialTheme.typography.labelMedium,
+                        text = "$bar.$beat",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
                         color = c.secondary,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
                     )
                 }
-                TextButton(onClick = { commitProject(project.copy(bpm = (project.bpm - 4).coerceAtLeast(30))) }) { Text("−", color = c.textPrimary) }
-                Text("${project.bpm} BPM", style = MaterialTheme.typography.labelSmall, color = c.textPrimary)
-                TextButton(onClick = { commitProject(project.copy(bpm = (project.bpm + 4).coerceAtMost(240))) }) { Text("+", color = c.textPrimary) }
-                // Compact live master peak meter
+                Surface(color = c.bg, shape = RoundedCornerShape(8.dp), border = BorderStroke(0.6.dp, c.border)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { commitProject(project.copy(bpm = (project.bpm - 4).coerceAtLeast(30))) }
+                        ) { Text("−", color = c.textPrimary, fontWeight = FontWeight.Bold) }
+                        Text("${project.bpm}", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = c.textPrimary)
+                        IconButton(
+                            onClick = { commitProject(project.copy(bpm = (project.bpm + 4).coerceAtMost(240))) }
+                        ) { Text("+", color = c.textPrimary, fontWeight = FontWeight.Bold) }
+                    }
+                }
+                IconButton(
+                    onClick = { commitProject(project.copy(loopEnabled = !project.loopEnabled), pushUndo = false) }
+                ) {
+                    Icon(
+                        Icons.Outlined.Loop,
+                        contentDescription = "Lặp đoạn",
+                        tint = if (project.loopEnabled) c.secondary else c.textMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(
+                    onClick = { clock.setMetronome(!metronomeOn) }
+                ) {
+                    Icon(
+                        Icons.Outlined.Timer,
+                        contentDescription = "Nhịp Click",
+                        tint = if (metronomeOn) c.secondary else c.textMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                // Compact live master peak bar
                 Surface(
                     color = c.bg,
-                    shape = StudioTokens.ControlShape,
+                    shape = RoundedCornerShape(8.dp),
                     border = BorderStroke(0.6.dp, c.border)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Text("OUT", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
                         Box(
                             modifier = Modifier
-                                .width(54.dp)
-                                .height(8.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                                .width(42.dp)
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
                                 .background(c.border)
                         ) {
                             val clamped = masterPeak.coerceIn(0f, 1f)
@@ -890,23 +1468,9 @@ fun StudioWorkspaceScreen(
                                 modifier = Modifier
                                     .fillMaxWidth(clamped)
                                     .fillMaxHeight()
-                                    .background(if (clamped > 0.85f) c.error else c.secondary)
+                                    .background(if (clamped > 0.85f) c.error else c.success)
                             )
                         }
-                    }
-                }
-                if (isWideDesktop) {
-                    Surface(
-                        color = c.secondaryContainer.copy(alpha = 0.35f),
-                        shape = StudioTokens.ControlShape
-                    ) {
-                        Text(
-                            text = "Space: Play · R: Rec · A–K: Keys",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = c.secondary,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                        )
                     }
                 }
             }
@@ -919,6 +1483,41 @@ fun StudioWorkspaceScreen(
                 modifier = Modifier.align(Alignment.TopEnd).padding(12.dp)
             )
         }
+    }
+
+    if (showRenameDialog) {
+        AlertDialog(
+            onDismissRequest = { showRenameDialog = false },
+            containerColor = c.surface,
+            title = { Text("Đổi tên dự án", color = c.textPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = renameDraft,
+                    onValueChange = { renameDraft = it },
+                    singleLine = true,
+                    label = { Text("Tên dự án") },
+                    modifier = Modifier.fillMaxWidth().testTag("studio_rename_input")
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val cleaned = renameDraft.trim().ifBlank { "Untitled Session" }.take(80)
+                        commitProject(project.copy(title = cleaned))
+                        showRenameDialog = false
+                        onNotify("Đã đổi tên dự án: $cleaned")
+                    },
+                    modifier = Modifier.testTag("studio_rename_confirm")
+                ) {
+                    Text("Lưu", color = c.primary, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameDialog = false }) {
+                    Text("Huỷ", color = c.textMuted)
+                }
+            }
+        )
     }
 }
 

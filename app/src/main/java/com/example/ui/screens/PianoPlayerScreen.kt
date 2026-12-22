@@ -90,6 +90,7 @@ fun PianoPlayerScreen(
     onBack: () -> Unit = {},
     onConvertActiveReference: () -> Unit = {},
     onNavigateToScore: () -> Unit,
+    onOpenGuide: () -> Unit = {},
     focusMode: Boolean = false,
     onToggleFocusMode: (Boolean) -> Unit = {}
 ) {
@@ -313,6 +314,20 @@ fun PianoPlayerScreen(
                                     color = c.textPrimary
                                 )
                             }
+                        }
+
+                        IconButton(
+                            onClick = onOpenGuide,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("player_guide_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.HelpOutline,
+                                contentDescription = "Hướng dẫn Waterfall",
+                                tint = c.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
 
                         IconButton(

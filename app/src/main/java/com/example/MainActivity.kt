@@ -1,9 +1,12 @@
 package com.example
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -60,14 +63,25 @@ import com.example.account.SubscriptionTier
 import com.example.audio.PlaybackState
 import com.example.audio.SampleLoadState
 import com.example.data.repository.LoadedScoreContent
+import com.example.music.audio.LiveMicTranscriber
 import com.example.studio.StudioWorkspaceScreen
 import com.example.ui.components.CompactPedalStatusStrip
 import com.example.ui.components.FocusModeRestorePill
 import com.example.ui.components.GuiAndHandAppearanceSection
+import com.example.ui.components.MidiConnectionSheet
 import com.example.ui.components.StageBackdropLayer
 import com.example.ui.components.StageBackgroundPreset
 import com.example.ui.screens.*
 import com.example.ui.theme.*
+import com.example.ui.tutorials.FirstTimeWalkthroughDialog
+import com.example.ui.tutorials.TutorialArticle
+import com.example.ui.tutorials.TutorialCatalog
+import com.example.ui.tutorials.TutorialCategory
+import com.example.ui.tutorials.TutorialDetailSheet
+import com.example.ui.tutorials.TutorialLibraryScreen
+import com.example.ui.tutorials.TutorialModuleContext
+import com.example.ui.tutorials.TutorialProgressStore
+import kotlinx.coroutines.launch
 import com.example.ui.viewmodel.OWNER_DASHBOARD_ROUTE
 import com.example.ui.viewmodel.PianoStudioViewModel
 import com.example.ui.viewmodel.StudioDestination
@@ -147,12 +161,15 @@ fun PianoStudioAppShell(
     val currentRoute = backStackEntry?.destination?.route ?: StudioDestination.LIBRARY.route
 
     val filteredScores by viewModel.filteredScores.collectAsStateWithLifecycle()
+    val allScores by viewModel.allScores.collectAsStateWithLifecycle()
     val filterState by viewModel.filterState.collectAsStateWithLifecycle()
     val activeContent by viewModel.activeContent.collectAsStateWithLifecycle()
     val isLoadingScore by viewModel.isLoadingScore.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val sampleLoadState by viewModel.sampleLoadState.collectAsStateWithLifecycle()
     val connectedMidiDevices by viewModel.connectedMidiDevices.collectAsStateWithLifecycle()
+    val availableMidiDevices by viewModel.availableMidiDevices.collectAsStateWithLifecycle()
+    val lastMidiEventSummary by viewModel.lastMidiEventSummary.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val audioImportInfo by viewModel.audioImportInfo.collectAsStateWithLifecycle()
     val transcriptionState by viewModel.transcriptionState.collectAsStateWithLifecycle()
@@ -186,6 +203,59 @@ fun PianoStudioAppShell(
     var showGlobalLoopDialog by remember { mutableStateOf(false) }
     var showGlobalAppearanceSheet by remember { mutableStateOf(false) }
     var showAccountSheet by remember { mutableStateOf(false) }
+    var showMidiSheet by remember { mutableStateOf(false) }
+    var showUserGuideSheet by remember { mutableStateOf(false) }
+    var showWelcomeBanner by remember { mutableStateOf(!viewModel.hasSeenUserGuide()) }
+    val liveMicTranscriber = remember { LiveMicTranscriber() }
+    val liveMicSnapshot by liveMicTranscriber.snapshot.collectAsStateWithLifecycle()
+    DisposableEffect(liveMicTranscriber) {
+        onDispose { liveMicTranscriber.stop() }
+    }
+    val liveMicPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            liveMicTranscriber.start().onFailure { err ->
+                viewModel.postStatusMessage(err.message ?: "Không thể khởi động microphone.")
+            }
+        } else {
+            viewModel.postStatusMessage("Cần quyền Microphone để thu và nhận diện nốt trực tiếp.")
+        }
+    }
+    val tutorialStore = remember(context) { TutorialProgressStore(context.applicationContext) }
+    val tutorialProgress by tutorialStore.state.collectAsStateWithLifecycle()
+    var activeTutorialArticle by remember { mutableStateOf<TutorialArticle?>(null) }
+    var showTutorialLibrary by remember { mutableStateOf(false) }
+    var tutorialLibraryCategory by remember { mutableStateOf<TutorialCategory?>(null) }
+    var tutorialLibraryShowFaq by remember { mutableStateOf(false) }
+    var activeWalkthroughContext by remember { mutableStateOf<TutorialModuleContext?>(null) }
+    val appScope = rememberCoroutineScope()
+
+    fun openTutorialArticle(article: TutorialArticle) {
+        tutorialStore.markViewed(article.id)
+        activeTutorialArticle = article
+    }
+
+    fun openTutorialContext(ctx: TutorialModuleContext) {
+        viewModel.markUserGuideSeen()
+        showWelcomeBanner = false
+        val article = TutorialCatalog.findByContext(ctx)
+        if (article != null) {
+            openTutorialArticle(article)
+        } else {
+            tutorialLibraryCategory = null
+            tutorialLibraryShowFaq = false
+            showTutorialLibrary = true
+        }
+    }
+
+    fun openTutorialLibrary(category: TutorialCategory? = null, showFaq: Boolean = false) {
+        viewModel.markUserGuideSeen()
+        showWelcomeBanner = false
+        tutorialLibraryCategory = category
+        tutorialLibraryShowFaq = showFaq
+        showTutorialLibrary = true
+    }
 
     LaunchedEffect(Unit) {
         viewModel.attemptSilentSignInIfNeeded(context)
@@ -224,6 +294,7 @@ fun PianoStudioAppShell(
         if (dest != StudioDestination.HANDS) handsFocusMode = false
         if (dest != StudioDestination.PERFORMANCE_3D) perf3dFocusMode = false
         if (dest != StudioDestination.DAW_STUDIO) dawFocusMode = false
+        showTutorialLibrary = false
         navController.navigate(dest.route) {
             popUpTo(navController.graph.findStartDestination().id) {
                 saveState = true
@@ -375,7 +446,10 @@ fun PianoStudioAppShell(
                     }
                 }
                 if (keyEvent.key == Key.ShiftLeft || keyEvent.key == Key.ShiftRight) {
-                    if (currentRoute == StudioDestination.PLAYER.route || currentRoute == StudioDestination.HANDS.route) {
+                    if (currentRoute == StudioDestination.PLAYER.route ||
+                        currentRoute == StudioDestination.HANDS.route ||
+                        currentRoute == StudioDestination.LEARN.route
+                    ) {
                         when (keyEvent.type) {
                             KeyEventType.KeyDown -> if (keyEvent.nativeKeyEvent.repeatCount == 0) {
                                 viewModel.playbackEngine.setSustainPedal(true)
@@ -387,7 +461,8 @@ fun PianoStudioAppShell(
                 }
                 val mappedMidi = COMPUTER_PIANO_KEYMAP[keyEvent.key] ?: return@onPreviewKeyEvent false
                 val allowPianoKeys = currentRoute == StudioDestination.PLAYER.route ||
-                    currentRoute == StudioDestination.HANDS.route
+                    currentRoute == StudioDestination.HANDS.route ||
+                    currentRoute == StudioDestination.LEARN.route
                 if (!allowPianoKeys && keyEvent.type == KeyEventType.KeyDown) {
                     return@onPreviewKeyEvent false
                 }
@@ -423,6 +498,7 @@ fun PianoStudioAppShell(
         val useNavigationRail = isWideScreen || isCompactHeight
         val isStageRoute = currentRoute == StudioDestination.PLAYER.route ||
             currentRoute == StudioDestination.HANDS.route ||
+            currentRoute == StudioDestination.LEARN.route ||
             currentRoute == StudioDestination.PERFORMANCE_3D.route ||
             currentRoute == StudioDestination.DAW_STUDIO.route ||
             currentRoute == OWNER_DASHBOARD_ROUTE
@@ -571,6 +647,7 @@ fun PianoStudioAppShell(
                             val tabLabel = when (dest) {
                                 StudioDestination.LIBRARY -> "Home"
                                 StudioDestination.STUDIO -> "Score"
+                                StudioDestination.LEARN -> "Learn"
                                 StudioDestination.PLAYER -> "Play"
                                 StudioDestination.HANDS -> "Hands"
                                 StudioDestination.PERFORMANCE_3D -> "3D"
@@ -678,6 +755,17 @@ fun PianoStudioAppShell(
                                 onNavigateToAiLab = {
                                     navigateTo(StudioDestination.AI_LAB)
                                 },
+                                onNavigateToLearn = {
+                                    navigateTo(StudioDestination.LEARN)
+                                },
+                                onOpenGuide = {
+                                    openTutorialContext(TutorialModuleContext.HOME_LIBRARY)
+                                },
+                                showWelcomeBanner = showWelcomeBanner,
+                                onDismissWelcomeBanner = {
+                                    viewModel.markUserGuideSeen()
+                                    showWelcomeBanner = false
+                                },
                                 onOpenAppearanceSettings = { showGlobalAppearanceSheet = true },
                                 authSession = authSession,
                                 activeTier = activeTier,
@@ -688,7 +776,36 @@ fun PianoStudioAppShell(
                                         navigateTo(StudioDestination.STUDIO)
                                     }
                                 },
-                                hasStageBackdrop = hasStageBackdrop
+                                hasStageBackdrop = hasStageBackdrop,
+                                tutorialProgress = tutorialProgress,
+                                onOpenTutorial = ::openTutorialArticle,
+                                onViewAllTutorials = { cat -> openTutorialLibrary(cat, showFaq = false) },
+                                onOpenTutorialFaq = { openTutorialLibrary(null, showFaq = true) }
+                            )
+                        }
+
+                        composable(StudioDestination.LEARN.route) {
+                            LearnPianoScreen(
+                                score = (activeContent as? LoadedScoreContent.Notation)?.score,
+                                allScores = allScores,
+                                activeScoreId = activeScoreId,
+                                playbackState = playbackState,
+                                manualMidiKeys = playbackState.manualMidiKeys,
+                                guiMode = guiMode,
+                                onSelectScore = { scoreId -> viewModel.openScore(scoreId) },
+                                onKeyDown = { midi -> viewModel.playbackEngine.triggerManualKeyDown(midi, 94) },
+                                onKeyUp = { midi -> viewModel.playbackEngine.triggerManualKeyUp(midi) },
+                                onAuditionMidis = { midis ->
+                                    appScope.launch {
+                                        midis.forEach { m -> viewModel.playbackEngine.triggerManualKeyDown(m, 92) }
+                                        kotlinx.coroutines.delay(550)
+                                        midis.forEach { m -> viewModel.playbackEngine.triggerManualKeyUp(m) }
+                                    }
+                                },
+                                onOpenGuide = {
+                                    openTutorialContext(TutorialModuleContext.LEARN_PIANO)
+                                },
+                                onBack = ::navigateBack
                             )
                         }
 
@@ -728,6 +845,9 @@ fun PianoStudioAppShell(
                                     customBgPicker.launch(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                     )
+                                },
+                                onOpenGuide = {
+                                    openTutorialContext(TutorialModuleContext.SCORE_STUDIO)
                                 }
                             )
                         }
@@ -755,7 +875,10 @@ fun PianoStudioAppShell(
                                 onConvertActiveReference = viewModel::convertActiveReferenceToNotation,
                                 onNavigateToScore = { navigateTo(StudioDestination.STUDIO) },
                                 focusMode = playerFocusMode,
-                                onToggleFocusMode = { playerFocusMode = it }
+                                onToggleFocusMode = { playerFocusMode = it },
+                                onOpenGuide = {
+                                    openTutorialContext(TutorialModuleContext.WATERFALL_PLAYER)
+                                }
                             )
                         }
 
@@ -779,7 +902,10 @@ fun PianoStudioAppShell(
                                 onBack = ::navigateBack,
                                 onConvertActiveReference = viewModel::convertActiveReferenceToNotation,
                                 focusMode = handsFocusMode,
-                                onToggleFocusMode = { handsFocusMode = it }
+                                onToggleFocusMode = { handsFocusMode = it },
+                                onOpenGuide = {
+                                    openTutorialContext(TutorialModuleContext.VIRTUAL_HANDS)
+                                }
                             )
                         }
 
@@ -796,7 +922,10 @@ fun PianoStudioAppShell(
                                         arrayOf("audio/midi", "audio/x-midi", "application/x-midi", "*/*")
                                     )
                                 },
-                                onBack = ::navigateBack
+                                onBack = ::navigateBack,
+                                onOpenGuide = {
+                                    openTutorialContext(TutorialModuleContext.STAGE_3D)
+                                }
                             )
                         }
 
@@ -810,6 +939,7 @@ fun PianoStudioAppShell(
                                     val dest = when (target) {
                                         "score" -> StudioDestination.STUDIO
                                         "play" -> StudioDestination.PLAYER
+                                        "learn" -> StudioDestination.LEARN
                                         "hands" -> StudioDestination.HANDS
                                         "3d" -> StudioDestination.PERFORMANCE_3D
                                         else -> StudioDestination.STUDIO
@@ -823,13 +953,19 @@ fun PianoStudioAppShell(
                                         arrayOf("audio/midi", "audio/x-midi", "application/x-midi", "*/*")
                                     )
                                 },
-                                onNotify = { msg ->
-                                    // Lightweight snackbar message
-                                    viewModel.clearStatusMessage()
-                                    snackbarHostState.currentSnackbarData?.dismiss()
-                                    // Reuse viewModel status channel isn't exposed as setter; show via toast/log fallback
-                                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
-                                }
+                                onOpenGuide = {
+                                    openTutorialContext(TutorialModuleContext.STUDIO_ARRANGE)
+                                },
+                                onOpenContextGuide = { ctx ->
+                                    openTutorialContext(ctx)
+                                },
+                                midiInputController = viewModel.midiInputController,
+                                connectedMidiCount = connectedMidiDevices.size,
+                                onOpenMidiSheet = {
+                                    viewModel.refreshMidiDevices()
+                                    showMidiSheet = true
+                                },
+                                onNotify = viewModel::postStatusMessage
                             )
                         }
 
@@ -912,7 +1048,42 @@ fun PianoStudioAppShell(
                                 onImportAudioClick = {
                                     audioFileImporter.launch(arrayOf("audio/*", "video/*"))
                                 },
-                                onToggleAudioPreview = viewModel::toggleAudioPreview
+                                onToggleAudioPreview = viewModel::toggleAudioPreview,
+                                onOpenGuide = {
+                                    openTutorialContext(TutorialModuleContext.AI_LAB)
+                                },
+                                liveMicSnapshot = liveMicSnapshot,
+                                connectedMidiCount = connectedMidiDevices.size,
+                                onStartLiveMic = {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.RECORD_AUDIO
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) {
+                                        liveMicTranscriber.start().onFailure { err ->
+                                            viewModel.postStatusMessage(err.message ?: "Không thể mở Microphone.")
+                                        }
+                                    } else {
+                                        liveMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                },
+                                onPauseLiveMic = { liveMicTranscriber.pause() },
+                                onResumeLiveMic = { liveMicTranscriber.resume() },
+                                onStopLiveMic = {
+                                    val captured = liveMicTranscriber.stop()
+                                    viewModel.postStatusMessage("Đã dừng Live Mic — thu được ${captured.size} nốt.")
+                                },
+                                onClearLiveMic = { liveMicTranscriber.clear() },
+                                onConvertLiveMicToScore = {
+                                    val doc = liveMicTranscriber.buildScoreDocument()
+                                    viewModel.openStudioScoreDocument(doc) {
+                                        navigateTo(StudioDestination.STUDIO)
+                                    }
+                                },
+                                onOpenMidiSheet = {
+                                    viewModel.refreshMidiDevices()
+                                    showMidiSheet = true
+                                }
                             )
                         }
                     }
@@ -935,6 +1106,19 @@ fun PianoStudioAppShell(
         )
     }
 
+    if (showMidiSheet) {
+        MidiConnectionSheet(
+            isMidiSupported = viewModel.isMidiSupported,
+            devices = availableMidiDevices,
+            lastEventSummary = lastMidiEventSummary,
+            onRefresh = viewModel::refreshMidiDevices,
+            onConnect = viewModel::connectMidiDevice,
+            onDisconnect = viewModel::disconnectMidiDevice,
+            onReconnectAll = viewModel::reconnectAllMidiDevices,
+            onDismiss = { showMidiSheet = false }
+        )
+    }
+
     if (showGlobalAppearanceSheet) {
         ModalBottomSheet(
             onDismissRequest = { showGlobalAppearanceSheet = false },
@@ -951,12 +1135,35 @@ fun PianoStudioAppShell(
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Text(
-                    text = "Appearance, Stage & 3D Hands",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = c.textPrimary
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Appearance, Stage & 3D Hands",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = c.textPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = {
+                            showGlobalAppearanceSheet = false
+                            openTutorialContext(TutorialModuleContext.APPEARANCE_SETTINGS)
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("appearance_guide_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.HelpOutline,
+                            contentDescription = "Hướng dẫn giao diện & sân khấu",
+                            tint = c.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
                 GuiAndHandAppearanceSection(
                     guiMode = guiMode,
                     onGuiModeChange = viewModel::setGuiMode,
@@ -993,7 +1200,11 @@ fun PianoStudioAppShell(
                     launchSingleTop = true
                 }
             },
-            onDismiss = { showAccountSheet = false }
+            onDismiss = { showAccountSheet = false },
+            onOpenGuide = {
+                showAccountSheet = false
+                openTutorialContext(TutorialModuleContext.ACCOUNT_PLANS)
+            }
         )
     }
 
@@ -1019,10 +1230,66 @@ fun PianoStudioAppShell(
                     color = c.textPrimary,
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                 )
+                Surface(
+                    color = if (connectedMidiDevices.isNotEmpty()) c.successContainer else c.surfaceElevated,
+                    border = BorderStroke(
+                        0.8.dp,
+                        if (connectedMidiDevices.isNotEmpty()) c.success.copy(alpha = 0.5f) else c.border.copy(alpha = 0.7f)
+                    ),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            showMoreNavSheet = false
+                            viewModel.refreshMidiDevices()
+                            showMidiSheet = true
+                        }
+                        .testTag("more_nav_midi")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Cable,
+                            contentDescription = "Kết nối MIDI",
+                            tint = if (connectedMidiDevices.isNotEmpty()) c.success else c.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Kết nối MIDI Toàn cục",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = c.textPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (connectedMidiDevices.isNotEmpty()) {
+                                    "${connectedMidiDevices.size} thiết bị đang kết nối"
+                                } else {
+                                    "USB & Bluetooth MIDI dùng chung cho Learn, Waterfall & Studio"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = c.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = c.textMuted)
+                    }
+                }
                 listOf(
+                    Triple(StudioDestination.LEARN, "Học đàn (Learn Mode)", "Sheet lớn + phím Waterfall không tay, Bấm nốt & Nhạc lý"),
                     Triple(StudioDestination.HANDS, "Waterfall Hands", "Practice with animated LH/RH fingers"),
                     Triple(StudioDestination.PERFORMANCE_3D, "3D Performance Studio", "Grand & Upright pianist stage"),
-                    Triple(StudioDestination.AI_LAB, "AI Music Lab", "PDF / MIDI transcription & OMR")
+                    Triple(StudioDestination.AI_LAB, "AI Music Lab", "PDF / MIDI / Audio / Video & Live Mic → Sheet")
                 ).forEach { (dest, title, subtitle) ->
                     val selected = currentRoute == dest.route
                     Surface(
@@ -1116,9 +1383,125 @@ fun PianoStudioAppShell(
                         Spacer(Modifier.width(6.dp))
                         Text("Theme", maxLines = 1, softWrap = false)
                     }
+                    OutlinedButton(
+                        onClick = {
+                            showMoreNavSheet = false
+                            openTutorialLibrary(category = null, showFaq = false)
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("more_open_guide")
+                    ) {
+                        Icon(Icons.Outlined.HelpOutline, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Guide", maxLines = 1, softWrap = false)
+                    }
                 }
             }
         }
+    }
+
+    if (showUserGuideSheet) {
+        com.example.ui.components.UserGuideSheet(
+            onDismiss = { showUserGuideSheet = false },
+            onJumpToLearn = { navigateTo(StudioDestination.LEARN) },
+            onJumpToStudio = { navigateTo(StudioDestination.DAW_STUDIO) },
+            onJumpToPlay = { navigateTo(StudioDestination.PLAYER) },
+            onJumpToStage3D = { navigateTo(StudioDestination.PERFORMANCE_3D) }
+        )
+    }
+
+    LaunchedEffect(currentRoute, tutorialProgress.disableAutoWalkthroughs, showTutorialLibrary) {
+        if (showTutorialLibrary || activeTutorialArticle != null) return@LaunchedEffect
+        val ctx = when (currentRoute) {
+            StudioDestination.STUDIO.route -> TutorialModuleContext.SCORE_STUDIO
+            StudioDestination.LEARN.route -> TutorialModuleContext.LEARN_PIANO
+            StudioDestination.PLAYER.route -> TutorialModuleContext.WATERFALL_PLAYER
+            StudioDestination.HANDS.route -> TutorialModuleContext.VIRTUAL_HANDS
+            StudioDestination.PERFORMANCE_3D.route -> TutorialModuleContext.STAGE_3D
+            StudioDestination.DAW_STUDIO.route -> TutorialModuleContext.STUDIO_ARRANGE
+            StudioDestination.AI_LAB.route -> TutorialModuleContext.AI_LAB
+            else -> null
+        } ?: return@LaunchedEffect
+        if (tutorialStore.shouldShowWalkthrough(ctx)) {
+            activeWalkthroughContext = ctx
+        }
+    }
+
+    if (showTutorialLibrary) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .safeDrawingPadding()
+        ) {
+            TutorialLibraryScreen(
+                initialCategory = tutorialLibraryCategory,
+                initialShowFaq = tutorialLibraryShowFaq,
+                progress = tutorialProgress,
+                onOpenTutorial = ::openTutorialArticle,
+                onToggleAutoWalkthroughs = { enabled ->
+                    tutorialStore.setDisableAutoWalkthroughs(!enabled)
+                },
+                onResetWalkthroughs = {
+                    tutorialStore.resetAllWalkthroughs()
+                    viewModel.postStatusMessage("Đã đặt lại gợi ý lần đầu cho mọi tính năng.")
+                },
+                onBack = { showTutorialLibrary = false },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+
+    val currentTutorial = activeTutorialArticle
+    if (currentTutorial != null) {
+        TutorialDetailSheet(
+            article = currentTutorial,
+            isCompleted = currentTutorial.id in tutorialProgress.completedIds,
+            onToggleCompleted = { tutorialStore.toggleCompleted(currentTutorial.id) },
+            onOpenRelated = { related -> openTutorialArticle(related) },
+            onJumpToFeature = { navKey ->
+                activeTutorialArticle = null
+                showTutorialLibrary = false
+                when (navKey) {
+                    "home" -> navigateTo(StudioDestination.LIBRARY)
+                    "score" -> navigateTo(StudioDestination.STUDIO)
+                    "studio" -> navigateTo(StudioDestination.DAW_STUDIO)
+                    "learn" -> navigateTo(StudioDestination.LEARN)
+                    "play" -> navigateTo(StudioDestination.PLAYER)
+                    "hands" -> navigateTo(StudioDestination.HANDS)
+                    "3d" -> navigateTo(StudioDestination.PERFORMANCE_3D)
+                    "ai" -> navigateTo(StudioDestination.AI_LAB)
+                    "account" -> showAccountSheet = true
+                    "appearance" -> showGlobalAppearanceSheet = true
+                }
+            },
+            onDismiss = { activeTutorialArticle = null }
+        )
+    }
+
+    val walkthroughCtx = activeWalkthroughContext
+    if (walkthroughCtx != null) {
+        FirstTimeWalkthroughDialog(
+            context = walkthroughCtx,
+            onOpenFullGuide = {
+                tutorialStore.markWalkthroughSeen(walkthroughCtx)
+                activeWalkthroughContext = null
+                openTutorialContext(walkthroughCtx)
+            },
+            onSkip = {
+                tutorialStore.markWalkthroughSeen(walkthroughCtx)
+                activeWalkthroughContext = null
+            },
+            onDisableForever = {
+                tutorialStore.markWalkthroughSeen(walkthroughCtx)
+                tutorialStore.setDisableAutoWalkthroughs(true)
+                activeWalkthroughContext = null
+                viewModel.postStatusMessage("Đã tắt gợi ý tự động. Bấm (?) bất kỳ lúc nào để xem hướng dẫn.")
+            }
+        )
     }
 }
 
@@ -1348,6 +1731,7 @@ private fun MuseScoreTopWorkspaceBar(
 private fun iconForDestination(dest: StudioDestination, selected: Boolean) = when (dest) {
     StudioDestination.LIBRARY -> if (selected) Icons.Filled.Home else Icons.Outlined.Home
     StudioDestination.STUDIO -> if (selected) Icons.Filled.MusicNote else Icons.Outlined.MusicNote
+    StudioDestination.LEARN -> if (selected) Icons.Filled.School else Icons.Outlined.School
     StudioDestination.PLAYER -> if (selected) Icons.Filled.Piano else Icons.Outlined.Piano
     StudioDestination.HANDS -> if (selected) Icons.Filled.PanTool else Icons.Outlined.PanTool
     StudioDestination.PERFORMANCE_3D -> if (selected) Icons.Filled.ViewInAr else Icons.Outlined.ViewInAr

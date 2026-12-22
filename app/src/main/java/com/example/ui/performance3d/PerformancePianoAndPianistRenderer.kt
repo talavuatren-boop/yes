@@ -365,147 +365,57 @@ internal object PerformancePianoAndPianistRenderer {
         ctx: StageDrawContext,
         b: BodyKinematicsState,
         ch: PianistCharacterPreset,
-        headMesh: GpuMesh,
-        torsoMesh: GpuMesh,
-        upperLimbMesh: GpuMesh,
-        lowerLimbMesh: GpuMesh,
-        shoeMesh: GpuMesh
+        meshes: PianistDetailMeshes,
+        sphereMesh: GpuMesh,
+        boxMesh: GpuMesh
     ) {
-        val skin = ch.skinRgb; val hair = ch.hairRgb; val coat = ch.coatRgb; val pants = ch.trousersRgb
+        val coat = ch.coatRgb
+        val pants = ch.trousersRgb
         val isGown = ch == PianistCharacterPreset.CONCERT_TAILCOAT || ch == PianistCharacterPreset.MIDNIGHT_VELVET
-        val sx = ch.shoulderScale
+        val coatSpec = if (isGown) 0.28f else 0.16f
+        val coatShine = if (isGown) 30f else 16f
 
-        // 1. Anatomically sculpted tailored torso (fuller chest, natural upper back, broad trapezius/shoulders)
-        val torsoMid = Vec3(
-            (b.pelvis.x + b.neckBase.x) * 0.5f,
-            (b.pelvis.y + b.neckBase.y) * 0.5f + 0.05f,
-            (b.pelvis.z + b.neckBase.z) * 0.5f
-        )
-        val torsoH = (b.neckBase.y - b.pelvis.y).coerceAtLeast(0.88f) + 0.22f
-        val leanDegX = (b.pelvis.z - b.neckBase.z) * 34f
-        val leanDegZ = -(b.neckBase.x - b.pelvis.x) * 28f
-        ctx.drawModelMesh(
-            torsoMesh,
-            tx = torsoMid.x, ty = torsoMid.y, tz = torsoMid.z,
-            sx = 0.56f * sx, sy = torsoH, sz = 0.54f,
-            r = coat[0], g = coat[1], b = coat[2],
-            spec = if (isGown) 0.24f else 0.14f, shine = if (isGown) 24f else 14f,
-            rotX = -leanDegX, rotZ = leanDegZ,
-            texId = ctx.textures.fabricTex, texScaleU = 2f, texScaleV = 2f
-        )
-        // Smooth shoulder-slope trapezius bridge so neck & jacket shoulders look seamlessly human
-        ctx.drawSphere(
-            b.neckBase + Vec3(0f, -0.10f, 0.02f),
-            0.49f * sx, 0.16f, 0.24f,
-            coat[0], coat[1], coat[2],
-            0.14f, 14f,
-            texId = ctx.textures.fabricTex, texScale = 2f
-        )
-        // Pelvis / seated hips + natural coat tail resting smoothly onto bench cushion
-        ctx.drawSphere(
-            b.pelvis + Vec3(0f, -0.02f, 0.05f),
-            0.44f * sx, 0.22f, 0.36f,
-            if (isGown) coat[0] else pants[0],
-            if (isGown) coat[1] else pants[1],
-            if (isGown) coat[2] else pants[2],
-            0.14f, 14f
-        )
+        // 1. Genuine 3D layered torso outfit (collar, curved beveled lapels, shirt bib, bow tie / slim tie / pearl necklace, seated gown skirt)
+        PerformancePianistHairAndOutfit.drawLayeredTorsoAndOutfit(ctx, b, ch, meshes, sphereMesh, boxMesh)
 
-        // Tailored collar, white shirt V-front & bow-tie (or elegant evening gown neckline)
-        if (!isGown) {
-            ctx.drawBox(b.neckBase.x, b.neckBase.y - 0.18f, b.neckBase.z - 0.21f, 0.24f, 0.34f, 0.07f, 0.94f, 0.92f, 0.88f, 0.10f, 10f, rotX = -leanDegX)
-            ctx.drawSphere(b.neckBase + Vec3(0f, -0.02f, 0.01f), 0.145f, 0.095f, 0.145f, 0.94f, 0.92f, 0.88f, 0.10f, 10f)
-            // Classic satin jacket collar wrapping cleanly around back of neck
-            ctx.drawSphere(b.neckBase + Vec3(0f, -0.04f, 0.055f), 0.162f, 0.092f, 0.142f, coat[0] * 1.12f, coat[1] * 1.12f, coat[2] * 1.12f, 0.22f, 20f)
-            ctx.drawBox(b.neckBase.x, b.neckBase.y - 0.06f, b.neckBase.z - 0.175f, 0.14f, 0.045f, 0.036f, 0.04f, 0.04f, 0.05f, 0.60f, 48f)
-            for (side in listOf(-1f, 1f)) {
-                ctx.drawBox(b.neckBase.x + side * 0.12f, b.neckBase.y - 0.24f, b.neckBase.z - 0.23f, 0.10f, 0.40f, 0.045f, coat[0] * 1.15f, coat[1] * 1.15f, coat[2] * 1.15f, 0.32f, 30f, rotZ = side * -18f, rotX = -leanDegX)
-            }
-            ctx.drawSphere(Vec3(torsoMid.x, torsoMid.y - 0.08f, torsoMid.z - 0.29f), 0.022f, 0.022f, 0.014f, 0.88f, 0.72f, 0.36f, 0.94f, 92f)
-            ctx.drawBox(torsoMid.x + 0.20f, torsoMid.y + 0.18f, torsoMid.z - 0.28f, 0.080f, 0.028f, 0.016f, 0.92f, 0.90f, 0.88f, 0.12f, 12f)
-        } else {
-            ctx.drawSphere(b.neckBase + Vec3(0f, -0.09f, -0.17f), 0.019f, 0.019f, 0.019f, 0.95f, 0.92f, 0.86f, 0.92f, 96f)
-            for (dx in listOf(-0.075f, -0.038f, 0.038f, 0.075f)) {
-                ctx.drawSphere(b.neckBase + Vec3(dx, -0.075f, -0.155f + kotlin.math.abs(dx) * 0.24f), 0.015f, 0.015f, 0.015f, 0.95f, 0.92f, 0.86f, 0.92f, 96f)
-            }
-            ctx.drawSphere(b.neckBase + Vec3(0f, -0.09f, -0.13f), 0.27f * sx, 0.13f, 0.15f, skin[0], skin[1], skin[2], 0.20f, 14f)
-        }
+        // 2. Rigid hierarchical sculpted head + eyes/brows/lips/ears + multi-strand 3D layered hair
+        PerformancePianistHairAndOutfit.drawHeadAndSculptedHair(ctx, b, ch, meshes, sphereMesh, boxMesh)
 
-        // 2. Natural thicker sculpted neck & anatomically proportioned head + soft realistic hair
-        ctx.drawLimb(b.neckBase + Vec3(0f, -0.08f, 0.01f), b.headCenter + Vec3(0f, -0.10f, 0.02f), 0.118f, skin[0], skin[1], skin[2], 0.16f, 12f, tapered = true)
-        val yawDeg = (b.headYawRad * 180f / PI.toFloat()).coerceIn(-28f, 28f)
-        val pitchDeg = (b.headPitchRad * 180f / PI.toFloat()).coerceIn(-8f, 26f)
-
-        ctx.drawModelMesh(
-            headMesh,
-            tx = b.headCenter.x, ty = b.headCenter.y, tz = b.headCenter.z,
-            sx = 0.238f, sy = 0.258f, sz = 0.248f,
-            r = skin[0], g = skin[1], b = skin[2],
-            spec = 0.16f, shine = 12f,
-            rotX = pitchDeg, rotY = yawDeg
-        )
-        // Ears
-        for (side in listOf(-1f, 1f)) {
-            ctx.drawSphere(
-                b.headCenter + Vec3(side * 0.204f, -0.012f, 0.015f),
-                0.036f, 0.072f, 0.042f,
-                skin[0] * 0.92f, skin[1] * 0.88f, skin[2] * 0.88f, 0.16f, 10f,
-                rotY = yawDeg
-            )
-        }
-        // Subtle eyes (sclera + dark iris), natural eyebrows, and muted lip tint
-        for (side in listOf(-1f, 1f)) {
-            ctx.drawSphere(b.headCenter + Vec3(side * 0.072f, 0.025f, -0.210f), 0.023f, 0.014f, 0.012f, 0.95f, 0.94f, 0.92f, 0.65f, 64f, rotX = pitchDeg, rotY = yawDeg)
-            ctx.drawSphere(b.headCenter + Vec3(side * 0.072f, 0.024f, -0.218f), 0.012f, 0.012f, 0.010f, 0.10f, 0.08f, 0.09f, 0.90f, 92f, rotX = pitchDeg, rotY = yawDeg)
-            ctx.drawBox(b.headCenter.x + side * 0.074f, b.headCenter.y + 0.068f, b.headCenter.z - 0.212f, 0.058f, 0.014f, 0.014f, hair[0] * 0.9f, hair[1] * 0.9f, hair[2] * 0.9f, 0.10f, 10f, rotZ = side * 8f)
-        }
-        ctx.drawSphere(b.headCenter + Vec3(0f, -0.114f, -0.210f), 0.046f, 0.016f, 0.018f, skin[0] * 0.82f, skin[1] * 0.50f, skin[2] * 0.50f, 0.28f, 20f, rotX = pitchDeg, rotY = yawDeg)
-
-        // Matte layered hairstyles wrapping crown, temples, sideburns & nape cleanly (no shiny egg helmet!)
-        ctx.drawSphere(b.headCenter + Vec3(0f, 0.088f, 0.026f), 0.242f, 0.228f, 0.256f, hair[0], hair[1], hair[2], 0.16f, 14f, rotX = pitchDeg, rotY = yawDeg)
-        ctx.drawSphere(b.headCenter + Vec3(0f, -0.04f, 0.118f), 0.210f, 0.196f, 0.168f, hair[0], hair[1], hair[2], 0.14f, 12f, rotX = pitchDeg, rotY = yawDeg)
-        for (side in listOf(-1f, 1f)) {
-            ctx.drawSphere(b.headCenter + Vec3(side * 0.172f, 0.032f, 0.058f), 0.088f, 0.148f, 0.152f, hair[0], hair[1], hair[2], 0.15f, 14f, rotX = pitchDeg, rotY = yawDeg)
-        }
-        when (ch) {
-            PianistCharacterPreset.CONCERT_TAILCOAT -> {
-                ctx.drawSphere(b.headCenter + Vec3(-0.155f, 0.04f, -0.02f), 0.125f, 0.175f, 0.145f, hair[0], hair[1], hair[2], 0.18f, 16f, rotX = pitchDeg, rotY = yawDeg)
-                ctx.drawSphere(b.headCenter + Vec3(0.155f, 0.04f, -0.02f), 0.125f, 0.175f, 0.145f, hair[0], hair[1], hair[2], 0.18f, 16f, rotX = pitchDeg, rotY = yawDeg)
-                ctx.drawSphere(b.headCenter + Vec3(0f, -0.06f, 0.24f), 0.132f, 0.132f, 0.116f, hair[0], hair[1], hair[2], 0.18f, 16f, rotX = pitchDeg, rotY = yawDeg)
-            }
-            PianistCharacterPreset.MIDNIGHT_VELVET -> {
-                ctx.drawSphere(b.headCenter + Vec3(-0.18f, -0.01f, 0.04f), 0.132f, 0.22f, 0.165f, hair[0], hair[1], hair[2], 0.16f, 14f, rotX = pitchDeg, rotY = yawDeg)
-                ctx.drawSphere(b.headCenter + Vec3(0.18f, -0.01f, 0.04f), 0.132f, 0.22f, 0.165f, hair[0], hair[1], hair[2], 0.16f, 14f, rotX = pitchDeg, rotY = yawDeg)
-                ctx.drawSphere(b.headCenter + Vec3(0f, -0.08f, 0.16f), 0.205f, 0.195f, 0.155f, hair[0], hair[1], hair[2], 0.15f, 14f, rotX = pitchDeg, rotY = yawDeg)
-            }
-            else -> {
-                // Soft swept-back crown & neat tapered back neckline
-                ctx.drawSphere(b.headCenter + Vec3(0f, 0.155f, -0.055f), 0.208f, 0.120f, 0.192f, hair[0], hair[1], hair[2], 0.18f, 16f, rotX = pitchDeg, rotY = yawDeg)
-                ctx.drawSphere(b.headCenter + Vec3(0f, -0.10f, 0.115f), 0.158f, 0.125f, 0.132f, hair[0], hair[1], hair[2], 0.14f, 12f, rotX = pitchDeg, rotY = yawDeg)
-            }
-        }
-
-        // 3. Fuller Tailored Upper Arms & Rounded Deltoid Shoulders
+        // 3. Tailored Upper Arms & Rounded Deltoid Shoulders (proximal wide end at shoulder -> tapered at elbow!)
         for ((sh, el) in listOf(b.leftShoulder to b.leftElbow, b.rightShoulder to b.rightElbow)) {
-            ctx.drawSphere(sh, 0.182f, 0.174f, 0.182f, coat[0], coat[1], coat[2], 0.14f, 14f, texId = ctx.textures.fabricTex, texScale = 2f)
-            ctx.drawCustomLimb(upperLimbMesh, sh, el, 0.162f, 0.156f, coat[0], coat[1], coat[2], 0.14f, 14f, texId = ctx.textures.fabricTex, texScale = 2f)
-            ctx.drawSphere(el, 0.128f, 0.128f, 0.128f, coat[0], coat[1], coat[2], 0.14f, 14f)
+            ctx.drawSphere(sh, 0.178f, 0.168f, 0.178f, coat[0], coat[1], coat[2], coatSpec, coatShine)
+            // Swap (el, sh) so buildSculptedLimb's wide topScale sits at the shoulder and narrow botScale sits at the elbow!
+            ctx.drawCustomLimb(meshes.upperLimbMesh, el, sh, 0.156f, 0.150f, coat[0], coat[1], coat[2], coatSpec, coatShine)
+            ctx.drawSphere(el, 0.124f, 0.124f, 0.124f, coat[0], coat[1], coat[2], coatSpec, coatShine)
         }
 
-        // 4. Fuller Tailored Suit Trousers & Sleek Concert Dress Shoes grounded on Pedals
+        // 4. Tailored Trousers (corrected proximal-to-distal taper + hollow hem cuffs) & Sleek Concert Dress Shoes
         for ((hip, knee, ankle, toe) in listOf(
             Quad(b.leftHip, b.leftKnee, b.leftAnkle, b.leftToe),
             Quad(b.rightHip, b.rightKnee, b.rightAnkle, b.rightToe)
         )) {
-            ctx.drawSphere(hip, 0.182f, 0.164f, 0.186f, pants[0], pants[1], pants[2], 0.12f, 12f)
-            ctx.drawCustomLimb(upperLimbMesh, hip, knee, 0.188f, 0.180f, pants[0], pants[1], pants[2], 0.13f, 12f, texId = ctx.textures.fabricTex, texScale = 2f)
-            ctx.drawSphere(knee, 0.136f, 0.136f, 0.138f, pants[0], pants[1], pants[2], 0.13f, 12f)
-            ctx.drawCustomLimb(lowerLimbMesh, knee, ankle, 0.142f, 0.136f, pants[0], pants[1], pants[2], 0.13f, 12f, texId = ctx.textures.fabricTex, texScale = 2f)
-            ctx.drawSphere(ankle, 0.088f, 0.088f, 0.092f, pants[0], pants[1], pants[2], 0.12f, 12f)
+            ctx.drawSphere(hip, 0.178f, 0.160f, 0.180f, pants[0], pants[1], pants[2], 0.13f, 12f)
+            // Wide thigh at hip -> tapered at knee
+            ctx.drawCustomLimb(meshes.upperLimbMesh, knee, hip, 0.182f, 0.176f, pants[0], pants[1], pants[2], 0.13f, 12f)
+            ctx.drawSphere(knee, 0.132f, 0.132f, 0.134f, pants[0], pants[1], pants[2], 0.13f, 12f)
+            // Wide calf near knee -> tapered cleanly at ankle
+            ctx.drawCustomLimb(meshes.lowerLimbMesh, ankle, knee, 0.138f, 0.132f, pants[0], pants[1], pants[2], 0.13f, 12f)
+            // Crisp 3D hollow trouser hem cuff wrapping ankle above shoe
+            val ankleDir = (knee - ankle).normalized()
+            ctx.drawCustomLimb(
+                meshes.hollowCuffMesh,
+                ankle - ankleDir * 0.02f,
+                ankle + ankleDir * 0.08f,
+                0.098f, 0.098f,
+                pants[0] * 1.06f, pants[1] * 1.06f, pants[2] * 1.06f,
+                0.15f, 14f
+            )
+            // Dark sock bridge into shoe opening so zero gap shows between cuff and leather shoe
+            ctx.drawSphere(ankle, 0.074f, 0.076f, 0.078f, 0.04f, 0.04f, 0.05f, 0.10f, 10f)
             val midShoe = Vec3((ankle.x + toe.x) * 0.5f, (ankle.y + toe.y) * 0.5f - 0.025f, (ankle.z + toe.z) * 0.5f)
             val pitchShoe = ((ankle.y - toe.y) * 85f).coerceIn(-12f, 22f)
             ctx.drawModelMesh(
-                shoeMesh,
+                meshes.shoeMesh,
                 tx = midShoe.x, ty = midShoe.y, tz = midShoe.z,
                 sx = 0.25f, sy = 0.24f, sz = 0.64f,
                 r = 0.045f, g = 0.042f, b = 0.052f,

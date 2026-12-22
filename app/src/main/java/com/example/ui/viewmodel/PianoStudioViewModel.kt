@@ -64,6 +64,7 @@ import java.util.UUID
 enum class StudioDestination(val route: String, val label: String) {
     LIBRARY("home_library", "Home"),
     STUDIO("score_studio", "Score"),
+    LEARN("learn_piano", "Learn"),
     PLAYER("piano_player", "Play"),
     HANDS("virtual_hands", "Hands"),
     PERFORMANCE_3D("performance_3d", "3D"),
@@ -105,12 +106,19 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
     private val sampleBank = SalamanderSampleBank(application)
     val audioEngine = PianoAudioEngine(application, sampleBank)
     val playbackEngine = PlaybackEngine(audioEngine, viewModelScope)
-    private val midiInputController = MidiInputController(application, playbackEngine)
+    val midiInputController = MidiInputController(application, playbackEngine)
     private val localAiEngine = LocalPianoAiEngine(application)
 
     val playbackState: StateFlow<PlaybackState> = playbackEngine.state
     val sampleLoadState: StateFlow<SampleLoadState> = sampleBank.loadState
     val connectedMidiDevices: StateFlow<List<String>> = midiInputController.connectedDevices
+    val availableMidiDevices = midiInputController.availableDevices
+    val lastMidiEventSummary: StateFlow<String> = midiInputController.lastEventSummary
+    val isMidiSupported: Boolean get() = midiInputController.isMidiSupported
+    fun refreshMidiDevices() = midiInputController.refreshDevices()
+    fun connectMidiDevice(deviceId: Int) = midiInputController.connectDevice(deviceId)
+    fun disconnectMidiDevice(deviceId: Int) = midiInputController.disconnectDevice(deviceId)
+    fun reconnectAllMidiDevices() = midiInputController.reconnectAll()
 
     private val _filterState = MutableStateFlow(LibraryFilterState())
     val filterState: StateFlow<LibraryFilterState> = _filterState.asStateFlow()
@@ -340,9 +348,9 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
     private fun loadStageAppearanceSettings(): StageAppearanceSettings {
         val adapt = runCatching {
             ThemeAdaptationMode.valueOf(
-                studioPrefs.getString("theme_adaptation_mode", ThemeAdaptationMode.DARK.name) ?: ThemeAdaptationMode.DARK.name
+                studioPrefs.getString("theme_adaptation_mode", ThemeAdaptationMode.LIGHT.name) ?: ThemeAdaptationMode.LIGHT.name
             )
-        }.getOrDefault(ThemeAdaptationMode.DARK)
+        }.getOrDefault(ThemeAdaptationMode.LIGHT)
         val preset = runCatching {
             StageBackgroundPreset.valueOf(
                 studioPrefs.getString("stage_bg_preset", StageBackgroundPreset.NONE.name) ?: StageBackgroundPreset.NONE.name
@@ -571,6 +579,16 @@ class PianoStudioViewModel(application: Application) : AndroidViewModel(applicat
 
     fun clearStatusMessage() {
         _statusMessage.value = null
+    }
+
+    fun postStatusMessage(message: String) {
+        _statusMessage.value = message
+    }
+
+    fun hasSeenUserGuide(): Boolean = studioPrefs.getBoolean("has_seen_user_guide", false)
+
+    fun markUserGuideSeen() {
+        studioPrefs.edit().putBoolean("has_seen_user_guide", true).apply()
     }
 
     fun updateSearch(query: String) {

@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
@@ -82,6 +83,7 @@ fun VirtualHandsScreen(
     onPickCustomBackground: () -> Unit = {},
     sheetConversionState: SheetConversionUiState = SheetConversionUiState.Idle,
     onBack: () -> Unit = {},
+    onOpenGuide: () -> Unit = {},
     onConvertActiveReference: () -> Unit = {},
     focusMode: Boolean = false,
     onToggleFocusMode: (Boolean) -> Unit = {}
@@ -430,6 +432,19 @@ fun VirtualHandsScreen(
                                 color = c.textPrimary
                             )
                         }
+                    }
+                    IconButton(
+                        onClick = onOpenGuide,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("hands_guide_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.HelpOutline,
+                            contentDescription = "Hướng dẫn Bàn tay 3D",
+                            tint = c.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                     IconButton(
                         onClick = { onToggleFocusMode(true) },

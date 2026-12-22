@@ -177,7 +177,7 @@ class PerformanceAnimationEngine {
         val rightCenterMidi = resolveTargetCenterMidi(rightPressedByFinger, Hand.RIGHT, currentBeat, transposeTotal, fallback = 69)
 
         val poseDt = if (isSeekJump) 0.14f else dt * animScale
-        val handScale = settings.handSizeScale.coerceIn(0.85f, 1.18f)
+        val handScale = settings.handSizeScale.coerceIn(0.85f, 1.32f)
         updateSmoothedHandPose(
             pose = leftPose,
             hand = Hand.LEFT,
