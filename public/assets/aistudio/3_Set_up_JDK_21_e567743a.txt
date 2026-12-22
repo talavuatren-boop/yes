@@ -1,0 +1,56 @@
+﻿2026-12-22T14:21:21.9153110Z ##[group]Run actions/setup-java@v4
+2026-12-22T14:21:21.9153503Z with:
+2026-12-22T14:21:21.9153759Z   distribution: temurin
+2026-12-22T14:21:21.9154028Z   java-version: 21
+2026-12-22T14:21:21.9154480Z   cache: gradle
+2026-12-22T14:21:21.9154737Z   java-package: jdk
+2026-12-22T14:21:21.9154999Z   check-latest: false
+2026-12-22T14:21:21.9155256Z   server-id: github
+2026-12-22T14:21:21.9155525Z   server-username: GITHUB_ACTOR
+2026-12-22T14:21:21.9155840Z   server-password: GITHUB_TOKEN
+2026-12-22T14:21:21.9156147Z   overwrite-settings: true
+2026-12-22T14:21:21.9156432Z   job-status: success
+2026-12-22T14:21:21.9159238Z   token: ***
+2026-12-22T14:21:21.9159490Z env:
+2026-12-22T14:21:21.9159769Z   GRADLE_OPTS: -Xmx1024m -Dfile.encoding=UTF-8
+2026-12-22T14:21:21.9160128Z ##[endgroup]
+2026-12-22T14:21:22.0820530Z ##[warning]setup-java v4 is deprecated and will no longer receive updates. Please migrate to actions/setup-java@v5.
+2026-12-22T14:21:22.0827859Z ##[group]Installed distributions
+2026-12-22T14:21:22.0868373Z Resolved Java 21.0.13+2 from tool-cache
+2026-12-22T14:21:22.0869108Z Setting Java 21.0.13+2 as the default
+2026-12-22T14:21:22.0878147Z (node:2328) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-12-22T14:21:22.0878949Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-12-22T14:21:22.0882234Z Creating toolchains.xml for JDK version 21 from temurin
+2026-12-22T14:21:22.0958131Z Writing to /home/runner/.m2/toolchains.xml
+2026-12-22T14:21:22.0958573Z 
+2026-12-22T14:21:22.0958819Z Java configuration:
+2026-12-22T14:21:22.0961246Z   Distribution: temurin
+2026-12-22T14:21:22.0961781Z   Version: 21.0.13+2
+2026-12-22T14:21:22.0962581Z   Path: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/21.0.13-2/x64
+2026-12-22T14:21:22.0962940Z 
+2026-12-22T14:21:22.0963433Z ##[endgroup]
+2026-12-22T14:21:22.0979570Z Creating settings.xml with server-id: github
+2026-12-22T14:21:22.1008114Z Writing to /home/runner/.m2/settings.xml
+2026-12-22T14:21:22.5176748Z Cache hit for: setup-java-Linux-x64-gradle-69558e17836f9a084b0dab2ac5bc81aec7ab9f020a690969715f47b38b1337b4
+2026-12-22T14:21:22.5278500Z (node:2328) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+2026-12-22T14:21:23.7964158Z Received 20971520 of 1059857960 (2.0%), 20.0 MBs/sec
+2026-12-22T14:21:24.7973192Z Received 125829120 of 1059857960 (11.9%), 59.9 MBs/sec
+2026-12-22T14:21:25.7980221Z Received 130023424 of 1059857960 (12.3%), 41.3 MBs/sec
+2026-12-22T14:21:26.7992156Z Received 222298112 of 1059857960 (21.0%), 52.9 MBs/sec
+2026-12-22T14:21:27.7996300Z Received 264241152 of 1059857960 (24.9%), 50.4 MBs/sec
+2026-12-22T14:21:28.8003094Z Received 289406976 of 1059857960 (27.3%), 46.0 MBs/sec
+2026-12-22T14:21:29.8015450Z Received 398458880 of 1059857960 (37.6%), 54.2 MBs/sec
+2026-12-22T14:21:30.8022084Z Received 398458880 of 1059857960 (37.6%), 47.5 MBs/sec
+2026-12-22T14:21:31.8012867Z Received 499122176 of 1059857960 (47.1%), 52.9 MBs/sec
+2026-12-22T14:21:32.8022877Z Received 532676608 of 1059857960 (50.3%), 50.8 MBs/sec
+2026-12-22T14:21:33.8036449Z Received 629145600 of 1059857960 (59.4%), 54.5 MBs/sec
+2026-12-22T14:21:34.8037395Z Received 671088640 of 1059857960 (63.3%), 53.3 MBs/sec
+2026-12-22T14:21:35.8093025Z Received 759169024 of 1059857960 (71.6%), 55.7 MBs/sec
+2026-12-22T14:21:36.8040112Z Received 843055104 of 1059857960 (79.5%), 57.4 MBs/sec
+2026-12-22T14:21:37.8040992Z Received 939524096 of 1059857960 (88.6%), 59.7 MBs/sec
+2026-12-22T14:21:38.8056704Z Received 1052770304 of 1059857960 (99.3%), 62.7 MBs/sec
+2026-12-22T14:21:38.9586196Z Received 1059857960 of 1059857960 (100.0%), 62.5 MBs/sec
+2026-12-22T14:21:38.9587077Z Cache Size: ~1011 MB (1059857960 B)
+2026-12-22T14:21:38.9628300Z [command]/usr/bin/tar -xf /home/runner/work/_temp/6ecd1e81-8322-423c-8cc8-f012748cb0ed/cache.tzst -P -C /home/runner/work/yes/yes --use-compress-program unzstd
+2026-12-22T14:21:42.5683864Z Cache restored successfully
+2026-12-22T14:21:42.8135193Z Cache restored from key: setup-java-Linux-x64-gradle-69558e17836f9a084b0dab2ac5bc81aec7ab9f020a690969715f47b38b1337b4

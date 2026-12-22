@@ -12,7 +12,7 @@ try {
 const { initializeTestEnvironment, assertFails, assertSucceeds } = rulesTesting;
 
 const PROJECT_ID = 'demo-no-project';
-const DATABASE_ID = 'ai-studio-android-yes-497c8068-16f4-421b-889a-d664751c738f';
+const DATABASE_ID = 'ai-studio-android-yes-f35aae5f-26ab-4ded-a981-fc6d6acf11da';
 
 let testEnv;
 

@@ -16,7 +16,7 @@ Piano Studio does **not** hardcode any email/password, does **not** auto-promote
    export GOOGLE_APPLICATION_CREDENTIALS="/path/outside/repo/serviceAccount.json"
    NODE_PATH=/tmp/ps-admin/node_modules node admin-provisioning/provision_owner.mjs \
      --uid "<YOUR_VERIFIED_FIREBASE_UID>" \
-     --db "ai-studio-android-yes-497c8068-16f4-421b-889a-d664751c738f"
+     --db "ai-studio-android-yes-f35aae5f-26ab-4ded-a981-fc6d6acf11da"
    ```
 6. Delete the temporary service account JSON file once done, then **Sign Out and Sign In** in Piano Studio so your ID token refreshes with `{ role: "OWNER" }`.
 

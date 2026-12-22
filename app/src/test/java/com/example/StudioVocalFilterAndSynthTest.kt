@@ -27,9 +27,9 @@ class StudioVocalFilterAndSynthTest {
     }
 
     @Test
-    fun instrumentCatalog_containsFullBandLabSetOf25Instruments() {
+    fun instrumentCatalog_containsFullExpandedInstrumentSet() {
         val entries = StudioInstrumentType.entries
-        assertEquals("Expected 25 BandLab-style instruments", 25, entries.size)
+        assertEquals("Expected 66 Studio instruments across all categories", 66, entries.size)
         assertTrue(entries.contains(StudioInstrumentType.ACOUSTIC_GUITAR))
         assertTrue(entries.contains(StudioInstrumentType.ELECTRIC_GUITAR_CLEAN))
         assertTrue(entries.contains(StudioInstrumentType.ELECTRIC_GUITAR_DRIVE))
