@@ -4,10 +4,41 @@ import com.example.music.model.Clef
 import com.example.music.model.Hand
 import com.example.music.model.NoteType
 
-enum class LearnLayoutMode(val label: String) {
-    SPLIT("Song song"),
-    BIG_SHEET("Sheet to"),
-    KEYS_FOCUS("Waterfall")
+enum class LearnLayoutMode(val label: String, val shortLabel: String) {
+    KEYS_2_3("Sheet 1/3 · Phím 2/3", "Phím 2/3"),
+    SHEET_2_3("Sheet 2/3 · Phím 1/3", "Sheet 2/3"),
+    SPLIT_WATERFALL("Sheet · Waterfall · Phím", "Waterfall")
+}
+
+/**
+ * Relative vertical layout fractions for Piano Learning (sum strictly equals 1.0f).
+ * Ensures sheet music occupies ~1/3 by default while the keyboard toggles cleanly
+ * between 1/3 and 2/3 of available vertical screen space.
+ */
+data class LearnLayoutWeights(
+    val sheetWeight: Float,
+    val waterfallWeight: Float,
+    val keyboardWeight: Float
+) {
+    companion object {
+        fun forMode(mode: LearnLayoutMode): LearnLayoutWeights = when (mode) {
+            LearnLayoutMode.KEYS_2_3 -> LearnLayoutWeights(
+                sheetWeight = 0.33f,
+                waterfallWeight = 0f,
+                keyboardWeight = 0.67f
+            )
+            LearnLayoutMode.SHEET_2_3 -> LearnLayoutWeights(
+                sheetWeight = 0.67f,
+                waterfallWeight = 0f,
+                keyboardWeight = 0.33f
+            )
+            LearnLayoutMode.SPLIT_WATERFALL -> LearnLayoutWeights(
+                sheetWeight = 0.33f,
+                waterfallWeight = 0.33f,
+                keyboardWeight = 0.34f
+            )
+        }
+    }
 }
 
 enum class LearnDrillTab(val label: String) {

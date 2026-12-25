@@ -91,6 +91,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.example.ai.configureAppCheck(this, intent)
         incomingShareUri = extractSharedMediaUri(intent)
         enableEdgeToEdge()
         setContent {

@@ -27,13 +27,12 @@ import com.example.ui.components.StudioPrimaryButton
 import com.example.ui.components.StudioTokens
 import com.example.ui.theme.StudioTheme
 import java.util.UUID
-import kotlin.math.roundToInt
 
 /**
  * Timeline-based Multi-Track Arrangement Editor supporting:
- * - Add / Rename / Recolor / Mute / Solo / Delete tracks
- * - Add MIDI / Move / Resize / Duplicate / Split / Delete clips
- * - Loop region indicator & playhead scrub
+ * - Add (with search/category filter) / Rename / Recolor / Duplicate / Mute / Solo / Delete tracks
+ * - Add MIDI / Move / Independent LEFT & RIGHT Edge Resize / Duplicate / Split / Delete clips
+ * - Horizontal timeline zoom, loop region indicator & playhead scrub
  */
 @Composable
 fun ArrangementTimeline(
@@ -52,7 +51,8 @@ fun ArrangementTimeline(
 ) {
     val c = StudioTheme.colors
     val density = LocalDensity.current
-    val beatWidthDp = 34.dp
+    var timelineZoom by remember { mutableFloatStateOf(1.0f) }
+    val beatWidthDp = 38.dp * timelineZoom
     val beatWidthPx = with(density) { beatWidthDp.toPx() }
     val totalBeats = (project.totalBars * project.timeSigNumerator).coerceAtLeast(16)
     val hScroll = rememberScrollState()
@@ -95,7 +95,7 @@ fun ArrangementTimeline(
                 shape = StudioTokens.ControlShape,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text("+ Clip", style = MaterialTheme.typography.labelMedium)
+                Text("+ Clip", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
             }
             OutlinedButton(
                 onClick = {
@@ -108,7 +108,7 @@ fun ArrangementTimeline(
                 shape = StudioTokens.ControlShape,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("studio_open_clip_pianoroll")
             ) {
-                Text("Sửa nốt", style = MaterialTheme.typography.labelMedium, color = c.secondary)
+                Text("Sửa nốt", style = MaterialTheme.typography.labelMedium, color = c.secondary, maxLines = 1, softWrap = false)
             }
             IconButton(
                 onClick = {
@@ -118,7 +118,8 @@ fun ArrangementTimeline(
                     onUpdateTrack(t.id) { it.copy(clips = it.clips + copy) }
                     onSelectClip(t.id, copy.id)
                 },
-                enabled = selClip != null
+                enabled = selClip != null,
+                modifier = Modifier.minimumInteractiveComponentSize()
             ) {
                 Icon(Icons.Outlined.ContentCopy, contentDescription = "Nhân đôi clip", tint = if (selClip != null) c.textPrimary else c.textMuted, modifier = Modifier.size(18.dp))
             }
@@ -139,7 +140,8 @@ fun ArrangementTimeline(
                         onUpdateTrack(t.id) { it.copy(clips = it.clips.flatMap { x -> if (x.id == cl.id) listOf(first, second) else listOf(x) }) }
                     }
                 },
-                enabled = selClip != null && selClip.lengthBeats >= 2.0
+                enabled = selClip != null && selClip.lengthBeats >= 2.0,
+                modifier = Modifier.minimumInteractiveComponentSize()
             ) {
                 Icon(Icons.Outlined.ContentCut, contentDescription = "Cắt đôi clip", tint = if (selClip != null && selClip.lengthBeats >= 2.0) c.textPrimary else c.textMuted, modifier = Modifier.size(18.dp))
             }
@@ -149,28 +151,40 @@ fun ArrangementTimeline(
                     val cl = selClip ?: return@IconButton
                     onUpdateTrack(t.id) { it.copy(clips = it.clips.filterNot { x -> x.id == cl.id }) }
                 },
-                enabled = selClip != null
+                enabled = selClip != null,
+                modifier = Modifier.minimumInteractiveComponentSize()
             ) {
                 Icon(Icons.Outlined.Delete, contentDescription = "Xoá clip", tint = if (selClip != null) c.error else c.textMuted, modifier = Modifier.size(18.dp))
+            }
+            IconButton(
+                onClick = { timelineZoom = (timelineZoom * 0.8f).coerceAtLeast(0.55f) },
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("timeline_zoom_out")
+            ) {
+                Icon(Icons.Outlined.ZoomOut, contentDescription = "Thu nhỏ Timeline", tint = c.textSecondary, modifier = Modifier.size(18.dp))
+            }
+            IconButton(
+                onClick = { timelineZoom = (timelineZoom * 1.25f).coerceAtMost(2.6f) },
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("timeline_zoom_in")
+            ) {
+                Icon(Icons.Outlined.ZoomIn, contentDescription = "Phóng to Timeline", tint = c.textSecondary, modifier = Modifier.size(18.dp))
             }
         }
 
         HorizontalDivider(thickness = StudioTokens.BorderHairline, color = c.border)
 
         // Bar ruler header
-        Row(modifier = Modifier.fillMaxWidth().height(30.dp).background(c.surfaceElevated)) {
+        Row(modifier = Modifier.fillMaxWidth().height(32.dp).background(c.surfaceElevated)) {
             Box(
-                modifier = Modifier.width(126.dp).fillMaxHeight().background(c.surface).padding(horizontal = 8.dp),
+                modifier = Modifier.width(134.dp).fillMaxHeight().background(c.surface).padding(horizontal = 8.dp),
                 contentAlignment = Alignment.CenterStart
             ) {
-                Text("${project.tracks.size} TRACKS", style = MaterialTheme.typography.labelSmall, color = c.secondary)
+                Text("${project.tracks.size} TRACKS", style = MaterialTheme.typography.labelSmall, color = c.secondary, maxLines = 1)
             }
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
                     .horizontalScroll(hScroll)
-                    .clickable { /* scrub handled per bar */ }
             ) {
                 for (bar in 0 until project.totalBars) {
                     val barStartBeat = bar * project.timeSigNumerator.toDouble()
@@ -181,10 +195,10 @@ fun ArrangementTimeline(
                             .fillMaxHeight()
                             .background(if (inLoop) c.secondaryContainer.copy(alpha = 0.45f) else Color.Transparent)
                             .clickable { onSeek(barStartBeat) }
-                            .padding(start = 4.dp),
+                            .padding(start = 6.dp),
                         contentAlignment = Alignment.CenterStart
                     ) {
-                        Text("${bar + 1}", style = MaterialTheme.typography.labelSmall, color = if (inLoop) c.secondary else c.textMuted)
+                        Text("${bar + 1}", style = MaterialTheme.typography.labelSmall, color = if (inLoop) c.secondary else c.textMuted, maxLines = 1)
                     }
                 }
             }
@@ -213,18 +227,18 @@ fun ArrangementTimeline(
                             modifier = Modifier.size(36.dp)
                         )
                         Text(
-                            text = "No Tracks Yet",
+                            text = "Chưa có Track nào",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = c.textPrimary
                         )
                         Text(
-                            text = "Tap + Track to add guitar, piano, violin, bass, vocals, or drums.",
+                            text = "Nhấn + Track để thêm đàn piano, guitar, nhạc cụ Việt Nam, vocal hoặc trống.",
                             style = MaterialTheme.typography.bodySmall,
                             color = c.textSecondary
                         )
                         StudioPrimaryButton(
-                            text = "+ Add First Track",
+                            text = "+ Thêm Track đầu tiên",
                             onClick = { showAddTrackDialog = true },
                             modifier = Modifier.testTag("studio_empty_add_track")
                         )
@@ -237,15 +251,15 @@ fun ArrangementTimeline(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(74.dp)
+                        .height(82.dp)
                         .background(if (isSelectedTrack) c.surfaceElevated.copy(alpha = 0.7f) else c.bg)
                         .clickable { onSelectTrack(track.id) }
                 ) {
                     // Left Track Header Column
                     Surface(
                         color = if (isSelectedTrack) c.surfaceElevated else c.surface,
-                        border = BorderStroke(0.6.dp, if (isSelectedTrack) trackCol else c.border),
-                        modifier = Modifier.width(126.dp).fillMaxHeight()
+                        border = BorderStroke(0.8.dp, if (isSelectedTrack) trackCol else c.border),
+                        modifier = Modifier.width(134.dp).fillMaxHeight()
                     ) {
                         Column(
                             modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 6.dp),
@@ -266,6 +280,7 @@ fun ArrangementTimeline(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
+                                Icon(Icons.Outlined.Settings, contentDescription = "Cài đặt track", tint = c.textMuted, modifier = Modifier.size(14.dp))
                             }
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -273,27 +288,31 @@ fun ArrangementTimeline(
                             ) {
                                 Surface(
                                     color = if (track.muted) c.errorSurface else c.bg,
+                                    border = BorderStroke(0.6.dp, if (track.muted) c.error else c.border),
                                     shape = StudioTokens.BadgeShape,
-                                    onClick = { onUpdateTrack(track.id) { it.copy(muted = !it.muted) } }
+                                    onClick = { onUpdateTrack(track.id) { it.copy(muted = !it.muted) } },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
-                                    Text(
-                                        "M",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (track.muted) c.error else c.textMuted,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("M", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = if (track.muted) c.error else c.textMuted)
+                                    }
                                 }
                                 Surface(
                                     color = if (track.solo) c.secondaryContainer else c.bg,
+                                    border = BorderStroke(0.6.dp, if (track.solo) c.secondary else c.border),
                                     shape = StudioTokens.BadgeShape,
-                                    onClick = { onUpdateTrack(track.id) { it.copy(solo = !it.solo) } }
+                                    onClick = { onUpdateTrack(track.id) { it.copy(solo = !it.solo) } },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
-                                    Text(
-                                        "S",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (track.solo) c.secondary else c.textMuted,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("S", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = if (track.solo) c.secondary else c.textMuted)
+                                    }
                                 }
                                 Text(
                                     track.instrument.shortName,
@@ -307,7 +326,7 @@ fun ArrangementTimeline(
                         }
                     }
 
-                    // Right Scrollable Clip Lane
+                    // Right Scrollable Clip Lane with independent Move + Left/Right Resize
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -318,47 +337,146 @@ fun ArrangementTimeline(
                         track.clips.forEach { clip ->
                             val isSelClip = clip.id == selectedClipId
                             val startX = beatWidthDp * clip.startBeat.toFloat()
-                            val clipW = (beatWidthDp * clip.lengthBeats.toFloat()).coerceAtLeast(36.dp)
-                            Surface(
-                                color = trackCol.copy(alpha = if (isSelClip) 0.42f else 0.24f),
-                                border = BorderStroke(if (isSelClip) 1.5.dp else 0.9.dp, if (isSelClip) Color.White else trackCol),
-                                shape = RoundedCornerShape(6.dp),
+                            val clipW = (beatWidthDp * clip.lengthBeats.toFloat()).coerceAtLeast(42.dp)
+                            val latestClip by rememberUpdatedState(clip)
+                            var dragOrigin by remember { mutableStateOf<StudioClip?>(null) }
+                            var totalDragPx by remember { mutableFloatStateOf(0f) }
+
+                            Box(
                                 modifier = Modifier
-                                    .offset(x = startX, y = 6.dp)
+                                    .offset(x = startX, y = 7.dp)
                                     .width(clipW)
-                                    .height(62.dp)
-                                    .clickable {
-                                        onSelectClip(track.id, clip.id)
-                                    }
-                                    .pointerInput(clip.id) {
-                                        detectDragGestures { change, dragAmount ->
-                                            change.consume()
-                                            val deltaBeats = dragAmount.x / beatWidthPx
-                                            val snapped = ((clip.startBeat + deltaBeats).coerceAtLeast(0.0) * 2.0).roundToInt() / 2.0
-                                            onUpdateTrack(track.id) { t ->
-                                                t.copy(clips = t.clips.map { if (it.id == clip.id) it.copy(startBeat = snapped) else it })
-                                            }
-                                        }
-                                    }
+                                    .height(68.dp)
                             ) {
-                                Column(
-                                    modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 4.dp),
-                                    verticalArrangement = Arrangement.SpaceBetween
+                                Surface(
+                                    color = trackCol.copy(alpha = if (isSelClip) 0.44f else 0.25f),
+                                    border = BorderStroke(if (isSelClip) 1.8.dp else 1.dp, if (isSelClip) c.primary else trackCol),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clickable { onSelectClip(track.id, clip.id) }
+                                        .pointerInput(clip.id, timelineZoom) {
+                                            detectDragGestures(
+                                                onDragStart = {
+                                                    dragOrigin = latestClip
+                                                    totalDragPx = 0f
+                                                },
+                                                onDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    totalDragPx += dragAmount.x
+                                                    val orig = dragOrigin ?: return@detectDragGestures
+                                                    val deltaBeats = totalDragPx / beatWidthPx
+                                                    val moved = StudioEditMath.moveClip(orig, orig.startBeat + deltaBeats, snapBeats = 0.5)
+                                                    onUpdateTrack(track.id) { t ->
+                                                        t.copy(clips = t.clips.map { if (it.id == clip.id) moved else it })
+                                                    }
+                                                },
+                                                onDragEnd = { dragOrigin = null; totalDragPx = 0f },
+                                                onDragCancel = { dragOrigin = null; totalDragPx = 0f }
+                                            )
+                                        }
                                 ) {
-                                    Text(
-                                        text = clip.name,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = c.textPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                    Column(
+                                        modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 6.dp),
+                                        verticalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = clip.name,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = c.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = if (clip.kind == StudioClipKind.MIDI) {
+                                                "${clip.notes.size} nốt · ${"%.1f".format(clip.lengthBeats)}b"
+                                            } else {
+                                                "Audio · ${clip.audioFileName ?: "clip"}"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = c.textSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                // Left Resize Handle (independent of note duration)
+                                var leftOrigin by remember { mutableStateOf<StudioClip?>(null) }
+                                var leftDragPx by remember { mutableFloatStateOf(0f) }
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterStart)
+                                        .width(14.dp)
+                                        .fillMaxHeight()
+                                        .pointerInput(clip.id, timelineZoom) {
+                                            detectDragGestures(
+                                                onDragStart = {
+                                                    leftOrigin = latestClip
+                                                    leftDragPx = 0f
+                                                },
+                                                onDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    leftDragPx += dragAmount.x
+                                                    val orig = leftOrigin ?: return@detectDragGestures
+                                                    val deltaBeats = leftDragPx / beatWidthPx
+                                                    val resized = StudioEditMath.resizeClipLeft(orig, orig.startBeat + deltaBeats, snapBeats = 0.5)
+                                                    onUpdateTrack(track.id) { t ->
+                                                        t.copy(clips = t.clips.map { if (it.id == clip.id) resized else it })
+                                                    }
+                                                },
+                                                onDragEnd = { leftOrigin = null; leftDragPx = 0f },
+                                                onDragCancel = { leftOrigin = null; leftDragPx = 0f }
+                                            )
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(3.dp)
+                                            .height(28.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(if (isSelClip) c.primary else trackCol.copy(alpha = 0.85f))
                                     )
-                                    Text(
-                                        text = if (clip.kind == StudioClipKind.MIDI) "${clip.notes.size} notes · ${clip.lengthBeats}b" else "Audio · ${clip.audioFileName ?: "clip"}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = c.textSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                }
+
+                                // Right Resize Handle (independent of note duration)
+                                var rightOrigin by remember { mutableStateOf<StudioClip?>(null) }
+                                var rightDragPx by remember { mutableFloatStateOf(0f) }
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterEnd)
+                                        .width(14.dp)
+                                        .fillMaxHeight()
+                                        .pointerInput(clip.id, timelineZoom) {
+                                            detectDragGestures(
+                                                onDragStart = {
+                                                    rightOrigin = latestClip
+                                                    rightDragPx = 0f
+                                                },
+                                                onDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    rightDragPx += dragAmount.x
+                                                    val orig = rightOrigin ?: return@detectDragGestures
+                                                    val deltaBeats = rightDragPx / beatWidthPx
+                                                    val resized = StudioEditMath.resizeClipRight(orig, orig.startBeat + orig.lengthBeats + deltaBeats, snapBeats = 0.5)
+                                                    onUpdateTrack(track.id) { t ->
+                                                        t.copy(clips = t.clips.map { if (it.id == clip.id) resized else it })
+                                                    }
+                                                },
+                                                onDragEnd = { rightOrigin = null; rightDragPx = 0f },
+                                                onDragCancel = { rightOrigin = null; rightDragPx = 0f }
+                                            )
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(3.dp)
+                                            .height(28.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(if (isSelClip) c.primary else trackCol.copy(alpha = 0.85f))
                                     )
                                 }
                             }
@@ -381,35 +499,67 @@ fun ArrangementTimeline(
     }
 
     if (showAddTrackDialog) {
+        var search by remember { mutableStateOf("") }
+        var category by remember { mutableStateOf("All") }
+        val categories = remember { listOf("All") + StudioInstrumentType.entries.map { it.category }.distinct() }
+        val filtered = remember(search, category) {
+            val q = search.trim().lowercase()
+            StudioInstrumentType.entries.filter { inst ->
+                (category == "All" || inst.category == category) &&
+                    (q.isEmpty() || inst.displayName.lowercase().contains(q) || inst.category.lowercase().contains(q))
+            }
+        }
         AlertDialog(
             onDismissRequest = { showAddTrackDialog = false },
             containerColor = c.surface,
-            title = { Text("Add Virtual Instrument Track") },
+            title = { Text("Thêm Track Nhạc cụ (${StudioInstrumentType.entries.size})") },
             text = {
-                Column(
-                    modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    StudioInstrumentType.entries.forEach { inst ->
-                        Surface(
-                            color = c.surfaceElevated,
-                            border = BorderStroke(0.7.dp, c.border),
-                            shape = StudioTokens.ControlShape,
-                            onClick = {
-                                onAddTrack(inst)
-                                showAddTrackDialog = false
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Text(inst.displayName, style = MaterialTheme.typography.titleSmall, color = c.textPrimary)
-                                Text("${inst.category} · ${inst.engineLabel}", style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = search,
+                        onValueChange = { search = it },
+                        singleLine = true,
+                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                        placeholder = { Text("Tìm Piano, Đàn tranh, Sáo trúc...") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        categories.forEach { cat ->
+                            FilterChip(
+                                selected = category == cat,
+                                onClick = { category = cat },
+                                label = { Text(cat, style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+                            )
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        filtered.forEach { inst ->
+                            Surface(
+                                color = c.surfaceElevated,
+                                border = BorderStroke(0.7.dp, c.border),
+                                shape = StudioTokens.ControlShape,
+                                onClick = {
+                                    onAddTrack(inst)
+                                    showAddTrackDialog = false
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Text(inst.displayName, style = MaterialTheme.typography.titleSmall, color = c.textPrimary)
+                                    Text("${inst.category} · ${if (inst.isSampleBacked) "Salamander Sample" else "Built-in DSP"}", style = MaterialTheme.typography.labelSmall, color = c.textSecondary)
+                                }
                             }
                         }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { showAddTrackDialog = false }) { Text("Close") } }
+            confirmButton = { TextButton(onClick = { showAddTrackDialog = false }) { Text("Đóng") } }
         )
     }
 
@@ -419,13 +569,13 @@ fun ArrangementTimeline(
         AlertDialog(
             onDismissRequest = { renameTarget = null },
             containerColor = c.surface,
-            title = { Text("Track Settings") },
+            title = { Text("Cài đặt Track") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = nameDraft,
                         onValueChange = { nameDraft = it },
-                        label = { Text("Track Name") },
+                        label = { Text("Tên Track") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -434,14 +584,22 @@ fun ArrangementTimeline(
                             Surface(
                                 color = Color(argb),
                                 shape = RoundedCornerShape(4.dp),
-                                border = BorderStroke(if (idx == colorIdx) 2.dp else 0.dp, Color.White),
+                                border = BorderStroke(if (idx == colorIdx) 2.dp else 0.dp, c.textPrimary),
                                 onClick = { colorIdx = idx },
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.minimumInteractiveComponentSize().size(32.dp)
                             ) {}
                         }
                     }
-                    TextButton(onClick = { onDeleteTrack(target.id); renameTarget = null }) {
-                        Text("Delete Track", color = c.error)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = {
+                            onAddTrack(target.instrument)
+                            renameTarget = null
+                        }) {
+                            Text("Nhân đôi")
+                        }
+                        TextButton(onClick = { onDeleteTrack(target.id); renameTarget = null }) {
+                            Text("Xoá Track", color = c.error)
+                        }
                     }
                 }
             },
@@ -451,9 +609,9 @@ fun ArrangementTimeline(
                         it.copy(name = nameDraft.ifBlank { it.name }, colorArgb = StudioTrackColors.palette[colorIdx])
                     }
                     renameTarget = null
-                }) { Text("Save") }
+                }) { Text("Lưu") }
             },
-            dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("Huỷ") } }
         )
     }
 }

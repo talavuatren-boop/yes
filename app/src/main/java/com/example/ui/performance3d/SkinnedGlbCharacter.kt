@@ -31,6 +31,7 @@ internal class SkinnedGlbCharacter(
     class CpuSkinnedPrim(
         val interleaved: FloatArray, // pos(3), norm(3), uv(2), joints(4 as float), weights(4) = 16 floats/vert
         val indices: IntArray,
+        val pianistBodyIndices: IntArray,
         val texIndex: Int,
         val baseColor: FloatArray,
         val isShoe: Boolean = false
@@ -40,6 +41,8 @@ internal class SkinnedGlbCharacter(
         val vbo: Int,
         val ibo: Int,
         val indexCount: Int,
+        val pianistBodyIbo: Int,
+        val pianistBodyIndexCount: Int,
         val texId: Int,
         val baseColor: FloatArray,
         val isShoe: Boolean = false
@@ -107,18 +110,33 @@ internal class SkinnedGlbCharacter(
         }
 
         for (p in prims) {
-            val bufIds = IntArray(2)
-            GLES30.glGenBuffers(2, bufIds, 0)
+            val bufIds = IntArray(3)
+            GLES30.glGenBuffers(3, bufIds, 0)
             val fb: FloatBuffer = ByteBuffer.allocateDirect(p.interleaved.size * 4)
                 .order(ByteOrder.nativeOrder()).asFloatBuffer().apply { put(p.interleaved); position(0) }
             val ib: IntBuffer = ByteBuffer.allocateDirect(p.indices.size * 4)
                 .order(ByteOrder.nativeOrder()).asIntBuffer().apply { put(p.indices); position(0) }
+            val pib: IntBuffer = ByteBuffer.allocateDirect(p.pianistBodyIndices.size * 4)
+                .order(ByteOrder.nativeOrder()).asIntBuffer().apply { put(p.pianistBodyIndices); position(0) }
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, bufIds[0])
             GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, p.interleaved.size * 4, fb, GLES30.GL_STATIC_DRAW)
             GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, bufIds[1])
             GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, p.indices.size * 4, ib, GLES30.GL_STATIC_DRAW)
+            GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, bufIds[2])
+            GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, p.pianistBodyIndices.size * 4, pib, GLES30.GL_STATIC_DRAW)
             val tid = if (p.texIndex in texIds.indices) texIds[p.texIndex] else 0
-            gpuPrims.add(GpuSkinnedPrim(bufIds[0], bufIds[1], p.indices.size, tid, p.baseColor, p.isShoe))
+            gpuPrims.add(
+                GpuSkinnedPrim(
+                    vbo = bufIds[0],
+                    ibo = bufIds[1],
+                    indexCount = p.indices.size,
+                    pianistBodyIbo = bufIds[2],
+                    pianistBodyIndexCount = p.pianistBodyIndices.size,
+                    texId = tid,
+                    baseColor = p.baseColor,
+                    isShoe = p.isShoe
+                )
+            )
         }
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
         GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0)
@@ -126,7 +144,7 @@ internal class SkinnedGlbCharacter(
 
     fun release() {
         for (p in gpuPrims) {
-            GLES30.glDeleteBuffers(2, intArrayOf(p.vbo, p.ibo), 0)
+            GLES30.glDeleteBuffers(3, intArrayOf(p.vbo, p.ibo, p.pianistBodyIbo), 0)
         }
         gpuPrims.clear()
         val nonZero = texIds.filter { it != 0 }.toIntArray()
@@ -227,7 +245,8 @@ internal class SkinnedGlbCharacter(
                 GLES30.glUniform3f(uColor, skin[0], skin[1], skin[2])
             }
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, p.vbo)
-            GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, p.ibo)
+            if (p.pianistBodyIndexCount <= 0) continue
+            GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, p.pianistBodyIbo)
             val stride = 16 * 4
             GLES30.glEnableVertexAttribArray(0)
             GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, stride, 0)
@@ -239,7 +258,7 @@ internal class SkinnedGlbCharacter(
             GLES30.glVertexAttribPointer(3, 4, GLES30.GL_FLOAT, false, stride, 32)
             GLES30.glEnableVertexAttribArray(4)
             GLES30.glVertexAttribPointer(4, 4, GLES30.GL_FLOAT, false, stride, 48)
-            GLES30.glDrawElements(GLES30.GL_TRIANGLES, p.indexCount, GLES30.GL_UNSIGNED_INT, 0)
+            GLES30.glDrawElements(GLES30.GL_TRIANGLES, p.pianistBodyIndexCount, GLES30.GL_UNSIGNED_INT, 0)
         }
         for (attr in 0..4) GLES30.glDisableVertexAttribArray(attr)
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
@@ -829,10 +848,45 @@ internal class SkinnedGlbCharacter(
                             }
                         }
                     }
+                    // Filter out GLB hand/finger/thumb triangles from the pianist body mesh
+                    // so the articulated 5-finger pianist hands never overlap static GLB hands.
+                    val isHandJoint = BooleanArray(jCount) { ji ->
+                        val jn = jNames[ji].lowercase()
+                        jn.startsWith("hand_") || jn.startsWith("finger") || jn.startsWith("thumb")
+                    }
+                    val handWeightedVert = BooleanArray(vCount) { v ->
+                        var hw = 0f
+                        val jo = v * 4
+                        for (k in 0 until 4) {
+                            val ji = jnts[jo + k]
+                            if (ji in 0 until jCount && isHandJoint[ji]) {
+                                hw += wts[jo + k]
+                            }
+                        }
+                        hw > 0.35f
+                    }
+                    val bodyIdxList = ArrayList<Int>(indices.size)
+                    var ti = 0
+                    while (ti + 2 < indices.size) {
+                        val a = indices[ti]
+                        val b = indices[ti + 1]
+                        val c = indices[ti + 2]
+                        val drop = (a in 0 until vCount && handWeightedVert[a]) ||
+                            (b in 0 until vCount && handWeightedVert[b]) ||
+                            (c in 0 until vCount && handWeightedVert[c])
+                        if (!drop) {
+                            bodyIdxList.add(a)
+                            bodyIdxList.add(b)
+                            bodyIdxList.add(c)
+                        }
+                        ti += 3
+                    }
+                    val pianistBodyIndices = if (bodyIdxList.isNotEmpty()) bodyIdxList.toIntArray() else indices
                     loadedPrims.add(
                         CpuSkinnedPrim(
                             interleaved = interleaved,
                             indices = indices,
+                            pianistBodyIndices = pianistBodyIndices,
                             texIndex = texIndex,
                             baseColor = baseColor,
                             isShoe = name.equals("shoes", ignoreCase = true)

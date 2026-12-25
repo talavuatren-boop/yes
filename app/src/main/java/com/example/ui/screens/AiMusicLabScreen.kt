@@ -262,6 +262,14 @@ fun AiMusicLabScreen(
                 }
             }
 
+            // AI Trans Live Voice (Firebase AI Logic + App Check + SpeechRecognizer / Gemini Audio + TTS)
+            item {
+                AiLiveVoicePanel(
+                    hasStageBackdrop = hasStageBackdrop,
+                    modifier = Modifier.fillMaxWidth().testTag("ai_live_voice_panel")
+                )
+            }
+
             // Live Microphone -> Live Sheet -> MIDI Card
             item {
                 val micListening = liveMicSnapshot.state == LiveMicState.LISTENING

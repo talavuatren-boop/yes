@@ -203,9 +203,9 @@ object Hand3DKinematics {
             val blackKeyDepressedTopY = BLACK_KEY_TOP_Y - BLACK_KEY_PRESS_DIP_Y * 0.90f
             val keySurfaceRestY = WHITE_KEY_TOP_Y + (BLACK_KEY_TOP_Y - WHITE_KEY_TOP_Y) * blackBlend
             val keySurfacePressedY = whiteKeyDepressedTopY + (blackKeyDepressedTopY - whiteKeyDepressedTopY) * blackBlend
-            val struckY = keySurfacePressedY + tipR * 0.85f
+            val struckY = keySurfacePressedY + tipR * 0.92f
             val hoverY = keySurfaceRestY + (0.042f + if (f == 1) -0.005f else 0.006f) * handScale
-            val targetY = hoverY + (struckY - hoverY) * press
+            val targetY = (hoverY + (struckY - hoverY) * press).coerceAtLeast(keySurfacePressedY + tipR * 0.90f)
 
             val whiteActiveZ = when (f) {
                 1 -> 0.44f

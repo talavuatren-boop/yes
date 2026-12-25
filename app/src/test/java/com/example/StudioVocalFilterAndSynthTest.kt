@@ -27,9 +27,12 @@ class StudioVocalFilterAndSynthTest {
     }
 
     @Test
-    fun instrumentCatalog_containsFullExpandedInstrumentSet() {
+    fun instrumentCatalog_containsFullExpandedSetOf66Instruments() {
         val entries = StudioInstrumentType.entries
-        assertEquals("Expected 66 Studio instruments across all categories", 66, entries.size)
+        assertEquals("Expected 66 expanded Studio instruments", 66, entries.size)
+        // Original core 25 instruments remain preserved
+        assertTrue(entries.contains(StudioInstrumentType.ACOUSTIC_GRAND))
+        assertTrue(entries.contains(StudioInstrumentType.UPRIGHT_PIANO))
         assertTrue(entries.contains(StudioInstrumentType.ACOUSTIC_GUITAR))
         assertTrue(entries.contains(StudioInstrumentType.ELECTRIC_GUITAR_CLEAN))
         assertTrue(entries.contains(StudioInstrumentType.ELECTRIC_GUITAR_DRIVE))
@@ -46,6 +49,16 @@ class StudioVocalFilterAndSynthTest {
         assertTrue(entries.contains(StudioInstrumentType.TENOR_SAX))
         assertTrue(entries.contains(StudioInstrumentType.TRUMPET))
         assertTrue(entries.contains(StudioInstrumentType.DRUM_KIT))
+        // Vietnamese traditional instruments added
+        assertTrue(entries.contains(StudioInstrumentType.DAN_TRANH))
+        assertTrue(entries.contains(StudioInstrumentType.DAN_BAU))
+        assertTrue(entries.contains(StudioInstrumentType.SAO_TRUC))
+        // Honest sample-backed vs DSP distinction
+        assertTrue(StudioInstrumentType.ACOUSTIC_GRAND.isSampleBacked)
+        assertTrue(StudioInstrumentType.UPRIGHT_PIANO.isSampleBacked)
+        assertFalse(StudioInstrumentType.VIOLIN.isSampleBacked)
+        assertFalse(StudioInstrumentType.DAN_TRANH.isSampleBacked)
+        assertFalse(StudioInstrumentType.DRUM_KIT.isSampleBacked)
     }
 
     @Test

@@ -78,7 +78,7 @@ fun LearnPianoScreen(
     }
 
     var showSongPicker by remember { mutableStateOf(true) }
-    var layoutMode by remember { mutableStateOf(LearnLayoutMode.SPLIT) }
+    var layoutMode by remember { mutableStateOf(LearnLayoutMode.KEYS_2_3) }
     var drillTab by remember { mutableStateOf(LearnDrillTab.NOTES) }
     var handFilter by remember { mutableStateOf(LearnHandFilter.BOTH) }
     var lessonCompletedBanner by remember(activeLesson?.id) { mutableStateOf(false) }
@@ -512,35 +512,49 @@ fun LearnPianoScreen(
             }
 
             if (drillTab != LearnDrillTab.THEORY) {
-                // Layout switcher pill (Song song / Sheet to / Waterfall)
-                Surface(
-                    onClick = {
-                        val all = LearnLayoutMode.entries
-                        layoutMode = all[(all.indexOf(layoutMode) + 1) % all.size]
-                    },
-                    color = c.secondary.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(10.dp),
-                    border = androidx.compose.foundation.BorderStroke(0.8.dp, c.secondary.copy(alpha = 0.45f)),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("learn_layout_cycle_btn")
+                // Direct 1/3 ↔ 2/3 landscape layout switcher chips
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = when (layoutMode) {
-                                LearnLayoutMode.SPLIT -> Icons.Default.VerticalSplit
-                                LearnLayoutMode.BIG_SHEET -> Icons.AutoMirrored.Filled.MenuBook
-                                LearnLayoutMode.KEYS_FOCUS -> Icons.Default.Piano
-                            },
-                            contentDescription = "Đổi bố cục",
-                            tint = c.secondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(layoutMode.label, fontSize = 11.sp, color = c.secondary, fontWeight = FontWeight.SemiBold)
+                    LearnLayoutMode.entries.forEach { mode ->
+                        val active = layoutMode == mode
+                        Surface(
+                            onClick = { layoutMode = mode },
+                            color = if (active) c.secondary else c.surface,
+                            shape = RoundedCornerShape(10.dp),
+                            border = androidx.compose.foundation.BorderStroke(
+                                0.8.dp,
+                                if (active) c.secondary else c.border
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("learn_layout_${mode.name.lowercase()}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = when (mode) {
+                                        LearnLayoutMode.KEYS_2_3 -> Icons.Default.Piano
+                                        LearnLayoutMode.SHEET_2_3 -> Icons.AutoMirrored.Filled.MenuBook
+                                        LearnLayoutMode.SPLIT_WATERFALL -> Icons.Default.VerticalSplit
+                                    },
+                                    contentDescription = mode.label,
+                                    tint = if (active) Color.White else c.textSecondary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = mode.shortLabel,
+                                    fontSize = 11.sp,
+                                    color = if (active) Color.White else c.textSecondary,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -671,138 +685,171 @@ fun LearnPianoScreen(
                 )
             }
 
-            // 2. Large Readable Sheet Music Section (shown in SPLIT & BIG_SHEET)
-            if (layoutMode != LearnLayoutMode.KEYS_FOCUS && pagePlan != null && pagePlan.pages.isNotEmpty()) {
-                val safePageIdx = manualPageIndex.coerceIn(0, pagePlan.pages.lastIndex)
-                val page = pagePlan.pages[safePageIdx]
-                val sheetWeight = if (layoutMode == LearnLayoutMode.BIG_SHEET) 1f else 0.48f
+            // 2. Proportion-Locked Adaptive Learning Stage (Sheet ~1/3 or 2/3, Keyboard 2/3 or 1/3)
+            val targetWeights = LearnLayoutWeights.forMode(layoutMode)
+            val sheetW by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = targetWeights.sheetWeight,
+                label = "learn_sheet_weight"
+            )
+            val waterfallW by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = targetWeights.waterfallWeight,
+                label = "learn_waterfall_weight"
+            )
+            val keysW by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = targetWeights.keyboardWeight,
+                label = "learn_keys_weight"
+            )
 
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(sheetWeight)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(c.surface)
-                            .padding(horizontal = 12.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            "Sheet nhạc lớn • Trang ${safePageIdx + 1}/${pagePlan.pages.size} • Ô nhịp ${(currentStep?.measureNumber ?: 1)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = c.textMuted
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = { manualPageIndex = (safePageIdx - 1).coerceAtLeast(0) },
-                                enabled = safePageIdx > 0,
-                                modifier = Modifier.testTag("learn_sheet_prev_page")
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                val isLandscapeCompact = maxWidth > maxHeight
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Sheet Music Area (approx. 1/3 height in KEYS_2_3 / SPLIT_WATERFALL, 2/3 in SHEET_2_3)
+                    if (pagePlan != null && pagePlan.pages.isNotEmpty() && sheetW > 0.01f) {
+                        val safePageIdx = manualPageIndex.coerceIn(0, pagePlan.pages.lastIndex)
+                        val page = pagePlan.pages[safePageIdx]
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(sheetW)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(c.surface)
+                                    .padding(horizontal = 12.dp, vertical = if (isLandscapeCompact) 0.dp else 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Icon(Icons.Default.ChevronLeft, contentDescription = "Trang trước", tint = if (safePageIdx > 0) c.primary else c.textMuted)
+                                Text(
+                                    "Sheet nhạc ${(sheetW * 100).toInt()}% • Trang ${safePageIdx + 1}/${pagePlan.pages.size} • Ô nhịp ${(currentStep?.measureNumber ?: 1)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = c.textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = { manualPageIndex = (safePageIdx - 1).coerceAtLeast(0) },
+                                        enabled = safePageIdx > 0,
+                                        modifier = Modifier.testTag("learn_sheet_prev_page")
+                                    ) {
+                                        Icon(Icons.Default.ChevronLeft, contentDescription = "Trang trước", tint = if (safePageIdx > 0) c.primary else c.textMuted)
+                                    }
+                                    IconButton(
+                                        onClick = { manualPageIndex = (safePageIdx + 1).coerceAtMost(pagePlan.pages.lastIndex) },
+                                        enabled = safePageIdx < pagePlan.pages.lastIndex,
+                                        modifier = Modifier.testTag("learn_sheet_next_page")
+                                    ) {
+                                        Icon(Icons.Default.ChevronRight, contentDescription = "Trang sau", tint = if (safePageIdx < pagePlan.pages.lastIndex) c.primary else c.textMuted)
+                                    }
+                                }
                             }
-                            IconButton(
-                                onClick = { manualPageIndex = (safePageIdx + 1).coerceAtMost(pagePlan.pages.lastIndex) },
-                                enabled = safePageIdx < pagePlan.pages.lastIndex,
-                                modifier = Modifier.testTag("learn_sheet_next_page")
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(horizontal = 8.dp, vertical = if (isLandscapeCompact) 2.dp else 4.dp)
                             ) {
-                                Icon(Icons.Default.ChevronRight, contentDescription = "Trang sau", tint = if (safePageIdx < pagePlan.pages.lastIndex) c.primary else c.textMuted)
+                                SheetMusicPageCanvas(
+                                    score = effectiveScore,
+                                    page = page,
+                                    totalPages = pagePlan.pages.size,
+                                    activeNoteIds = currentStep?.noteIds ?: emptySet(),
+                                    selectedNoteId = null,
+                                    selectedMeasureIndex = currentStep?.measureIndex,
+                                    fingerMap = emptyMap(),
+                                    showFingerings = true,
+                                    editMode = false,
+                                    isPlaying = drillTab == LearnDrillTab.RHYTHM_RESTS && rhythmRunning,
+                                    currentBeatSnapshot = targetBeatSnapshot,
+                                    beatProvider = { targetBeatSnapshot },
+                                    onNoteOrMeasureTapped = { measureIdx, _, _ ->
+                                        val jumpIdx = steps.indexOfFirst { it.measureIndex >= measureIdx }
+                                        if (jumpIdx >= 0) {
+                                            stepIndex = jumpIdx
+                                            pressedForStep = emptySet()
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
                             }
                         }
                     }
 
-                    Box(
+                    // Optional Waterfall strip (1/3 height in SPLIT_WATERFALL mode)
+                    if (waterfallW > 0.02f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(waterfallW)
+                        ) {
+                            WaterfallCanvas(
+                                score = effectiveScore,
+                                keys = pianoKeys,
+                                playbackState = learnPlaybackState,
+                                guiMode = guiMode,
+                                beatProvider = { targetBeatSnapshot },
+                                pausedBeatSnapshot = targetBeatSnapshot,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+
+                    // Wide Playable Keyboard Area (auto-resizes smoothly between 1/3 and 2/3 of stage height!)
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f)
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                            .weight(keysW)
                     ) {
-                        SheetMusicPageCanvas(
-                            score = effectiveScore,
-                            page = page,
-                            totalPages = pagePlan.pages.size,
-                            activeNoteIds = currentStep?.noteIds ?: emptySet(),
-                            selectedNoteId = null,
-                            selectedMeasureIndex = currentStep?.measureIndex,
-                            fingerMap = emptyMap(),
-                            showFingerings = true,
-                            editMode = false,
-                            isPlaying = drillTab == LearnDrillTab.RHYTHM_RESTS && rhythmRunning,
-                            currentBeatSnapshot = targetBeatSnapshot,
-                            beatProvider = { targetBeatSnapshot },
-                            onNoteOrMeasureTapped = { measureIdx, _, _ ->
-                                val jumpIdx = steps.indexOfFirst { it.measureIndex >= measureIdx }
-                                if (jumpIdx >= 0) {
-                                    stepIndex = jumpIdx
-                                    pressedForStep = emptySet()
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(c.surface)
+                                .padding(horizontal = 12.dp, vertical = 1.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                "Bàn phím học tập ${(keysW * 100).toInt()}% • ${handFilter.label}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = c.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            TextButton(
+                                onClick = { keyboardSpanIdx = (keyboardSpanIdx + 1) % spans.size },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("learn_span_toggle")
+                            ) {
+                                Text(spans[keyboardSpanIdx].first, fontSize = 11.sp, color = c.primary, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        ) {
+                            InteractivePianoKeyboard(
+                                keys = pianoKeys,
+                                activeMidiHands = highlightedMidiHands,
+                                manualMidiKeys = manualMidiKeys + pressedForStep,
+                                showLabels = true,
+                                guiMode = guiMode,
+                                onKeyDown = ::handlePracticeKeyDown,
+                                onKeyUp = onKeyUp,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                     }
                 }
-            }
-
-            // 3. Reused Exact Waterfall Canvas (NO HANDS!) — shown in SPLIT & KEYS_FOCUS
-            if (layoutMode != LearnLayoutMode.BIG_SHEET) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(if (layoutMode == LearnLayoutMode.KEYS_FOCUS) 1f else 0.30f)
-                ) {
-                    WaterfallCanvas(
-                        score = effectiveScore,
-                        keys = pianoKeys,
-                        playbackState = learnPlaybackState,
-                        guiMode = guiMode,
-                        beatProvider = { targetBeatSnapshot },
-                        pausedBeatSnapshot = targetBeatSnapshot,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-            }
-
-            // 4. Keyboard Octave Span Bar + Reused Exact InteractivePianoKeyboard (NO HANDS!)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(c.surface)
-                    .padding(horizontal = 12.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    "Bàn phím học tập (Không vướng tay)",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = c.textMuted
-                )
-                TextButton(
-                    onClick = { keyboardSpanIdx = (keyboardSpanIdx + 1) % spans.size },
-                    modifier = Modifier
-                        .heightIn(min = 36.dp)
-                        .testTag("learn_span_toggle")
-                ) {
-                    Text(spans[keyboardSpanIdx].first, fontSize = 11.sp, color = c.primary, fontWeight = FontWeight.SemiBold)
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(if (layoutMode == LearnLayoutMode.BIG_SHEET) 96.dp else 118.dp)
-            ) {
-                InteractivePianoKeyboard(
-                    keys = pianoKeys,
-                    activeMidiHands = highlightedMidiHands,
-                    manualMidiKeys = manualMidiKeys + pressedForStep,
-                    showLabels = true,
-                    guiMode = guiMode,
-                    onKeyDown = ::handlePracticeKeyDown,
-                    onKeyUp = onKeyUp,
-                    modifier = Modifier.fillMaxSize()
-                )
             }
         }
     }

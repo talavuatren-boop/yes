@@ -53,6 +53,7 @@ import com.example.audio.PlaybackState
 import com.example.audio.SampleLoadState
 import com.example.data.repository.LoadedScoreContent
 import com.example.music.model.*
+import com.example.studio.KeyboardPointerTracker
 import com.example.ui.components.ConcertPedalConsole
 import com.example.ui.components.FocusModeRestorePill
 import com.example.ui.components.GuiAndHandAppearanceSection
@@ -1430,21 +1431,17 @@ fun InteractivePianoKeyboard(
         )
     }
 
-    val pointerToMidi = remember { mutableMapOf<PointerId, Int>() }
+    val pointerTracker = remember { KeyboardPointerTracker<PointerId>() }
+    val latestOnKeyDown by rememberUpdatedState(onKeyDown)
+    val latestOnKeyUp by rememberUpdatedState(onKeyUp)
 
     LaunchedEffect(keys) {
-        if (pointerToMidi.isNotEmpty()) {
-            val held = pointerToMidi.values.distinct()
-            pointerToMidi.clear()
-            held.forEach { onKeyUp(it) }
-        }
+        pointerTracker.releaseAll(latestOnKeyUp)
     }
 
     DisposableEffect(Unit) {
         onDispose {
-            val remaining = pointerToMidi.values.distinct()
-            pointerToMidi.clear()
-            remaining.forEach { onKeyUp(it) }
+            pointerTracker.releaseAll(latestOnKeyUp)
         }
     }
 
@@ -1455,36 +1452,22 @@ fun InteractivePianoKeyboard(
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
+                        val pressedIds = HashSet<PointerId>()
                         for (change in event.changes) {
                             val pid = change.id
-                            val oldMidi = pointerToMidi[pid]
                             if (change.pressed) {
+                                pressedIds.add(pid)
                                 val hit = PianoKeyboardGeometry.findKeyAtPosition(
                                     keys, change.position.x, change.position.y,
                                     size.width.toFloat(), size.height.toFloat()
                                 )
-                                if (hit != oldMidi) {
-                                    if (oldMidi != null) {
-                                        pointerToMidi.remove(pid)
-                                        if (oldMidi !in pointerToMidi.values) {
-                                            onKeyUp(oldMidi)
-                                        }
-                                    }
-                                    if (hit != null) {
-                                        val alreadyHeld = hit in pointerToMidi.values
-                                        pointerToMidi[pid] = hit
-                                        if (!alreadyHeld) {
-                                            onKeyDown(hit)
-                                        }
-                                    }
-                                }
-                            } else if (oldMidi != null) {
-                                pointerToMidi.remove(pid)
-                                if (oldMidi !in pointerToMidi.values) {
-                                    onKeyUp(oldMidi)
-                                }
+                                pointerTracker.onPointerPressed(pid, hit, latestOnKeyDown, latestOnKeyUp)
+                            } else {
+                                pointerTracker.onPointerReleased(pid, latestOnKeyUp)
                             }
                         }
+                        // Sweep any stale pointers dropped/canceled by the system
+                        pointerTracker.retainOnlyActive(pressedIds, latestOnKeyUp)
                     }
                 }
             }

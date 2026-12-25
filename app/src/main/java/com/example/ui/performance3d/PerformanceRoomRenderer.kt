@@ -406,6 +406,79 @@ internal object PerformanceRoomRenderer {
             )
             ctx.drawBox(side * 18.0f, 9.95f, 1.5f, 0.24f, 0.24f, 51.2f, brassR * 0.85f, brassG * 0.85f, brassB * 0.85f, 0.82f, 70f)
         }
+
+        // 6. Grand multi-level Mezzanine (1st Balcony, y=+2.65f) & 2nd Upper Gallery (y=+5.85f)
+        val balconyLevels = listOf(
+            Triple(2.65f, 16.4f, 9.6f), // Mezzanine: floorY, frontZ, depth
+            Triple(5.85f, 18.8f, 7.4f)  // Upper Gallery: floorY, frontZ, depth
+        )
+        for ((lvlIdx, lvl) in balconyLevels.withIndex()) {
+            val (balY, frontZ, depth) = lvl
+            val centerZ = frontZ + depth * 0.5f
+            val parapetY = balY + 0.55f
+            // Balcony floor deck & acoustic soffit underside
+            ctx.drawBox(
+                0f, balY - 0.16f, centerZ, 35.6f, 0.32f, depth,
+                walnutR * 0.92f, walnutG * 0.92f, walnutB * 0.92f, 0.26f, 22f,
+                texId = ctx.textures.woodFloorTex, texScaleU = 8f, texScaleV = 3f
+            )
+            // Front mahogany parapet fascia
+            ctx.drawBox(
+                0f, parapetY, frontZ, 35.8f, 1.12f, 0.44f,
+                darkWoodR * 1.05f, darkWoodG * 1.05f, darkWoodB * 1.05f, 0.32f, 30f,
+                texId = ctx.textures.woodTrimTex, texScaleU = 9f, texScaleV = 1f
+            )
+            // Brass top handrail & velvet cushion lip
+            ctx.drawBox(0f, parapetY + 0.62f, frontZ, 35.8f, 0.12f, 0.26f, brassR, brassG, brassB, 0.92f, 84f)
+            ctx.drawBox(0f, parapetY + 0.46f, frontZ + 0.04f, 35.6f, 0.10f, 0.24f, velvetR * 1.15f, velvetG, velvetB, 0.12f, 10f)
+            // Decorative gold sconces spaced across the balcony fascia
+            for (sx in listOf(-13.5f, -9.0f, -4.5f, 0f, 4.5f, 9.0f, 13.5f)) {
+                ctx.drawBox(sx, parapetY + 0.04f, frontZ - 0.28f, 0.42f, 0.48f, 0.18f, brassR * 1.05f, brassG * 1.05f, brassB * 0.8f, 0.85f, 70f)
+                ctx.drawBox(sx, parapetY + 0.18f, frontZ - 0.35f, 0.28f, 0.26f, 0.10f, 1.0f, 0.90f, 0.66f, 0.1f, 8f, emissive = 0.95f * br)
+            }
+            // Stepped side box terraces linking balcony forward toward stage wings
+            for (side in listOf(-1f, 1f)) {
+                val boxX = side * 14.8f
+                val boxZ = 10.6f + lvlIdx * 2.2f
+                val boxLen = 11.4f - lvlIdx * 1.8f
+                ctx.drawBox(boxX, balY - 0.16f, boxZ, 6.2f, 0.32f, boxLen, walnutR, walnutG, walnutB, 0.26f, 22f)
+                ctx.drawBox(side * 11.7f, parapetY, boxZ, 0.38f, 1.08f, boxLen, darkWoodR, darkWoodG, darkWoodB, 0.32f, 28f)
+                ctx.drawBox(side * 11.7f, parapetY + 0.60f, boxZ, 0.20f, 0.12f, boxLen, brassR, brassG, brassB, 0.92f, 84f)
+            }
+            // Warm aisle step lights along twin center staircases on each tier
+            for (ax in listOf(-4.2f, 4.2f)) {
+                for (step in 0..3) {
+                    val sz = frontZ + 1.0f + step * 1.55f
+                    ctx.drawBox(ax, balY + 0.06f + step * 0.14f, sz, 0.28f, 0.05f, 0.08f, 1.0f, 0.86f, 0.56f, 0.1f, 6f, emissive = 0.92f * br)
+                }
+            }
+        }
+
+        // 7. Side grand staircases climbing from orchestra floor toward Mezzanine balcony
+        for (side in listOf(-1f, 1f)) {
+            val sx = side * 15.8f
+            for (st in 0..7) {
+                val sy = FLOOR_Y - 0.25f + st * 0.36f
+                val sz = 11.4f + st * 0.62f
+                ctx.drawBox(sx, sy, sz, 2.2f, 0.18f, 0.66f, walnutR * 1.05f, walnutG * 1.05f, walnutB * 1.05f, 0.26f, 22f)
+            }
+            // Brass stair handrail
+            ctx.drawBox(side * 14.65f, 1.35f, 13.7f, 0.12f, 0.10f, 5.8f, brassR, brassG, brassB, 0.90f, 82f)
+        }
+
+        // 8. Grand hanging concert hall crystal/brass chandeliers & overhead stage spotlight truss
+        for ((cx, cz) in listOf(-6.8f to 11.5f, 6.8f to 11.5f, 0f to 14.8f)) {
+            ctx.drawBox(cx, 10.65f, cz, 0.12f, 3.6f, 0.12f, brassR, brassG, brassB, 0.85f, 70f)
+            ctx.drawBox(cx, 8.75f, cz, 1.95f, 0.24f, 1.95f, brassR, brassG, brassB, 0.92f, 84f)
+            ctx.drawBox(cx, 8.55f, cz, 1.35f, 0.32f, 1.35f, 1.0f, 0.94f, 0.78f, 0.95f, 96f, emissive = 1.05f * br)
+            ctx.drawBox(cx, 8.20f, cz, 0.65f, 0.35f, 0.65f, 1.0f, 0.91f, 0.72f, 0.95f, 96f, emissive = 0.88f * br)
+        }
+        // Subtle warm stage spotlight fixtures mounted along the front proscenium truss
+        ctx.drawBox(0f, 9.65f, 2.8f, 18.0f, 0.24f, 0.26f, 0.12f, 0.12f, 0.14f, 0.55f, 44f)
+        for (fx in listOf(-6.5f, -3.2f, 0f, 3.2f, 6.5f)) {
+            ctx.drawBox(fx, 9.35f, 2.8f, 0.38f, 0.34f, 0.42f, 0.16f, 0.16f, 0.18f, 0.60f, 52f)
+            ctx.drawBox(fx, 9.20f, 2.66f, 0.26f, 0.20f, 0.10f, 1.0f, 0.93f, 0.76f, 0.1f, 8f, emissive = 1.1f * br)
+        }
     }
 
     /**
@@ -455,6 +528,116 @@ internal object PerformanceRoomRenderer {
             }
         }
         return allSeats
+    }
+
+    /**
+     * Generates large multi-level GPU-instanced crowd seating across rear orchestra,
+     * Mezzanine 1st balcony, and 2nd Upper Gallery balcony so the entire Concert Hall
+     * feels alive with varied animated spectators facing the stage at smooth 60fps.
+     */
+    fun instancedAudienceSeatsFor(
+        env: PerformanceEnvironmentPreset,
+        density: Float
+    ): List<InstancedAudienceSeat> {
+        if (env != PerformanceEnvironmentPreset.CONCERT_HALL &&
+            env != PerformanceEnvironmentPreset.THEATRE_STAGE
+        ) return emptyList()
+        val d = density.coerceIn(0f, 1f)
+        if (d <= 0.05f) return emptyList()
+
+        val coats = arrayOf(
+            floatArrayOf(0.14f, 0.18f, 0.30f), // Midnight Navy
+            floatArrayOf(0.40f, 0.13f, 0.19f), // Burgundy Velvet
+            floatArrayOf(0.13f, 0.27f, 0.23f), // Deep Emerald
+            floatArrayOf(0.24f, 0.23f, 0.26f), // Charcoal Slate
+            floatArrayOf(0.46f, 0.38f, 0.29f), // Warm Champagne
+            floatArrayOf(0.26f, 0.16f, 0.32f), // Royal Plum
+            floatArrayOf(0.18f, 0.25f, 0.36f), // Sapphire Suit
+            floatArrayOf(0.32f, 0.20f, 0.16f)  // Espresso Tweed
+        )
+        val skins = arrayOf(
+            floatArrayOf(0.86f, 0.68f, 0.56f),
+            floatArrayOf(0.75f, 0.56f, 0.44f),
+            floatArrayOf(0.92f, 0.77f, 0.66f),
+            floatArrayOf(0.62f, 0.44f, 0.34f)
+        )
+        val hairs = arrayOf(
+            floatArrayOf(0.08f, 0.07f, 0.08f), // Jet Black
+            floatArrayOf(0.22f, 0.14f, 0.08f), // Chestnut Brown
+            floatArrayOf(0.48f, 0.36f, 0.20f), // Honey Blonde
+            floatArrayOf(0.34f, 0.16f, 0.09f), // Auburn
+            floatArrayOf(0.58f, 0.56f, 0.54f)  // Silver
+        )
+
+        val seats = ArrayList<InstancedAudienceSeat>(220)
+        var seq = 0
+        fun pushSeat(x: Float, y: Float, z: Float) {
+            val h = ((seq * 73856093) xor (x * 19349663).toInt() xor (z * 83492791).toInt())
+            val posH = if (h == Int.MIN_VALUE) 0 else kotlin.math.abs(h)
+            val coat = coats[posH % coats.size]
+            val skin = skins[(posH / 7) % skins.size]
+            val hair = hairs[(posH / 13) % hairs.size]
+            val yawToStage = kotlin.math.atan2(-x.toDouble(), -(z - 0.5).toDouble()).toFloat()
+            val scale = 0.90f + ((posH % 17) / 17f) * 0.18f
+            val phase = ((posH % 100) / 100f) * (Math.PI.toFloat() * 2f)
+            val cheerW = 0.55f + ((posH % 11) / 11f) * 0.45f
+            seats.add(
+                InstancedAudienceSeat(
+                    x = x, y = y, z = z,
+                    yawRad = yawToStage,
+                    scale = scale,
+                    phase = phase,
+                    cheerWeight = cheerW,
+                    coatR = coat[0], coatG = coat[1], coatB = coat[2],
+                    skinR = skin[0], skinG = skin[1], skinB = skin[2],
+                    hairR = hair[0], hairG = hair[1], hairB = hair[2]
+                )
+            )
+            seq++
+        }
+
+        if (env == PerformanceEnvironmentPreset.CONCERT_HALL) {
+            val floorY = FLOOR_Y - 0.30f
+            // Rear Orchestra rows behind the hero rigged GLB rows (z > 15.8)
+            val rearRows = listOf(16.6f, 18.2f, 19.8f, 21.4f, 23.0f)
+            val orchCols = listOf(-11.2f, -9.8f, -8.4f, -7.0f, -5.6f, -2.5f, -1.2f, 0.1f, 1.4f, 2.7f, 5.6f, 7.0f, 8.4f, 9.8f, 11.2f)
+            val activeRear = (1 + (d * (rearRows.size - 1)).toInt()).coerceIn(1, rearRows.size)
+            for (r in 0 until activeRear) {
+                for (cx in orchCols) pushSeat(cx, floorY, rearRows[r])
+            }
+            // Mezzanine 1st Balcony (y=+2.65f, clear center aisles ±4.2f)
+            val mezzRows = listOf(17.5f, 19.2f, 20.9f, 22.6f)
+            val balCols = listOf(-14.6f, -13.1f, -11.6f, -10.1f, -8.6f, -7.1f, -5.6f, -2.6f, -1.3f, 0.0f, 1.3f, 2.6f, 5.6f, 7.1f, 8.6f, 10.1f, 11.6f, 13.1f, 14.6f)
+            val activeMezz = (2 + (d * (mezzRows.size - 2)).toInt()).coerceIn(1, mezzRows.size)
+            for (r in 0 until activeMezz) {
+                val tierY = 2.65f + r * 0.28f
+                for (cx in balCols) pushSeat(cx, tierY, mezzRows[r])
+            }
+            // Upper 2nd Gallery Balcony (y=+5.85f)
+            val galleryRows = listOf(19.9f, 21.6f, 23.3f)
+            val activeGal = (1 + (d * (galleryRows.size - 1)).toInt()).coerceIn(1, galleryRows.size)
+            for (r in 0 until activeGal) {
+                val tierY = 5.85f + r * 0.30f
+                for (cx in balCols) pushSeat(cx, tierY, galleryRows[r])
+            }
+            // Side Opera Boxes facing inward toward grand piano
+            for (side in listOf(-1f, 1f)) {
+                for (bz in listOf(7.8f, 9.6f, 11.4f, 13.2f)) {
+                    pushSeat(side * 13.4f, 2.65f, bz)
+                    if (d >= 0.4f) pushSeat(side * 14.9f, 2.82f, bz)
+                    if (d >= 0.6f) pushSeat(side * 13.6f, 5.85f, bz + 1.8f)
+                }
+            }
+        } else {
+            // Theatre Stage rear & elevated balcony rows
+            val rearRows = listOf(11.0f, 12.6f, 14.2f)
+            val cols = listOf(-6.8f, -5.4f, -4.0f, -2.6f, -1.2f, 0.2f, 1.6f, 3.0f, 4.4f, 5.8f, 7.2f)
+            val activeRear = (1 + (d * (rearRows.size - 1)).toInt()).coerceIn(1, rearRows.size)
+            for (r in 0 until activeRear) {
+                for (cx in cols) pushSeat(cx, FLOOR_Y + r * 0.22f, rearRows[r])
+            }
+        }
+        return seats
     }
 
     /**

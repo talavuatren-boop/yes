@@ -437,6 +437,7 @@ private class PerformanceSceneRenderer(
     private var theatreGlb: GlbGpuModel? = null
     private var theatreLoadAttempted = false
     private var audienceGlb: SkinnedGlbCharacter? = null
+    private val instancedAudience = InstancedAudienceRenderer()
     private val glbRootM = FloatArray(16)
 
     private lateinit var boxMesh: GpuMesh
@@ -546,6 +547,7 @@ private class PerformanceSceneRenderer(
         uprightPianoGlb = GlbModelLoader.loadFromAssets(appContext, "upright-piano.glb")?.let { GlbGpuModel(it) }
         auditoriumGlb = GlbModelLoader.loadFromAssets(appContext, "auditorium-hall-interior.glb")?.let { GlbGpuModel(it) }
         audienceGlb = SkinnedGlbCharacter.loadFromAssets(appContext, "whythetrick-character.glb")?.also { it.initGl() }
+        instancedAudience.initGl()
 
         boxMesh = GpuMesh(PerformanceSceneMeshBuilder.buildUnitBox())
         cylMesh = GpuMesh(PerformanceSceneMeshBuilder.buildCylinder(24, 1.0f))
@@ -589,6 +591,7 @@ private class PerformanceSceneRenderer(
         auditoriumGlb?.release(); auditoriumGlb = null
         theatreGlb?.release(); theatreGlb = null
         audienceGlb?.release(); audienceGlb = null
+        instancedAudience.release()
         textures.release()
         boxMesh.release(); cylMesh.release(); taperedCylMesh.release()
         sphereMesh.release(); shadowDiscMesh.release()
@@ -730,6 +733,24 @@ private class PerformanceSceneRenderer(
                     sphereMesh = sphereMesh,
                     boxMesh = boxMesh
                 )
+            }
+        }
+        if (s.showAudience && s.qualityTier.drawEnvironmentProps &&
+            (env == PerformanceEnvironmentPreset.CONCERT_HALL || env == PerformanceEnvironmentPreset.THEATRE_STAGE)
+        ) {
+            val crowdSeats = PerformanceRoomRenderer.instancedAudienceSeatsFor(env, s.audienceDensity)
+            if (crowdSeats.isNotEmpty()) {
+                instancedAudience.draw(
+                    vpMatrix = vpM,
+                    seats = crowdSeats,
+                    timeSec = frame?.audiencePhase ?: 0f,
+                    applauseIntensity = frame?.applauseIntensity ?: 0f,
+                    env = env,
+                    camX = camX, camY = camY, camZ = camZ,
+                    lightMult = lightMult * s.audienceVisibility.coerceIn(0.45f, 1f),
+                    fogR = fogR, fogG = fogG, fogB = fogB
+                )
+                GLES30.glUseProgram(program)
             }
         }
         drawSoftShadow(-0.35f, -1.258f, -1.95f, 3.6f, 3.8f, alpha = 0.68f)
