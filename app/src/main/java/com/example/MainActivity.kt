@@ -212,6 +212,12 @@ fun PianoStudioAppShell(
     DisposableEffect(liveMicTranscriber) {
         onDispose { liveMicTranscriber.stop() }
     }
+    val mediaChordSyncEngine = remember(context) { com.example.music.harmony.MediaChordSyncEngine(context.applicationContext) }
+    var chordSyncPlan by remember { mutableStateOf<com.example.music.harmony.SongArrangementPlan?>(null) }
+    var chordSyncAnalyzing by remember { mutableStateOf(false) }
+    var chordSyncStage by remember { mutableStateOf("") }
+    var chordSyncProgressPct by remember { mutableIntStateOf(0) }
+    var chordSyncError by remember { mutableStateOf<String?>(null) }
     val liveMicPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -231,6 +237,40 @@ fun PianoStudioAppShell(
     var tutorialLibraryShowFaq by remember { mutableStateOf(false) }
     var activeWalkthroughContext by remember { mutableStateOf<TutorialModuleContext?>(null) }
     val appScope = rememberCoroutineScope()
+    val chordSyncMediaPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            chordSyncError = null
+            chordSyncAnalyzing = true
+            chordSyncStage = "Đang đọc file âm thanh / video..."
+            chordSyncProgressPct = 8
+            appScope.launch {
+                runCatching {
+                    mediaChordSyncEngine.analyzeMediaUri(
+                        uri = uri,
+                        onProgress = { stage, pct ->
+                            chordSyncStage = stage
+                            chordSyncProgressPct = pct
+                        }
+                    )
+                }.onSuccess { result ->
+                    chordSyncPlan = result
+                    chordSyncAnalyzing = false
+                    viewModel.postStatusMessage("Đã phân tích xong: ${result.estimatedKeyLabel} · ${result.tempoBpm} BPM · ${result.measures.size} ô nhịp.")
+                }.onFailure { err ->
+                    chordSyncAnalyzing = false
+                    chordSyncError = err.message ?: "Không thể phân tích file media này."
+                }
+            }
+        }
+    }
 
     fun openTutorialArticle(article: TutorialArticle) {
         tutorialStore.markViewed(article.id)
@@ -502,6 +542,8 @@ fun PianoStudioAppShell(
             currentRoute == StudioDestination.LEARN.route ||
             currentRoute == StudioDestination.PERFORMANCE_3D.route ||
             currentRoute == StudioDestination.DAW_STUDIO.route ||
+            currentRoute == StudioDestination.CHORD_SYNC.route ||
+            currentRoute == StudioDestination.LIVE_SHEET.route ||
             currentRoute == OWNER_DASHBOARD_ROUTE
         val showChrome = !(studioFullscreen && currentRoute == StudioDestination.STUDIO.route) &&
             !(playerFocusMode && currentRoute == StudioDestination.PLAYER.route) &&
@@ -593,7 +635,9 @@ fun PianoStudioAppShell(
                                 }
                                 val isMoreActive = currentRoute == StudioDestination.HANDS.route ||
                                     currentRoute == StudioDestination.PERFORMANCE_3D.route ||
-                                    currentRoute == StudioDestination.AI_LAB.route
+                                    currentRoute == StudioDestination.AI_LAB.route ||
+                                    currentRoute == StudioDestination.CHORD_SYNC.route ||
+                                    currentRoute == StudioDestination.LIVE_SHEET.route
                                 NavigationBarItem(
                                     selected = isMoreActive || showMoreNavSheet,
                                     onClick = { showMoreNavSheet = true },
@@ -654,6 +698,8 @@ fun PianoStudioAppShell(
                                 StudioDestination.PERFORMANCE_3D -> "3D"
                                 StudioDestination.DAW_STUDIO -> "Studio"
                                 StudioDestination.AI_LAB -> "AI Lab"
+                                StudioDestination.CHORD_SYNC -> "Hợp âm"
+                                StudioDestination.LIVE_SHEET -> "Ghi Sheet"
                             }
                             NavigationRailItem(
                                 selected = selected,
@@ -977,6 +1023,16 @@ fun PianoStudioAppShell(
                         }
 
                         composable(StudioDestination.AI_LAB.route) {
+                            var playingStyleId by remember { mutableStateOf<String?>(null) }
+                            var stylePreviewJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+                            DisposableEffect(Unit) {
+                                onDispose {
+                                    stylePreviewJob?.cancel()
+                                    stylePreviewJob = null
+                                    playingStyleId = null
+                                }
+                            }
+                            val activeNotationScore = (activeContent as? LoadedScoreContent.Notation)?.score
                             AiMusicLabScreen(
                                 audioImportInfo = audioImportInfo,
                                 transcriptionState = transcriptionState,
@@ -1084,7 +1140,232 @@ fun PianoStudioAppShell(
                                 onOpenMidiSheet = {
                                     viewModel.refreshMidiDevices()
                                     showMidiSheet = true
+                                },
+                                activeScore = activeNotationScore,
+                                playingStyleId = playingStyleId,
+                                onAuditionMidis = { midis ->
+                                    if (midis.isNotEmpty()) {
+                                        appScope.launch {
+                                            midis.forEach { midi -> viewModel.playbackEngine.triggerManualKeyDown(midi) }
+                                            kotlinx.coroutines.delay(950L)
+                                            midis.forEach { midi -> viewModel.playbackEngine.triggerManualKeyUp(midi) }
+                                        }
+                                    }
+                                },
+                                onPlayStylePreview = { style, rootMidi, isMinor ->
+                                    stylePreviewJob?.cancel()
+                                    val notes = com.example.music.harmony.HarmonyRhythmAnalyzer.buildPreviewNotes(
+                                        style = style,
+                                        rootMidi = rootMidi,
+                                        isMinor = isMinor,
+                                        bpm = style.defaultBpm,
+                                        bars = 2
+                                    )
+                                    playingStyleId = style.id
+                                    stylePreviewJob = appScope.launch {
+                                        val activeHeld = mutableSetOf<Int>()
+                                        try {
+                                            val startWall = System.currentTimeMillis()
+                                            val grouped = notes.groupBy { it.startMs }.toSortedMap()
+                                            for ((offsetMs, batch) in grouped) {
+                                                val waitMs = (offsetMs - (System.currentTimeMillis() - startWall)).coerceAtLeast(0L)
+                                                if (waitMs > 0L) kotlinx.coroutines.delay(waitMs)
+                                                batch.forEach { note ->
+                                                    viewModel.playbackEngine.triggerManualKeyDown(note.midi)
+                                                    activeHeld.add(note.midi)
+                                                    launch {
+                                                        kotlinx.coroutines.delay(note.durationMs)
+                                                        viewModel.playbackEngine.triggerManualKeyUp(note.midi)
+                                                        activeHeld.remove(note.midi)
+                                                    }
+                                                }
+                                            }
+                                            val tailMs = notes.maxOfOrNull { it.startMs + it.durationMs } ?: 600L
+                                            val remain = (tailMs - (System.currentTimeMillis() - startWall)).coerceAtLeast(0L)
+                                            if (remain > 0L) kotlinx.coroutines.delay(remain)
+                                        } finally {
+                                            activeHeld.toList().forEach { viewModel.playbackEngine.triggerManualKeyUp(it) }
+                                            if (playingStyleId == style.id) playingStyleId = null
+                                        }
+                                    }
+                                },
+                                onStopStylePreview = {
+                                    stylePreviewJob?.cancel()
+                                    stylePreviewJob = null
+                                    playingStyleId = null
+                                },
+                                onOpenChordSyncMode = {
+                                    navigateTo(StudioDestination.CHORD_SYNC)
+                                },
+                                onOpenLiveSheetMode = {
+                                    navigateTo(StudioDestination.LIVE_SHEET)
                                 }
+                            )
+                        }
+
+                        composable(StudioDestination.LIVE_SHEET.route) {
+                            LivePianoSheetScreen(
+                                liveMicSnapshot = liveMicSnapshot,
+                                connectedMidiCount = connectedMidiDevices.size,
+                                onBack = ::navigateBack,
+                                onStartLiveMic = {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.RECORD_AUDIO
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) {
+                                        liveMicTranscriber.start().onFailure { err ->
+                                            viewModel.postStatusMessage(err.message ?: "Không thể mở Microphone.")
+                                        }
+                                    } else {
+                                        liveMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                },
+                                onPauseLiveMic = { liveMicTranscriber.pause() },
+                                onResumeLiveMic = { liveMicTranscriber.resume() },
+                                onStopLiveMic = {
+                                    val captured = liveMicTranscriber.stop()
+                                    viewModel.postStatusMessage("Đã dừng Ghi Sheet — thu được ${captured.size} nốt.")
+                                },
+                                onUndoLastNote = { liveMicTranscriber.undoLastNote() },
+                                onClearLiveMic = { liveMicTranscriber.clear() },
+                                onExportScore = { bpm, ts, grid ->
+                                    val doc = liveMicTranscriber.buildScoreDocument(
+                                        title = "Bản thu Piano trực tiếp",
+                                        tempoBpm = bpm,
+                                        timeSignature = ts,
+                                        quantizeGrid = grid
+                                    )
+                                    viewModel.openStudioScoreDocument(doc) {
+                                        navigateTo(StudioDestination.STUDIO)
+                                    }
+                                },
+                                onUploadAudio = {
+                                    navigateTo(StudioDestination.AI_LAB)
+                                    mediaTranscribePicker.launch(arrayOf("audio/*", "video/*"))
+                                },
+                                onOpenMidiSheet = {
+                                    viewModel.refreshMidiDevices()
+                                    showMidiSheet = true
+                                },
+                                onOpenWaterfall = { navigateTo(StudioDestination.PLAYER) },
+                                onManualKeyDown = { midi -> viewModel.playbackEngine.triggerManualKeyDown(midi) },
+                                onManualKeyUp = { midi -> viewModel.playbackEngine.triggerManualKeyUp(midi) }
+                            )
+                        }
+
+                        composable(StudioDestination.CHORD_SYNC.route) {
+                            var playingStyleId by remember { mutableStateOf<String?>(null) }
+                            var stylePreviewJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+                            DisposableEffect(Unit) {
+                                onDispose {
+                                    stylePreviewJob?.cancel()
+                                    stylePreviewJob = null
+                                    playingStyleId = null
+                                }
+                            }
+                            val activeNotationScore = (activeContent as? LoadedScoreContent.Notation)?.score
+                            ChordSyncTrainerScreen(
+                                plan = chordSyncPlan,
+                                isAnalyzing = chordSyncAnalyzing,
+                                analyzeStage = chordSyncStage,
+                                analyzeProgressPct = chordSyncProgressPct,
+                                errorMessage = chordSyncError,
+                                activeScore = activeNotationScore,
+                                playingStyleId = playingStyleId,
+                                onBack = ::navigateBack,
+                                onPickMedia = {
+                                    chordSyncMediaPicker.launch(arrayOf("video/*", "audio/*"))
+                                },
+                                onUseActiveScore = {
+                                    activeNotationScore?.let { sc ->
+                                        chordSyncError = null
+                                        chordSyncPlan = com.example.music.harmony.AccompanimentStyleEngine.fromScoreDocument(
+                                            score = sc,
+                                            tier = com.example.music.harmony.ArrangementTier.BASIC
+                                        )
+                                    }
+                                },
+                                onChangeTier = { newTier ->
+                                    chordSyncPlan?.let { cur ->
+                                        chordSyncPlan = com.example.music.harmony.AccompanimentStyleEngine.transposePlan(
+                                            source = cur,
+                                            newTransposeSemitones = cur.transposeSemitones,
+                                            newTier = newTier
+                                        )
+                                    }
+                                },
+                                onTranspose = { semitones ->
+                                    chordSyncPlan?.let { cur ->
+                                        chordSyncPlan = com.example.music.harmony.AccompanimentStyleEngine.transposePlan(
+                                            source = cur,
+                                            newTransposeSemitones = semitones,
+                                            newTier = cur.tier
+                                        )
+                                    }
+                                },
+                                onSendToScore = {
+                                    chordSyncPlan?.let { cur ->
+                                        val doc = com.example.music.harmony.AccompanimentStyleEngine.buildScoreDocument(cur)
+                                        viewModel.openStudioScoreDocument(doc) {
+                                            navigateTo(StudioDestination.STUDIO)
+                                        }
+                                    }
+                                },
+                                onManualKeyDown = { midi -> viewModel.playbackEngine.triggerManualKeyDown(midi) },
+                                onManualKeyUp = { midi -> viewModel.playbackEngine.triggerManualKeyUp(midi) },
+                                onAuditionMidis = { midis ->
+                                    if (midis.isNotEmpty()) {
+                                        appScope.launch {
+                                            midis.forEach { midi -> viewModel.playbackEngine.triggerManualKeyDown(midi) }
+                                            kotlinx.coroutines.delay(900L)
+                                            midis.forEach { midi -> viewModel.playbackEngine.triggerManualKeyUp(midi) }
+                                        }
+                                    }
+                                },
+                                onPlayStylePreview = { style, rootMidi, isMinor ->
+                                    stylePreviewJob?.cancel()
+                                    val notes = com.example.music.harmony.HarmonyRhythmAnalyzer.buildPreviewNotes(
+                                        style = style,
+                                        rootMidi = rootMidi,
+                                        isMinor = isMinor,
+                                        bpm = style.defaultBpm,
+                                        bars = 2
+                                    )
+                                    playingStyleId = style.id
+                                    stylePreviewJob = appScope.launch {
+                                        val activeHeld = mutableSetOf<Int>()
+                                        try {
+                                            val startWall = System.currentTimeMillis()
+                                            val grouped = notes.groupBy { it.startMs }.toSortedMap()
+                                            for ((offsetMs, batch) in grouped) {
+                                                val waitMs = (offsetMs - (System.currentTimeMillis() - startWall)).coerceAtLeast(0L)
+                                                if (waitMs > 0L) kotlinx.coroutines.delay(waitMs)
+                                                batch.forEach { note ->
+                                                    viewModel.playbackEngine.triggerManualKeyDown(note.midi)
+                                                    activeHeld.add(note.midi)
+                                                    launch {
+                                                        kotlinx.coroutines.delay(note.durationMs)
+                                                        viewModel.playbackEngine.triggerManualKeyUp(note.midi)
+                                                        activeHeld.remove(note.midi)
+                                                    }
+                                                }
+                                            }
+                                            val tailMs = notes.maxOfOrNull { it.startMs + it.durationMs } ?: 600L
+                                            val remain = (tailMs - (System.currentTimeMillis() - startWall)).coerceAtLeast(0L)
+                                            if (remain > 0L) kotlinx.coroutines.delay(remain)
+                                        } finally {
+                                            activeHeld.toList().forEach { viewModel.playbackEngine.triggerManualKeyUp(it) }
+                                            if (playingStyleId == style.id) playingStyleId = null
+                                        }
+                                    }
+                                },
+                                onStopStylePreview = {
+                                    stylePreviewJob?.cancel()
+                                    stylePreviewJob = null
+                                    playingStyleId = null
+                                },
+                                onClearError = { chordSyncError = null }
                             )
                         }
                     }
@@ -1287,10 +1568,12 @@ fun PianoStudioAppShell(
                     }
                 }
                 listOf(
+                    Triple(StudioDestination.LIVE_SHEET, "Ghi Sheet Trực Tiếp", "Phòng thu khắc nốt trực tiếp · FFT 24 băng · MIDI/Micro → Sheet"),
+                    Triple(StudioDestination.CHORD_SYNC, "Hợp âm & Đệm MP4/MP3", "Đối chiếu từng giây video/audio · Sheet trên · Phím sáng dưới"),
                     Triple(StudioDestination.LEARN, "Học đàn (Learn Mode)", "Sheet lớn + phím Waterfall không tay, Bấm nốt & Nhạc lý"),
                     Triple(StudioDestination.HANDS, "Waterfall Hands", "Practice with animated LH/RH fingers"),
                     Triple(StudioDestination.PERFORMANCE_3D, "3D Performance Studio", "Grand & Upright pianist stage"),
-                    Triple(StudioDestination.AI_LAB, "AI Music Lab", "PDF / MIDI / Audio / Video & Live Mic → Sheet")
+                    Triple(StudioDestination.AI_LAB, "AI Music Lab", "PDF / MIDI / Audio / Video & Tách Stem → Sheet")
                 ).forEach { (dest, title, subtitle) ->
                     val selected = currentRoute == dest.route
                     Surface(
@@ -1738,4 +2021,6 @@ private fun iconForDestination(dest: StudioDestination, selected: Boolean) = whe
     StudioDestination.PERFORMANCE_3D -> if (selected) Icons.Filled.ViewInAr else Icons.Outlined.ViewInAr
     StudioDestination.DAW_STUDIO -> if (selected) Icons.Filled.GraphicEq else Icons.Outlined.Tune
     StudioDestination.AI_LAB -> Icons.Filled.AutoAwesome
+    StudioDestination.CHORD_SYNC -> if (selected) Icons.Filled.GraphicEq else Icons.Outlined.GraphicEq
+    StudioDestination.LIVE_SHEET -> if (selected) Icons.Filled.Mic else Icons.Outlined.Mic
 }

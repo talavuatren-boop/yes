@@ -61,7 +61,9 @@ fun ArrangementTimeline(
     var renameTarget by remember { mutableStateOf<StudioTrack?>(null) }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Compact Clip & Track toolbar
+        // Clean Context-Aware Clip & Track toolbar (no clipped disabled clutter!)
+        val selTrack = project.tracks.firstOrNull { it.id == selectedTrackId }
+        val selClip = selTrack?.clips?.firstOrNull { it.id == selectedClipId }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -76,129 +78,122 @@ fun ArrangementTimeline(
                 onClick = { showAddTrackDialog = true },
                 modifier = Modifier.testTag("studio_add_track_button")
             )
-            val selTrack = project.tracks.firstOrNull { it.id == selectedTrackId }
-            val selClip = selTrack?.clips?.firstOrNull { it.id == selectedClipId }
-            OutlinedButton(
-                onClick = {
-                    val t = selTrack ?: return@OutlinedButton
-                    val startBeat = ((currentPlayheadBeat / 4.0).toInt() * 4.0)
-                    val newClip = StudioClip(
-                        name = "${t.instrument.shortName} Clip",
-                        startBeat = startBeat,
-                        lengthBeats = 4.0
-                    )
-                    onUpdateTrack(t.id) { it.copy(clips = it.clips + newClip) }
-                    onSelectClip(t.id, newClip.id)
-                },
-                enabled = selTrack != null,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                shape = StudioTokens.ControlShape,
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text("+ Clip", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
-            }
-            OutlinedButton(
-                onClick = {
-                    val t = selTrack ?: return@OutlinedButton
-                    val cl = selClip ?: return@OutlinedButton
-                    onOpenClipInPianoRoll(t.id, cl.id)
-                },
-                enabled = selClip != null && selClip.kind == StudioClipKind.MIDI,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                shape = StudioTokens.ControlShape,
-                modifier = Modifier.heightIn(min = 48.dp).testTag("studio_open_clip_pianoroll")
-            ) {
-                Text("Sửa nốt", style = MaterialTheme.typography.labelMedium, color = c.secondary, maxLines = 1, softWrap = false)
-            }
-            IconButton(
-                onClick = {
-                    val t = selTrack ?: return@IconButton
-                    val cl = selClip ?: return@IconButton
-                    val copy = cl.copy(id = UUID.randomUUID().toString(), name = "${cl.name} (2)", startBeat = cl.startBeat + cl.lengthBeats)
-                    onUpdateTrack(t.id) { it.copy(clips = it.clips + copy) }
-                    onSelectClip(t.id, copy.id)
-                },
-                enabled = selClip != null,
-                modifier = Modifier.minimumInteractiveComponentSize()
-            ) {
-                Icon(Icons.Outlined.ContentCopy, contentDescription = "Nhân đôi clip", tint = if (selClip != null) c.textPrimary else c.textMuted, modifier = Modifier.size(18.dp))
-            }
-            IconButton(
-                onClick = {
-                    val t = selTrack ?: return@IconButton
-                    val cl = selClip ?: return@IconButton
-                    val mid = cl.lengthBeats / 2.0
-                    if (mid >= 1.0) {
-                        val first = cl.copy(lengthBeats = mid, notes = cl.notes.filter { it.startBeat < mid })
-                        val second = cl.copy(
-                            id = UUID.randomUUID().toString(),
-                            name = "${cl.name} B",
-                            startBeat = cl.startBeat + mid,
-                            lengthBeats = mid,
-                            notes = cl.notes.filter { it.startBeat >= mid }.map { it.copy(id = UUID.randomUUID().toString(), startBeat = it.startBeat - mid) }
+            if (selTrack != null) {
+                OutlinedButton(
+                    onClick = {
+                        val startBeat = ((currentPlayheadBeat / 4.0).toInt() * 4.0)
+                        val newClip = StudioClip(
+                            name = "${selTrack.instrument.shortName} Clip",
+                            startBeat = startBeat,
+                            lengthBeats = 4.0
                         )
-                        onUpdateTrack(t.id) { it.copy(clips = it.clips.flatMap { x -> if (x.id == cl.id) listOf(first, second) else listOf(x) }) }
+                        onUpdateTrack(selTrack.id) { it.copy(clips = it.clips + newClip) }
+                        onSelectClip(selTrack.id, newClip.id)
+                    },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    shape = StudioTokens.ControlShape,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("+ Clip", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                }
+            }
+            if (selTrack != null && selClip != null) {
+                if (selClip.kind == StudioClipKind.MIDI) {
+                    OutlinedButton(
+                        onClick = { onOpenClipInPianoRoll(selTrack.id, selClip.id) },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        shape = StudioTokens.ControlShape,
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("studio_open_clip_pianoroll")
+                    ) {
+                        Text("Sửa nốt", style = MaterialTheme.typography.labelMedium, color = c.secondary, maxLines = 1, softWrap = false)
                     }
-                },
-                enabled = selClip != null && selClip.lengthBeats >= 2.0,
-                modifier = Modifier.minimumInteractiveComponentSize()
-            ) {
-                Icon(Icons.Outlined.ContentCut, contentDescription = "Cắt đôi clip", tint = if (selClip != null && selClip.lengthBeats >= 2.0) c.textPrimary else c.textMuted, modifier = Modifier.size(18.dp))
+                }
+                IconButton(
+                    onClick = {
+                        val copy = selClip.copy(id = UUID.randomUUID().toString(), name = "${selClip.name} (2)", startBeat = selClip.startBeat + selClip.lengthBeats)
+                        onUpdateTrack(selTrack.id) { it.copy(clips = it.clips + copy) }
+                        onSelectClip(selTrack.id, copy.id)
+                    },
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(Icons.Outlined.ContentCopy, contentDescription = "Nhân đôi clip", tint = c.textPrimary, modifier = Modifier.size(18.dp))
+                }
+                IconButton(
+                    onClick = {
+                        val mid = selClip.lengthBeats / 2.0
+                        if (mid >= 1.0) {
+                            val first = selClip.copy(lengthBeats = mid, notes = selClip.notes.filter { it.startBeat < mid })
+                            val second = selClip.copy(
+                                id = UUID.randomUUID().toString(),
+                                name = "${selClip.name} B",
+                                startBeat = selClip.startBeat + mid,
+                                lengthBeats = mid,
+                                notes = selClip.notes.filter { it.startBeat >= mid }.map { it.copy(id = UUID.randomUUID().toString(), startBeat = it.startBeat - mid) }
+                            )
+                            onUpdateTrack(selTrack.id) { it.copy(clips = it.clips.flatMap { x -> if (x.id == selClip.id) listOf(first, second) else listOf(x) }) }
+                        }
+                    },
+                    enabled = selClip.lengthBeats >= 2.0,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(Icons.Outlined.ContentCut, contentDescription = "Cắt đôi clip", tint = if (selClip.lengthBeats >= 2.0) c.textPrimary else c.textMuted, modifier = Modifier.size(18.dp))
+                }
+                IconButton(
+                    onClick = {
+                        onUpdateTrack(selTrack.id) { it.copy(clips = it.clips.filterNot { x -> x.id == selClip.id }) }
+                    },
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(Icons.Outlined.Delete, contentDescription = "Xoá clip", tint = c.error, modifier = Modifier.size(18.dp))
+                }
             }
-            IconButton(
-                onClick = {
-                    val t = selTrack ?: return@IconButton
-                    val cl = selClip ?: return@IconButton
-                    onUpdateTrack(t.id) { it.copy(clips = it.clips.filterNot { x -> x.id == cl.id }) }
-                },
-                enabled = selClip != null,
-                modifier = Modifier.minimumInteractiveComponentSize()
-            ) {
-                Icon(Icons.Outlined.Delete, contentDescription = "Xoá clip", tint = if (selClip != null) c.error else c.textMuted, modifier = Modifier.size(18.dp))
-            }
-            IconButton(
-                onClick = { timelineZoom = (timelineZoom * 0.8f).coerceAtLeast(0.55f) },
-                modifier = Modifier.minimumInteractiveComponentSize().testTag("timeline_zoom_out")
-            ) {
-                Icon(Icons.Outlined.ZoomOut, contentDescription = "Thu nhỏ Timeline", tint = c.textSecondary, modifier = Modifier.size(18.dp))
-            }
-            IconButton(
-                onClick = { timelineZoom = (timelineZoom * 1.25f).coerceAtMost(2.6f) },
-                modifier = Modifier.minimumInteractiveComponentSize().testTag("timeline_zoom_in")
-            ) {
-                Icon(Icons.Outlined.ZoomIn, contentDescription = "Phóng to Timeline", tint = c.textSecondary, modifier = Modifier.size(18.dp))
+            if (project.tracks.isNotEmpty()) {
+                IconButton(
+                    onClick = { timelineZoom = (timelineZoom * 0.8f).coerceAtLeast(0.55f) },
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("timeline_zoom_out")
+                ) {
+                    Icon(Icons.Outlined.ZoomOut, contentDescription = "Thu nhỏ Timeline", tint = c.textSecondary, modifier = Modifier.size(18.dp))
+                }
+                IconButton(
+                    onClick = { timelineZoom = (timelineZoom * 1.25f).coerceAtMost(2.6f) },
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("timeline_zoom_in")
+                ) {
+                    Icon(Icons.Outlined.ZoomIn, contentDescription = "Phóng to Timeline", tint = c.textSecondary, modifier = Modifier.size(18.dp))
+                }
             }
         }
 
         HorizontalDivider(thickness = StudioTokens.BorderHairline, color = c.border)
 
-        // Bar ruler header
-        Row(modifier = Modifier.fillMaxWidth().height(32.dp).background(c.surfaceElevated)) {
-            Box(
-                modifier = Modifier.width(134.dp).fillMaxHeight().background(c.surface).padding(horizontal = 8.dp),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                Text("${project.tracks.size} TRACKS", style = MaterialTheme.typography.labelSmall, color = c.secondary, maxLines = 1)
-            }
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .horizontalScroll(hScroll)
-            ) {
-                for (bar in 0 until project.totalBars) {
-                    val barStartBeat = bar * project.timeSigNumerator.toDouble()
-                    val inLoop = project.loopEnabled && barStartBeat >= project.loopStartBeat && barStartBeat < project.loopEndBeat
-                    Box(
-                        modifier = Modifier
-                            .width(beatWidthDp * project.timeSigNumerator)
-                            .fillMaxHeight()
-                            .background(if (inLoop) c.secondaryContainer.copy(alpha = 0.45f) else Color.Transparent)
-                            .clickable { onSeek(barStartBeat) }
-                            .padding(start = 6.dp),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        Text("${bar + 1}", style = MaterialTheme.typography.labelSmall, color = if (inLoop) c.secondary else c.textMuted, maxLines = 1)
+        // Bar ruler header (only shown when tracks exist)
+        if (project.tracks.isNotEmpty()) {
+            Row(modifier = Modifier.fillMaxWidth().height(32.dp).background(c.surfaceElevated)) {
+                Box(
+                    modifier = Modifier.width(134.dp).fillMaxHeight().background(c.surface).padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Text("${project.tracks.size} TRACKS", style = MaterialTheme.typography.labelSmall, color = c.secondary, maxLines = 1)
+                }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .horizontalScroll(hScroll)
+                ) {
+                    for (bar in 0 until project.totalBars) {
+                        val barStartBeat = bar * project.timeSigNumerator.toDouble()
+                        val inLoop = project.loopEnabled && barStartBeat >= project.loopStartBeat && barStartBeat < project.loopEndBeat
+                        Box(
+                            modifier = Modifier
+                                .width(beatWidthDp * project.timeSigNumerator)
+                                .fillMaxHeight()
+                                .background(if (inLoop) c.secondaryContainer.copy(alpha = 0.45f) else Color.Transparent)
+                                .clickable { onSeek(barStartBeat) }
+                                .padding(start = 6.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Text("${bar + 1}", style = MaterialTheme.typography.labelSmall, color = if (inLoop) c.secondary else c.textMuted, maxLines = 1)
+                        }
                     }
                 }
             }
@@ -212,37 +207,76 @@ fun ArrangementTimeline(
                 .verticalScroll(rememberScrollState())
         ) {
             if (project.tracks.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 48.dp),
-                    contentAlignment = Alignment.Center
+                val quickStarters = listOf(
+                    Triple(StudioInstrumentType.ACOUSTIC_GRAND, "Piano", Icons.Outlined.Piano),
+                    Triple(StudioInstrumentType.ACOUSTIC_GUITAR, "Guitar", Icons.Outlined.MusicNote),
+                    Triple(StudioInstrumentType.DRUM_KIT, "Trống", Icons.Outlined.GridView),
+                    Triple(StudioInstrumentType.VOCAL_TENOR, "Vocal", Icons.Outlined.Mic),
+                    Triple(StudioInstrumentType.VIOLIN, "Violin", Icons.Outlined.GraphicEq),
+                    Triple(StudioInstrumentType.BASS, "Bass", Icons.Outlined.Equalizer)
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    Icon(
+                        imageVector = Icons.Outlined.LibraryMusic,
+                        contentDescription = null,
+                        tint = c.primary,
+                        modifier = Modifier.size(36.dp)
+                    )
+                    Text(
+                        text = "Bắt đầu nhanh với 1 chạm",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = c.textPrimary
+                    )
+                    Text(
+                        text = "Chọn nhạc cụ bên dưới để tạo Track đầu tiên ngay:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.textSecondary
+                    )
                     Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.MusicNote,
-                            contentDescription = null,
-                            tint = c.textMuted,
-                            modifier = Modifier.size(36.dp)
-                        )
-                        Text(
-                            text = "Chưa có Track nào",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = c.textPrimary
-                        )
-                        Text(
-                            text = "Nhấn + Track để thêm đàn piano, guitar, nhạc cụ Việt Nam, vocal hoặc trống.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = c.textSecondary
-                        )
-                        StudioPrimaryButton(
-                            text = "+ Thêm Track đầu tiên",
-                            onClick = { showAddTrackDialog = true },
-                            modifier = Modifier.testTag("studio_empty_add_track")
-                        )
+                        quickStarters.chunked(3).forEach { rowItems ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                rowItems.forEach { (inst, label, icon) ->
+                                    Surface(
+                                        onClick = { onAddTrack(inst) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = c.surface,
+                                        border = BorderStroke(1.dp, c.border),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 68.dp)
+                                            .testTag("studio_quick_${inst.name.lowercase()}")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(10.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(icon, contentDescription = label, tint = c.primary, modifier = Modifier.size(22.dp))
+                                            Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = c.textPrimary, maxLines = 1)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
+                    StudioPrimaryButton(
+                        text = "+ Chọn trong kho nhạc cụ",
+                        onClick = { showAddTrackDialog = true },
+                        modifier = Modifier.testTag("studio_empty_add_track")
+                    )
                 }
             }
             project.tracks.forEach { track ->

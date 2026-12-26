@@ -113,7 +113,8 @@ object FingeringAnalyzer {
                     }
                 } else {
                     val prevChord = groups[step - 1]
-                    val prevMidi = anchorMidiForGroup(prevChord, hand)
+                    val prevMidi = anchorMidiForGroup(prevChord, hand, ev.midiNumber)
+                    val prevAnchorMidi = prevMidi
                     for (f in 0..4) {
                         if (fixedFinger != null && f + 1 != fixedFinger) continue
                         val uCost = unaryCost(ev.midiNumber, f + 1)
@@ -122,7 +123,17 @@ object FingeringAnalyzer {
                         for (pf in 0..4) {
                             val prevCost = dp[step - 1][pf]
                             if (!prevCost.isFinite()) continue
-                            val total = prevCost + transitionCost(hand, prevMidi, pf + 1, ev.midiNumber, f + 1) + uCost
+                            val prevEdgeMidi = if (prevChord.size > 1) {
+                                val prePrev = chordAssignments[step - 1]
+                                if (prePrev != null) {
+                                    // Find the chord note actually played by finger pf+1, or closest note to ev.midiNumber.
+                                    val matchIdx = prePrev.indexOfFirst { it == pf + 1 }
+                                    if (matchIdx >= 0) prevChord[matchIdx].midiNumber else prevAnchorMidi
+                                } else prevAnchorMidi
+                            } else {
+                                prevMidi
+                            }
+                            val total = prevCost + transitionCost(hand, prevEdgeMidi, pf + 1, ev.midiNumber, f + 1) + uCost
                             if (total < bestCost) {
                                 bestCost = total
                                 bestPrev = pf
@@ -146,7 +157,7 @@ object FingeringAnalyzer {
             }
         }
         if (!bestLastCost.isFinite()) {
-            bestLast = if (hand == Hand.RIGHT) 2 else 2
+            bestLast = 2
         }
 
         var curF = bestLast
@@ -170,21 +181,23 @@ object FingeringAnalyzer {
         }
     }
 
-    private fun anchorMidiForGroup(group: List<PlaybackNoteEvent>, hand: Hand): Int {
-        return if (group.size == 1) {
-            group.first().midiNumber
-        } else if (hand == Hand.RIGHT) {
-            group.last().midiNumber
-        } else {
-            group.first().midiNumber
+    private fun anchorMidiForGroup(
+        group: List<PlaybackNoteEvent>,
+        hand: Hand,
+        targetMidi: Int? = null
+    ): Int {
+        if (group.size == 1) return group.first().midiNumber
+        if (targetMidi != null) {
+            return group.minByOrNull { abs(it.midiNumber - targetMidi) }?.midiNumber ?: group.first().midiNumber
         }
+        return if (hand == Hand.RIGHT) group.last().midiNumber else group.first().midiNumber
     }
 
     private fun unaryCost(midi: Int, finger: Int): Float {
         var cost = 0f
         if (finger == 1 && isBlackMidiKey(midi)) cost += 3.8f
         if (finger == 5 && isBlackMidiKey(midi)) cost += 1.4f
-        if (finger in 2..4) cost -= 0.1f
+        if (finger in 2..4) cost -= 0.02f
         return cost
     }
 
@@ -195,78 +208,103 @@ object FingeringAnalyzer {
         curMidi: Int,
         curFinger: Int
     ): Float {
+        // Compute exact physical white-key distance (1.0 = adjacent white key, 0.5 = half step into black key).
+        val rawDw = whiteKeyPosition(curMidi) - whiteKeyPosition(prevMidi)
         val rawDp = curMidi - prevMidi
-        // Mirror pitch direction for Left Hand so finger 1=top, 5=bottom behaves symmetrically to RH 1=bottom, 5=top
+        // Mirror direction for Left Hand so finger 1=top, 5=bottom matches RH 1=bottom, 5=top symmetrically.
+        val dw = if (hand == Hand.RIGHT) rawDw else -rawDw
         val dp = if (hand == Hand.RIGHT) rawDp else -rawDp
         val df = curFinger - prevFinger
+        val curBlack = isBlackMidiKey(curMidi)
+        val prevBlack = isBlackMidiKey(prevMidi)
 
-        // Repeated pitch
+        // Repeated pitch: mild preference to keep same finger on slow notes or alternate neighboring fingers
         if (dp == 0) {
             return when {
-                df == 0 -> 0.45f
-                abs(df) == 1 -> 0.18f
-                else -> 0.75f + abs(df) * 0.25f
+                df == 0 -> 0.25f
+                abs(df) == 1 -> 0.35f
+                else -> 1.1f + abs(df) * 0.35f
             }
         }
 
-        // Large leap reset: allow ergonomic hand relocation
-        if (abs(dp) >= 10) {
-            val naturalEdge = if (dp > 0) {
-                if (curFinger in 1..2) 0.5f else 1.8f
+        // Large leap reset (>= octave or ~6 white keys): clean hand reposition onto natural edge finger
+        if (abs(dw) >= 6.5f) {
+            val naturalEdge = if (dw > 0f) {
+                if (curFinger in 1..2) 0.35f else 2.2f
             } else {
-                if (curFinger in 4..5) 0.5f else 1.8f
+                if (curFinger in 4..5) 0.35f else 2.2f
             }
-            return 2.6f + abs(dp) * 0.08f + naturalEdge
+            return 2.8f + abs(dw) * 0.14f + naturalEdge
         }
 
-        // Ascending in RH / Descending in LH (dp > 0)
-        if (dp > 0) {
+        // Ascending in RH / Descending in LH (dw > 0)
+        if (dw > 0f) {
             if (df > 0) {
-                // ~1.65 semitones (~1 white key) per adjacent finger avoids unnecessary splaying
-                val idealDp = df * 1.65f
-                val stretchErr = abs(dp - idealDp)
-                val overStretch = if (dp > df * 3 + 1) (dp - (df * 3 + 1)) * 1.85f else 0f
-                return stretchErr * 0.48f + overStretch
+                // Exact natural hand span: ~1.0 white key per adjacent finger step (1-2-3-4-5 on C-D-E-F-G = 0 error!)
+                val idealDw = df.toFloat()
+                val err = abs(dw - idealDw)
+                val maxComfortDw = when {
+                    prevFinger == 1 && curFinger == 2 -> 2.8f
+                    prevFinger == 1 -> df + 1.8f
+                    prevFinger == 3 && curFinger == 4 -> 1.9f
+                    prevFinger == 4 && curFinger == 5 -> 1.9f
+                    else -> df + 1.2f
+                }
+                val overStretch = if (dw > maxComfortDw) (dw - maxComfortDw) * 2.8f else 0f
+                val cramped = if (dw < df * 0.45f) (df * 0.45f - dw) * 1.4f else 0f
+                val thumbBlackJump = if (prevFinger == 1 && curBlack) 0.35f else 0f
+                return err * 0.55f + overStretch + cramped + thumbBlackJump
             }
             if (df == 0) {
-                return 2.4f + dp * 0.55f
+                // Sliding the exact same finger onto a different key is clumsy unless leaping
+                return 3.4f + dw * 1.2f
             }
-            // Thumb-under crossing (prevFinger 2..4 -> curFinger 1)
-            if (curFinger == 1 && prevFinger in 2..4 && dp <= 5) {
+            // Thumb-under crossing (prevFinger 2..4 -> curFinger 1), standard in all major/minor scales
+            if (curFinger == 1 && prevFinger in 2..4 && dw <= 2.8f) {
                 val comfort = when (prevFinger) {
-                    3 -> 1.00f
-                    4 -> 1.25f
-                    else -> 1.50f
+                    3 -> 0.70f // Classic C-D-E(3)-F(1)
+                    4 -> 1.05f // Used when black key pushes crossing past 3 (e.g. Bb(4)-C(1))
+                    else -> 1.55f
                 }
-                val blackPenalty = if (isBlackMidiKey(curMidi)) 2.5f else 0f
-                return comfort + dp * 0.15f + blackPenalty
+                val blackLandingPenalty = if (curBlack) 4.2f else 0f
+                val blackPivotBonus = if (prevBlack && !curBlack) -0.25f else 0f
+                return (comfort + abs(dw - 1.0f) * 0.55f + blackLandingPenalty + blackPivotBonus).coerceAtLeast(0.4f)
             }
             // Awkward non-thumb cross-over
-            return 9.5f + dp * 1.1f + abs(df) * 1.2f
+            return 11.0f + dw * 1.8f + abs(df) * 1.4f
         }
 
-        // Descending in RH / Ascending in LH (dp < 0)
-        val absDp = -dp
+        // Descending in RH / Ascending in LH (dw < 0)
+        val absDw = -dw
         if (df < 0) {
             val absDf = -df
-            val idealDp = absDf * 1.65f
-            val stretchErr = abs(absDp - idealDp)
-            val overStretch = if (absDp > absDf * 3 + 1) (absDp - (absDf * 3 + 1)) * 1.85f else 0f
-            return stretchErr * 0.48f + overStretch
+            val idealDw = absDf.toFloat()
+            val err = abs(absDw - idealDw)
+            val maxComfortDw = when {
+                curFinger == 1 && prevFinger == 2 -> 2.8f
+                curFinger == 1 -> absDf + 1.8f
+                prevFinger == 4 && curFinger == 3 -> 1.9f
+                prevFinger == 5 && curFinger == 4 -> 1.9f
+                else -> absDf + 1.2f
+            }
+            val overStretch = if (absDw > maxComfortDw) (absDw - maxComfortDw) * 2.8f else 0f
+            val cramped = if (absDw < absDf * 0.45f) (absDf * 0.45f - absDw) * 1.4f else 0f
+            return err * 0.55f + overStretch + cramped
         }
         if (df == 0) {
-            return 2.4f + absDp * 0.55f
+            return 3.4f + absDw * 1.2f
         }
-        // Finger-over thumb (prevFinger 1 -> curFinger 2..4)
-        if (prevFinger == 1 && curFinger in 2..4 && absDp <= 5) {
+        // Finger-over thumb (prevFinger 1 -> curFinger 2..4), mirror of thumb-under
+        if (prevFinger == 1 && curFinger in 2..4 && absDw <= 2.8f) {
             val comfort = when (curFinger) {
-                3 -> 1.05f
-                4 -> 1.25f
-                else -> 1.55f
+                3 -> 0.72f // Classic F(1)-E(3)-D-C
+                4 -> 1.08f // Used when black key pushes crossing past 3 (e.g. C(1)-Bb(4))
+                else -> 1.60f
             }
-            return comfort + absDp * 0.15f
+            val blackTakeoffPenalty = if (prevBlack) 3.5f else 0f
+            return comfort + abs(absDw - 1.0f) * 0.55f + blackTakeoffPenalty
         }
-        return 9.5f + absDp * 1.1f + abs(df) * 1.2f
+        return 11.0f + absDw * 1.8f + abs(df) * 1.4f
     }
 
     private fun whiteKeyPosition(midi: Int): Float {
@@ -303,7 +341,7 @@ object FingeringAnalyzer {
             count == 2 -> {
                 if (hand == Hand.RIGHT) {
                     when {
-                        whiteSpan <= 1.2f -> if (lowBlack && !highBlack) intArrayOf(2, 1) else if (lowBlack) intArrayOf(2, 3) else intArrayOf(1, 2)
+                        whiteSpan <= 1.2f -> if (lowBlack) intArrayOf(2, 3) else intArrayOf(1, 2)
                         whiteSpan <= 2.3f -> if (lowBlack && highBlack) intArrayOf(2, 4) else if (lowBlack) intArrayOf(2, 3) else intArrayOf(1, 3)
                         whiteSpan <= 3.3f -> if (lowBlack && !highBlack) intArrayOf(2, 5) else intArrayOf(1, 4)
                         whiteSpan <= 4.3f -> intArrayOf(1, 5)
@@ -311,7 +349,7 @@ object FingeringAnalyzer {
                     }
                 } else {
                     when {
-                        whiteSpan <= 1.2f -> if (highBlack && !lowBlack) intArrayOf(3, 2) else intArrayOf(2, 1)
+                        whiteSpan <= 1.2f -> if (highBlack) intArrayOf(3, 2) else intArrayOf(2, 1)
                         whiteSpan <= 2.3f -> if (lowBlack && highBlack) intArrayOf(4, 2) else if (highBlack) intArrayOf(4, 2) else intArrayOf(3, 1)
                         whiteSpan <= 3.3f -> if (highBlack) intArrayOf(5, 2) else intArrayOf(4, 1)
                         else -> intArrayOf(5, 1)
@@ -326,16 +364,16 @@ object FingeringAnalyzer {
                     when {
                         whiteSpan <= 2.3f -> intArrayOf(1, 2, 3) // compact cluster e.g. C-D-E
                         whiteSpan <= 3.4f -> intArrayOf(1, 2, 4) // e.g. C-D-F or C-E-F
-                        gap1 <= 1.5f && gap2 >= 2.2f -> intArrayOf(1, 2, 5) // 1st inversion triad e.g. E-G-C
-                        gap2 <= 1.5f && gap1 >= 2.2f -> intArrayOf(1, 3, 5) // 2nd inversion e.g. G-C-E
+                        gap1 <= 2.1f && gap2 >= 2.8f -> intArrayOf(1, 2, 5) // 1st inversion triad e.g. E-G-C
+                        gap2 <= 2.1f && gap1 >= 2.8f -> intArrayOf(1, 3, 5) // 2nd inversion e.g. G-C-E
                         else -> intArrayOf(1, 3, 5) // root-position triad e.g. C-E-G
                     }
                 } else {
                     when {
                         whiteSpan <= 2.3f -> intArrayOf(3, 2, 1)
                         whiteSpan <= 3.4f -> intArrayOf(4, 2, 1)
-                        gap1 >= 2.2f && gap2 <= 1.5f -> intArrayOf(5, 2, 1)
-                        gap1 <= 1.5f && gap2 >= 2.2f -> intArrayOf(5, 3, 1)
+                        gap1 >= 2.8f && gap2 <= 2.1f -> intArrayOf(5, 2, 1) // 2nd inversion e.g. G-C-E
+                        gap1 <= 2.1f && gap2 >= 2.8f -> intArrayOf(5, 3, 1) // 1st inversion e.g. E-G-C
                         else -> intArrayOf(5, 3, 1)
                     }
                 }
@@ -357,7 +395,7 @@ object FingeringAnalyzer {
             }
         }
 
-        // Preserve any explicit user/score finger numbers while ensuring uniqueness for <= 5 notes
+        // Preserve explicit score finger numbers while guaranteeing uniqueness & natural order for <= 5 notes
         val out = IntArray(count) { idx ->
             sorted[idx].finger?.takeIf { it in 1..5 } ?: auto[idx]
         }
@@ -372,7 +410,7 @@ object FingeringAnalyzer {
                     used.add(f)
                 }
             }
-            // Keep monotonic order across pitches for clean non-crossed chords
+            // Keep strictly monotonic pitch→finger order for clean non-crossed chords
             out.sort()
             if (hand == Hand.LEFT) out.reverse()
         }

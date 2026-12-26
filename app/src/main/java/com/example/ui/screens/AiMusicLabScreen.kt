@@ -41,7 +41,9 @@ import com.example.ai.TranscriptionEngineMode
 import com.example.ai.VerificationIssue
 import com.example.music.audio.LiveMicSnapshot
 import com.example.music.audio.LiveMicState
+import com.example.music.harmony.RhythmStyleProfile
 import com.example.music.model.Pitch
+import com.example.music.model.ScoreDocument
 import com.example.music.omr.EngineHealthInfo
 import com.example.music.omr.MultiEngineConsensusResult
 import com.example.ui.components.MultiEngineOmrCard
@@ -116,7 +118,14 @@ fun AiMusicLabScreen(
     onStopLiveMic: () -> Unit = {},
     onClearLiveMic: () -> Unit = {},
     onConvertLiveMicToScore: () -> Unit = {},
-    onOpenMidiSheet: () -> Unit = {}
+    onOpenMidiSheet: () -> Unit = {},
+    activeScore: ScoreDocument? = null,
+    playingStyleId: String? = null,
+    onAuditionMidis: (List<Int>) -> Unit = {},
+    onPlayStylePreview: (RhythmStyleProfile, Int, Boolean) -> Unit = { _, _, _ -> },
+    onStopStylePreview: () -> Unit = {},
+    onOpenChordSyncMode: () -> Unit = {},
+    onOpenLiveSheetMode: () -> Unit = {}
 ) {
     val c = StudioTheme.colors
     val capabilities = LocalPianoAiCapabilities.modules
@@ -270,211 +279,106 @@ fun AiMusicLabScreen(
                 )
             }
 
-            // Live Microphone -> Live Sheet -> MIDI Card
+            // Standalone Live Piano Audio -> Sheet console shortcut (old inline card removed)
             item {
-                val micListening = liveMicSnapshot.state == LiveMicState.LISTENING
-                val micPaused = liveMicSnapshot.state == LiveMicState.PAUSED
-                val hasCaptured = liveMicSnapshot.capturedNotes.isNotEmpty()
-                val bassCount = liveMicSnapshot.capturedNotes.count { it.isBass }
-                val melodyCount = liveMicSnapshot.capturedNotes.size - bassCount
-                StudioCard(
-                    goldAccent = micListening,
-                    containerColor = panelBg,
-                    contentPadding = PaddingValues(14.dp)
+                Surface(
+                    color = c.surface,
+                    border = BorderStroke(1.dp, c.border),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        Surface(
+                            color = Color(0xFFE11D48).copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Outlined.Mic,
+                                    contentDescription = null,
+                                    tint = Color(0xFFE11D48),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Live Mic → Sheet → MIDI",
+                                text = "Mode riêng: Ghi Sheet Trực Tiếp",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = c.textPrimary
                             )
                             Text(
-                                text = "AudioRecord FFT thời gian thực · Tách Bass (<C4) / Melody (≥C4) & cảnh báo nốt chưa chắc chắn",
+                                text = "Giao diện phòng thu mới · FFT 24 băng · Chỉnh BPM/lưới 1/4–1/16 · Undo & xuất Sheet",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = c.textSecondary
                             )
                         }
-                        StudioStatusBadge(
-                            text = when (liveMicSnapshot.state) {
-                                LiveMicState.LISTENING -> "Đang nghe"
-                                LiveMicState.PAUSED -> "Tạm dừng"
-                                LiveMicState.ERROR -> "Lỗi Mic"
-                                LiveMicState.IDLE -> "Sẵn sàng"
-                            },
-                            tone = when (liveMicSnapshot.state) {
-                                LiveMicState.LISTENING -> StudioBadgeTone.ONLINE
-                                LiveMicState.PAUSED -> StudioBadgeTone.INFO
-                                LiveMicState.ERROR -> StudioBadgeTone.OFFLINE
-                                LiveMicState.IDLE -> StudioBadgeTone.NOT_CONFIGURED
-                            },
-                            showDot = true
+                        StudioSecondaryButton(
+                            text = "Mở phòng thu",
+                            icon = Icons.Outlined.OpenInNew,
+                            onClick = onOpenLiveSheetMode,
+                            modifier = Modifier.testTag("open_live_sheet_from_ai_lab")
                         )
                     }
+                }
+            }
 
-                    if (connectedMidiCount > 0) {
-                        Surface(
-                            color = c.successContainer,
-                            border = BorderStroke(1.dp, c.success.copy(alpha = 0.45f)),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(Icons.Outlined.Cable, contentDescription = null, tint = c.success, modifier = Modifier.size(18.dp))
-                                Text(
-                                    text = "Đã kết nối $connectedMidiCount bàn phím MIDI — ưu tiên dữ liệu MIDI thật chính xác 100% thay vì ước lượng mic.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = c.success,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                TextButton(
-                                    onClick = onOpenMidiSheet,
-                                    modifier = Modifier.minimumInteractiveComponentSize()
-                                ) {
-                                    Text("MIDI", fontWeight = FontWeight.Bold, color = c.success)
-                                }
-                            }
-                        }
-                    }
-
-                    liveMicSnapshot.errorMessage?.let { err ->
-                        Text(
-                            text = err,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = c.error
-                        )
-                    }
-
-                    // Live RMS bar & Chord / Confidence telemetry
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        LinearProgressIndicator(
-                            progress = { liveMicSnapshot.rmsLevel.coerceIn(0f, 1f) },
-                            color = if (micListening) c.primary else c.textMuted,
-                            trackColor = c.surfaceElevated,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Hợp âm: ${liveMicSnapshot.activeChordLabel}",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = c.primary
-                            )
-                            Text(
-                                text = "Tin cậy: ${(liveMicSnapshot.averageConfidence * 100).toInt()}% · $melodyCount Melody · $bassCount Bass",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = c.textSecondary
-                            )
-                        }
-                        if (liveMicSnapshot.activeMidis.isNotEmpty()) {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(liveMicSnapshot.activeMidis) { midi ->
-                                    val isBass = midi < 60
-                                    Surface(
-                                        color = if (isBass) c.secondaryContainer else c.primaryContainer,
-                                        shape = RoundedCornerShape(6.dp)
-                                    ) {
-                                        Text(
-                                            text = "${Pitch.fromMidi(midi).label} (${if (isBass) "Bass" else "Mel"})",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (isBass) c.secondary else c.onPrimaryContainer,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
+            // Standalone Chord & Accompaniment Trainer shortcut (separated from AI Lab)
+            item {
+                Surface(
+                    color = c.primaryContainer.copy(alpha = 0.42f),
+                    border = BorderStroke(1.dp, c.primary.copy(alpha = 0.35f)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        if (!micListening && !micPaused) {
-                            StudioPrimaryButton(
-                                text = "Bắt đầu nghe",
-                                icon = Icons.Outlined.Mic,
-                                onClick = onStartLiveMic,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("live_mic_start_button")
-                            )
-                        } else if (micListening) {
-                            StudioSecondaryButton(
-                                text = "Tạm dừng",
-                                icon = Icons.Outlined.Pause,
-                                onClick = onPauseLiveMic,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("live_mic_pause_button")
-                            )
-                            StudioPrimaryButton(
-                                text = "Dừng",
-                                icon = Icons.Outlined.Stop,
-                                onClick = onStopLiveMic,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("live_mic_stop_button")
-                            )
-                        } else {
-                            StudioPrimaryButton(
-                                text = "Tiếp tục",
-                                icon = Icons.Outlined.PlayArrow,
-                                onClick = onResumeLiveMic,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("live_mic_resume_button")
-                            )
-                            StudioSecondaryButton(
-                                text = "Dừng",
-                                icon = Icons.Outlined.Stop,
-                                onClick = onStopLiveMic,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("live_mic_stop_button")
-                            )
-                        }
-                    }
-
-                    if (hasCaptured) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Surface(
+                            color = c.primary,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.size(38.dp)
                         ) {
-                            StudioPrimaryButton(
-                                text = "Mở thành Sheet (${liveMicSnapshot.capturedNotes.size} nốt)",
-                                icon = Icons.Outlined.MusicNote,
-                                onClick = onConvertLiveMicToScore,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("live_mic_to_score_button")
-                            )
-                            IconButton(
-                                onClick = onClearLiveMic,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("live_mic_clear_button")
-                            ) {
-                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Xoá bản thu", tint = c.error)
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Outlined.GraphicEq,
+                                    contentDescription = null,
+                                    tint = c.onPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Mode riêng: Hợp âm & Đệm MP4/MP3",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = c.textPrimary
+                            )
+                            Text(
+                                text = "Đối chiếu từng giây video/audio · Sheet trên · Phím sáng dưới · Cơ bản / Ballad / Rock dồn dập",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = c.textSecondary
+                            )
+                        }
+                        StudioPrimaryButton(
+                            text = "Mở ngay",
+                            icon = Icons.Outlined.OpenInNew,
+                            onClick = onOpenChordSyncMode,
+                            modifier = Modifier.testTag("open_chord_sync_from_ai_lab")
+                        )
                     }
                 }
             }
@@ -1139,27 +1043,76 @@ private fun TranscriptionProgressCard(
                     Text("Cancel", color = c.textMuted)
                 }
             }
+            // Harmono-inspired stage pills (Preparing -> Writing notes -> Finishing)
+            val stageIdx = when {
+                progressPct >= 85 -> 2
+                progressPct >= 20 -> 1
+                else -> 0
+            }
+            val stageNames = listOf("Chuẩn bị", "Viết nốt nhạc", "Hoàn tất")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                stageNames.forEachIndexed { idx, label ->
+                    val active = idx == stageIdx
+                    val done = idx < stageIdx
+                    Surface(
+                        color = when {
+                            active -> c.primaryContainer
+                            done -> c.successContainer
+                            else -> c.surface
+                        },
+                        border = BorderStroke(
+                            0.8.dp,
+                            when {
+                                active -> c.primary.copy(alpha = 0.6f)
+                                done -> c.success.copy(alpha = 0.5f)
+                                else -> c.border
+                            }
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = if (done) "✓ $label" else label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (active || done) FontWeight.Bold else FontWeight.Normal,
+                            color = when {
+                                active -> c.onPrimaryContainer
+                                done -> c.success
+                                else -> c.textMuted
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
             if (progressPct in 1..100) {
                 LinearProgressIndicator(
                     progress = { (progressPct / 100f).coerceIn(0.05f, 1f) },
-                    color = c.secondary,
+                    color = c.primary,
                     trackColor = c.bg,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(4.dp)
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(3.dp))
                 )
                 Text(
-                    text = "Studio AI progress: $progressPct%",
+                    text = "Tiến độ chuyển đổi: $progressPct%",
                     style = MaterialTheme.typography.labelSmall,
-                    color = c.secondary
+                    color = c.primary
                 )
             } else {
                 LinearProgressIndicator(
-                    color = c.secondary,
+                    color = c.primary,
                     trackColor = c.bg,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(4.dp)
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(3.dp))
                 )
             }
         }

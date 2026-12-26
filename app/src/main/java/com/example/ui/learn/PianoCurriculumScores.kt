@@ -96,10 +96,10 @@ internal object PianoCurriculumScores {
         val measures: List<ScoreMeasure> = when (lesson.id) {
             // ── Stage 1: Foundations (1..12) ──
             "l01" -> listOf(
-                meas(1, listOf(n(60, 0.0, 2.0, Hand.RIGHT, 1), n(60, 2.0, 2.0, Hand.RIGHT, 1), n(48, 0.0, 4.0, Hand.LEFT, 5))),
-                meas(2, listOf(n(62, 0.0, 2.0, Hand.RIGHT, 2), n(60, 2.0, 2.0, Hand.RIGHT, 1), n(48, 0.0, 4.0, Hand.LEFT, 5))),
-                meas(3, listOf(n(60, 0.0, 1.0, Hand.RIGHT, 1), n(62, 1.0, 1.0, Hand.RIGHT, 2), n(64, 2.0, 2.0, Hand.RIGHT, 3), n(48, 0.0, 4.0, Hand.LEFT, 5))),
-                meas(4, listOf(n(60, 0.0, 4.0, Hand.RIGHT, 1), n(48, 0.0, 4.0, Hand.LEFT, 5)))
+                meas(1, listOf(n(60, 0.0, 2.0, Hand.RIGHT, 1), n(60, 2.0, 2.0, Hand.RIGHT, 1))),
+                meas(2, listOf(n(62, 0.0, 2.0, Hand.RIGHT, 2), n(60, 2.0, 2.0, Hand.RIGHT, 1))),
+                meas(3, listOf(n(60, 0.0, 1.0, Hand.RIGHT, 1), n(62, 1.0, 1.0, Hand.RIGHT, 2), n(64, 2.0, 2.0, Hand.RIGHT, 3))),
+                meas(4, listOf(n(60, 0.0, 4.0, Hand.RIGHT, 1)))
             )
             "l02" -> listOf(
                 meas(1, rhSeq(listOf(60, 62, 64, 65), 1.0, fingers = listOf(1, 2, 3, 4)) + listOf(n(48, 0.0, 4.0, Hand.LEFT, 5))),

@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import com.example.music.harmony.HarmonyRhythmAnalyzer
 import com.example.music.model.Hand
 import com.example.music.model.KeySignature
 import com.example.music.model.NoteType
@@ -13,6 +14,7 @@ import com.example.music.model.ScoreFormat
 import com.example.music.model.ScoreMeasure
 import com.example.music.model.ScoreNote
 import com.example.music.model.TimeSignature
+import kotlin.math.abs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,16 +42,128 @@ data class LiveDetectedNote(
     val isBass: Boolean
 )
 
+enum class QuantizeGrid(val stepsPerBeat: Int, val label: String) {
+    QUARTER(1, "1/4"),
+    EIGHTH(2, "1/8"),
+    SIXTEENTH(4, "1/16")
+}
+
 data class LiveMicSnapshot(
     val state: LiveMicState = LiveMicState.IDLE,
     val rmsLevel: Float = 0f,
     val activeMidis: List<Int> = emptyList(),
     val activeChordLabel: String = "—",
+    val estimatedKeyLabel: String = "C Major",
     val averageConfidence: Float = 0f,
     val elapsedMs: Long = 0L,
     val capturedNotes: List<LiveDetectedNote> = emptyList(),
+    val spectrumBins: List<Float> = emptyList(),
     val errorMessage: String? = null
 )
+
+/**
+ * Pure-Kotlin live-capture engraver turning raw detected notes into a clean,
+ * properly quantized, chord-grouped Grand Staff [ScoreDocument].
+ */
+object LiveScoreEngraver {
+    fun estimateKeySignature(notes: List<LiveDetectedNote>): Pair<KeySignature, String> {
+        if (notes.isEmpty()) return KeySignature(0, "major") to "C Major"
+        val weights = notes.map { (it.midi % 12) to (it.durationMs / 1000.0).coerceAtLeast(0.08) }
+        val (rootPc, isMinor, _) = HarmonyRhythmAnalyzer.estimateKey(weights)
+        val relMajorPc = if (isMinor) (rootPc + 3) % 12 else rootPc
+        val fifths = when (relMajorPc) {
+            0 -> 0; 7 -> 1; 2 -> 2; 9 -> 3; 4 -> 4; 11 -> 5; 6 -> 6
+            5 -> -1; 10 -> -2; 3 -> -3; 8 -> -4; 1 -> -5
+            else -> 0
+        }
+        val ks = KeySignature(fifths = fifths, mode = if (isMinor) "minor" else "major")
+        return ks to ks.displayName
+    }
+
+    fun buildScoreDocument(
+        rawNotes: List<LiveDetectedNote>,
+        title: String = "Bản thu Piano trực tiếp",
+        tempoBpm: Int = 96,
+        timeSignature: TimeSignature = TimeSignature(4, 4),
+        quantizeGrid: QuantizeGrid = QuantizeGrid.EIGHTH,
+        minConfidence: Float = 0.42f,
+        splitMidi: Int = 60
+    ): ScoreDocument {
+        val filtered = rawNotes.filter { it.confidence >= minConfidence && it.durationMs >= 75L }
+            .sortedWith(compareBy({ it.startMs }, { it.midi }))
+        val (keySig, _) = estimateKeySignature(filtered)
+        val preferFlat = keySig.fifths < 0
+        val bpm = tempoBpm.coerceIn(40, 220)
+        val msPerBeat = 60_000.0 / bpm
+        val beatsPerBar = timeSignature.measureQuarterBeats.coerceAtLeast(1.5)
+        val grid = quantizeGrid.stepsPerBeat.toDouble()
+        val minStep = 1.0 / grid
+
+        val measureMap = LinkedHashMap<Int, ArrayList<ScoreNote>>()
+        val lastBeatByHand = mutableMapOf<Hand, Double>()
+
+        // Normalize startMs relative to the first sounded note so bars start cleanly at beat 0
+        val originMs = filtered.firstOrNull()?.startMs ?: 0L
+
+        filtered.forEachIndexed { idx, dn ->
+            val shiftedMs = (dn.startMs - originMs).coerceAtLeast(0L)
+            val rawBeat = shiftedMs / msPerBeat
+            val qStart = (rawBeat * grid).roundToInt() / grid
+            val measureIdx = (qStart / beatsPerBar).toInt()
+            val beatInBar = (qStart - measureIdx * beatsPerBar).coerceIn(0.0, (beatsPerBar - minStep).coerceAtLeast(0.0))
+            val qDurRaw = ((dn.durationMs / msPerBeat) * grid).roundToInt().coerceAtLeast(1) / grid
+            val qDur = qDurRaw.coerceAtMost((beatsPerBar - beatInBar).coerceAtLeast(minStep))
+            val (noteType, dotCount) = NoteType.fromDurationWithDots(qDur)
+            val hand = if (dn.midi < splitMidi) Hand.LEFT else Hand.RIGHT
+            val globalKeyBeat = qStart
+            val prevGlobal = lastBeatByHand[hand]
+            val chordWithPrev = prevGlobal != null && abs(prevGlobal - globalKeyBeat) < 0.01
+            lastBeatByHand[hand] = globalKeyBeat
+
+            val sn = ScoreNote(
+                id = "lm_${idx}_${dn.id}",
+                pitch = Pitch.fromMidi(dn.midi, preferFlat = preferFlat),
+                isRest = false,
+                hand = hand,
+                staff = if (hand == Hand.RIGHT) 1 else 2,
+                voice = if (hand == Hand.RIGHT) 1 else 2,
+                startBeatInMeasure = beatInBar,
+                durationBeats = qDur,
+                noteType = noteType,
+                dotted = dotCount > 0,
+                dotCount = dotCount,
+                chordWithPrevious = chordWithPrev,
+                velocity = (68 + (dn.confidence * 44f).toInt()).coerceIn(50, 120),
+                confidence = dn.confidence,
+                isUncertain = dn.confidence < 0.62f
+            )
+            measureMap.getOrPut(measureIdx) { ArrayList() }.add(sn)
+        }
+
+        val maxBar = measureMap.keys.maxOrNull() ?: 0
+        val measures = (0..maxBar).map { mIdx ->
+            ScoreMeasure(
+                number = mIdx + 1,
+                notes = measureMap[mIdx]?.sortedWith(compareBy({ it.hand.ordinal }, { it.startBeatInMeasure }, { it.pitch?.midiNumber ?: 0 })) ?: emptyList()
+            )
+        }
+
+        return ScoreDocument(
+            id = "live_mic_${System.currentTimeMillis()}",
+            title = title,
+            composer = "Live Piano Studio",
+            genre = "Live Transcription",
+            difficulty = "Auto",
+            keySignature = keySig,
+            timeSignature = timeSignature,
+            tempoBpm = bpm,
+            measures = measures,
+            sourceFormat = ScoreFormat.MIDI,
+            isEditable = true,
+            sourceProvenance = "Live Mic AudioRecord (FFT)"
+        )
+    }
+}
 
 /**
  * Real-time microphone pitch, bass/melody & chord transcriber using Android AudioRecord + Hann FFT.
@@ -202,14 +316,19 @@ class LiveMicTranscriber(
                         captured.takeLast(8).map { it.confidence }.average().toFloat()
                     } else 0f
 
+                    val specBins = if (rms >= 0.01f) computeSpectrumBins(mag, 24) else List(24) { 0f }
+                    val (_, estKeyLabel) = LiveScoreEngraver.estimateKeySignature(captured.takeLast(40))
+
                     _snapshot.value = LiveMicSnapshot(
                         state = LiveMicState.LISTENING,
                         rmsLevel = (rms * 5.0f).coerceIn(0f, 1f),
                         activeMidis = detected.map { it.first }.sorted(),
                         activeChordLabel = estimateChordLabel(detected.map { it.first }),
+                        estimatedKeyLabel = estKeyLabel,
                         averageConfidence = avgConf,
                         elapsedMs = totalElapsedMs,
-                        capturedNotes = captured.toList()
+                        capturedNotes = captured.toList(),
+                        spectrumBins = specBins
                     )
                 }
                 recorder.stop()
@@ -272,6 +391,17 @@ class LiveMicTranscriber(
         return captured.toList()
     }
 
+    fun undoLastNote(): Boolean {
+        if (captured.isEmpty()) return false
+        captured.removeAt(captured.lastIndex)
+        val (_, estKeyLabel) = LiveScoreEngraver.estimateKeySignature(captured)
+        _snapshot.value = _snapshot.value.copy(
+            capturedNotes = captured.toList(),
+            estimatedKeyLabel = estKeyLabel
+        )
+        return true
+    }
+
     fun clear() {
         stop()
         captured.clear()
@@ -280,62 +410,33 @@ class LiveMicTranscriber(
         _snapshot.value = LiveMicSnapshot()
     }
 
-    fun buildScoreDocument(title: String = "Live Mic Recording", tempoBpm: Int = 100): ScoreDocument {
-        val notes = captured.sortedBy { it.startMs }
-        val bpm = tempoBpm.coerceIn(40, 220)
-        val msPerBeat = 60_000.0 / bpm
-        val beatsPerBar = 4.0
+    fun buildScoreDocument(
+        title: String = "Bản thu Piano trực tiếp",
+        tempoBpm: Int = 96,
+        timeSignature: TimeSignature = TimeSignature(4, 4),
+        quantizeGrid: QuantizeGrid = QuantizeGrid.EIGHTH
+    ): ScoreDocument = LiveScoreEngraver.buildScoreDocument(
+        rawNotes = captured.toList(),
+        title = title,
+        tempoBpm = tempoBpm,
+        timeSignature = timeSignature,
+        quantizeGrid = quantizeGrid
+    )
 
-        val measureMap = LinkedHashMap<Int, ArrayList<ScoreNote>>()
-        notes.forEachIndexed { idx, dn ->
-            val rawBeat = dn.startMs / msPerBeat
-            val qStart = (rawBeat * 4.0).roundToInt() / 4.0
-            val measureIdx = (qStart / beatsPerBar).toInt()
-            val beatInBar = (qStart - measureIdx * beatsPerBar).coerceIn(0.0, beatsPerBar - 0.25)
-            val qDur = ((dn.durationMs / msPerBeat) * 2.0).roundToInt().coerceIn(1, 8) / 2.0
-            val (noteType, dotCount) = NoteType.fromDurationWithDots(qDur)
-            val hand = if (dn.isBass) Hand.LEFT else Hand.RIGHT
-            val sn = ScoreNote(
-                id = "lm_${idx}_${dn.id}",
-                pitch = Pitch.fromMidi(dn.midi),
-                isRest = false,
-                hand = hand,
-                staff = if (hand == Hand.RIGHT) 1 else 2,
-                voice = if (hand == Hand.RIGHT) 1 else 2,
-                startBeatInMeasure = beatInBar,
-                durationBeats = qDur,
-                noteType = noteType,
-                dotted = dotCount > 0,
-                dotCount = dotCount,
-                velocity = (72 + (dn.confidence * 42f).toInt()).coerceIn(50, 120),
-                confidence = dn.confidence,
-                isUncertain = dn.confidence < 0.68f
-            )
-            measureMap.getOrPut(measureIdx) { ArrayList() }.add(sn)
+    private fun computeSpectrumBins(mag: FloatArray, bands: Int): List<Float> {
+        val minHz = 80.0
+        val maxHz = 2200.0
+        val logRatio = ln(maxHz / minHz)
+        val maxMag = (mag.maxOrNull() ?: 1f).coerceAtLeast(0.05f)
+        return List(bands) { i ->
+            val f0 = minHz * kotlin.math.exp(logRatio * i / bands)
+            val f1 = minHz * kotlin.math.exp(logRatio * (i + 1) / bands)
+            val b0 = ((f0 * fftSize) / sampleRate).toInt().coerceIn(1, mag.size - 1)
+            val b1 = ((f1 * fftSize) / sampleRate).toInt().coerceIn(b0, mag.size - 1)
+            var peak = 0f
+            for (k in b0..b1) if (mag[k] > peak) peak = mag[k]
+            (peak / maxMag).coerceIn(0f, 1f)
         }
-
-        val maxBar = (measureMap.keys.maxOrNull() ?: 0)
-        val measures = (0..maxBar).map { mIdx ->
-            ScoreMeasure(
-                number = mIdx + 1,
-                notes = measureMap[mIdx]?.sortedBy { it.startBeatInMeasure } ?: emptyList()
-            )
-        }
-
-        return ScoreDocument(
-            id = "live_mic_${System.currentTimeMillis()}",
-            title = title,
-            composer = "Live Microphone",
-            genre = "Live Transcription",
-            difficulty = "Auto",
-            keySignature = KeySignature(0, "major"),
-            timeSignature = TimeSignature(4, 4),
-            tempoBpm = bpm,
-            measures = measures,
-            sourceFormat = ScoreFormat.MIDI,
-            isEditable = true,
-            sourceProvenance = "Live Mic AudioRecord (FFT)"
-        )
     }
 
     private fun extractSalientNotes(mag: FloatArray): List<Pair<Int, Float>> {

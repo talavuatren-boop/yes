@@ -126,8 +126,8 @@ class PerformanceAnimationEngine {
         val lookaheadBeats = 6.0
         val fallingNotes = ArrayList<FallingNoteVisual>(48)
 
-        val activeLeftEvents = ArrayList<Pair<PlaybackNoteEvent, Int>>(5)
-        val activeRightEvents = ArrayList<Pair<PlaybackNoteEvent, Int>>(5)
+        val activeLeftEvents = ArrayList<Pair<PlaybackNoteEvent?, Int>>(5)
+        val activeRightEvents = ArrayList<Pair<PlaybackNoteEvent?, Int>>(5)
 
         for (ev in cachedEvents) {
             val noteEnd = ev.startBeatGlobal + ev.durationBeats
@@ -155,30 +155,39 @@ class PerformanceAnimationEngine {
             }
         }
 
-        // Collision-free chord finger assignment so no simultaneous note is ever dropped.
+        // Include live manual key presses (touch / USB MIDI) in both keys and animated hands
+        for (m in playbackState.manualMidiKeys) {
+            val cm = m.coerceIn(21, 108)
+            val alreadySounding = activeByMidi[cm]
+            activeByMidi[cm] = true
+            val hand = activeMidiHands.getOrPut(cm) { if (cm < 60) Hand.LEFT else Hand.RIGHT }
+            if (!alreadySounding) {
+                if (hand == Hand.LEFT) {
+                    activeLeftEvents.add(null to cm)
+                } else {
+                    activeRightEvents.add(null to cm)
+                }
+            }
+        }
+
+        // Collision-free, non-crossed chord finger assignment so no simultaneous note is ever dropped.
         val leftAlloc = allocateChordFingers(
             notes = activeLeftEvents,
-            fingerHints = { ev -> (cachedFingers[ev.noteId] ?: playbackState.activeFingers[ev.noteId]) },
+            fingerHints = { ev -> ev?.let { cachedFingers[it.noteId] ?: playbackState.activeFingers[it.noteId] } },
             hand = Hand.LEFT
         )
         for ((finger, pair) in leftAlloc) {
             leftPressedByFinger[finger] = pair.second
-            leftActiveEventByFinger[finger] = pair.first
+            pair.first?.let { leftActiveEventByFinger[finger] = it }
         }
         val rightAlloc = allocateChordFingers(
             notes = activeRightEvents,
-            fingerHints = { ev -> (cachedFingers[ev.noteId] ?: playbackState.activeFingers[ev.noteId]) },
+            fingerHints = { ev -> ev?.let { cachedFingers[it.noteId] ?: playbackState.activeFingers[it.noteId] } },
             hand = Hand.RIGHT
         )
         for ((finger, pair) in rightAlloc) {
             rightPressedByFinger[finger] = pair.second
-            rightActiveEventByFinger[finger] = pair.first
-        }
-        // Include live manual key presses (touch / USB MIDI)
-        for (m in playbackState.manualMidiKeys) {
-            val cm = m.coerceIn(21, 108)
-            activeByMidi[cm] = true
-            activeMidiHands.putIfAbsent(cm, if (cm < 60) Hand.LEFT else Hand.RIGHT)
+            pair.first?.let { rightActiveEventByFinger[finger] = it }
         }
 
         // Smooth physical key travel depth (fast attack ~18ms, natural damper release ~70ms)
@@ -188,9 +197,9 @@ class PerformanceAnimationEngine {
             keyDepths[m] += (target - keyDepths[m]) * k
         }
 
-        // Compute context-aware palm center targets from active notes or nearest upcoming note
-        val leftCenterMidi = resolveTargetCenterMidi(leftPressedByFinger, Hand.LEFT, currentBeat, transposeTotal, fallback = 50)
-        val rightCenterMidi = resolveTargetCenterMidi(rightPressedByFinger, Hand.RIGHT, currentBeat, transposeTotal, fallback = 69)
+        // Compute context-aware palm center targets & upcoming finger hints from active or nearest upcoming note
+        val (leftCenterMidi, leftUpcomingFinger) = resolveTargetCenterMidi(leftPressedByFinger, Hand.LEFT, currentBeat, transposeTotal, fallback = 50)
+        val (rightCenterMidi, rightUpcomingFinger) = resolveTargetCenterMidi(rightPressedByFinger, Hand.RIGHT, currentBeat, transposeTotal, fallback = 69)
 
         val poseDt = if (isSeekJump) 0.14f else dt * animScale
         val handScale = settings.handSizeScale.coerceIn(0.85f, 1.32f)
@@ -203,7 +212,8 @@ class PerformanceAnimationEngine {
             minMidi = 21,
             maxMidi = 108,
             dtSec = poseDt,
-            handSizeScale = handScale
+            handSizeScale = handScale,
+            upcomingFingerHint = leftUpcomingFinger
         )
         updateSmoothedHandPose(
             pose = rightPose,
@@ -214,7 +224,8 @@ class PerformanceAnimationEngine {
             minMidi = 21,
             maxMidi = 108,
             dtSec = poseDt,
-            handSizeScale = handScale
+            handSizeScale = handScale,
+            upcomingFingerHint = rightUpcomingFinger
         )
 
         val leftSkel = Hand3DKinematics.solveHandSkeleton(Hand.LEFT, leftPose, leftPressedByFinger, fullKeys, keyMap, handScale)
@@ -407,17 +418,19 @@ class PerformanceAnimationEngine {
         currentBeat: Double,
         transposeTotal: Int,
         fallback: Int
-    ): Int {
+    ): Pair<Int, Int?> {
         if (pressedFingerToMidi.isNotEmpty()) {
-            return pressedFingerToMidi.values.average().toInt().coerceIn(21, 108)
+            return pressedFingerToMidi.values.average().toInt().coerceIn(21, 108) to null
         }
-        val upcoming = cachedEvents.firstOrNull {
-            it.hand == hand && it.startBeatGlobal >= currentBeat && it.startBeatGlobal <= currentBeat + 4.0
-        }
+        val upcoming = cachedEvents
+            .filter { it.hand == hand && it.startBeatGlobal > currentBeat + 0.01 && it.startBeatGlobal <= currentBeat + 4.0 }
+            .minByOrNull { it.startBeatGlobal }
         return if (upcoming != null) {
-            (upcoming.midiNumber + transposeTotal).coerceIn(21, 108)
+            val midi = (upcoming.midiNumber + transposeTotal).coerceIn(21, 108)
+            val hint = cachedFingers[upcoming.noteId]?.coerceIn(1, 5)
+            midi to hint
         } else {
-            fallback
+            fallback to null
         }
     }
 }
@@ -443,51 +456,121 @@ internal fun <T> allocateChordFingers(
         return result
     }
 
-    // Try honoring non-colliding fingering hints first.
-    val used = BooleanArray(6)
-    val unmatched = ArrayList<Pair<T, Int>>()
-    for (item in sorted) {
-        val hint = fingerHints(item.first)?.coerceIn(1, 5)
-        if (hint != null && !used[hint]) {
-            used[hint] = true
-            result[hint] = item
-        } else {
-            unmatched.add(item)
-        }
-    }
-    if (unmatched.isEmpty()) return result
-
-    // Check anatomical ordering consistency: if hints crossed or collided, assign clean ordered spread.
     val orderedFingers = if (hand == Hand.LEFT) {
         when (sorted.size) {
-            2 -> listOf(5, 1)
+            2 -> {
+                val span = sorted[1].second - sorted[0].second
+                when {
+                    span <= 2 -> listOf(3, 2)
+                    span <= 5 -> listOf(3, 1)
+                    span <= 8 -> listOf(4, 1)
+                    else -> listOf(5, 1)
+                }
+            }
             3 -> listOf(5, 3, 1)
             4 -> listOf(5, 3, 2, 1)
             else -> listOf(5, 4, 3, 2, 1)
         }
     } else {
         when (sorted.size) {
-            2 -> listOf(1, 5)
+            2 -> {
+                val span = sorted[1].second - sorted[0].second
+                when {
+                    span <= 2 -> listOf(2, 3)
+                    span <= 5 -> listOf(1, 3)
+                    span <= 8 -> listOf(1, 4)
+                    else -> listOf(1, 5)
+                }
+            }
             3 -> listOf(1, 3, 5)
             4 -> listOf(1, 2, 3, 5)
             else -> listOf(1, 2, 3, 4, 5)
         }
     }
 
-    val freePool = (1..5).filter { !used[it] }
-    val needFallback = unmatched.isNotEmpty() && freePool.size < unmatched.size
-    if (needFallback) {
-        result.clear()
+    // Reject colliding OR crossed (non-monotonic) hints so fingers never cross over inside a chord.
+    // RH pitch low->high requires strictly increasing fingers (1 < 2 < 3 < 4 < 5).
+    // LH pitch low->high requires strictly decreasing fingers (5 > 4 > 3 > 2 > 1).
+    val assigned = IntArray(sorted.size) { -1 }
+    val used = BooleanArray(6)
+    var hasCollisionOrCross = false
+    for (i in sorted.indices) {
+        val hint = fingerHints(sorted[i].first)?.coerceIn(1, 5)
+        if (hint != null) {
+            if (used[hint]) {
+                hasCollisionOrCross = true
+                break
+            }
+            assigned[i] = hint
+            used[hint] = true
+        }
+    }
+
+    if (!hasCollisionOrCross) {
+        var prevFinger = -1
         for (i in sorted.indices) {
-            result[orderedFingers[i]] = sorted[i]
+            val f = assigned[i]
+            if (f == -1) continue
+            if (prevFinger != -1) {
+                val validOrder = if (hand == Hand.LEFT) f < prevFinger else f > prevFinger
+                if (!validOrder) {
+                    hasCollisionOrCross = true
+                    break
+                }
+            }
+            prevFinger = f
+        }
+    }
+
+    // If all hints are present and anatomically valid, return them directly.
+    if (!hasCollisionOrCross && assigned.all { it != -1 }) {
+        for (i in sorted.indices) {
+            result[assigned[i]] = sorted[i]
         }
         return result
     }
 
-    // Prefer nearest available finger following natural low-to-high pitch progression.
-    val sortedPool = if (hand == Hand.LEFT) freePool.sortedDescending() else freePool.sorted()
-    unmatched.forEachIndexed { i, item ->
-        result[sortedPool[i]] = item
+    // Attempt clean monotonic gap-fill if partial valid hints exist and leave room between anchors.
+    if (!hasCollisionOrCross && assigned.any { it != -1 }) {
+        val filled = assigned.copyOf()
+        var gapFillOk = true
+        var i = 0
+        while (i < filled.size) {
+            if (filled[i] != -1) {
+                i++
+                continue
+            }
+            val start = i
+            while (i < filled.size && filled[i] == -1) i++
+            val end = i - 1
+            val count = end - start + 1
+            val leftAnchor = if (start > 0) filled[start - 1] else if (hand == Hand.LEFT) 6 else 0
+            val rightAnchor = if (end < filled.lastIndex) filled[end + 1] else if (hand == Hand.LEFT) 0 else 6
+            val candidates = if (hand == Hand.LEFT) {
+                ((leftAnchor - 1) downTo (rightAnchor + 1)).toList()
+            } else {
+                ((leftAnchor + 1) until rightAnchor).toList()
+            }
+            if (candidates.size < count) {
+                gapFillOk = false
+                break
+            }
+            for (k in 0 until count) {
+                val pickIdx = if (count == 1) candidates.size / 2 else (k * (candidates.size - 1)) / (count - 1)
+                filled[start + k] = candidates[pickIdx]
+            }
+        }
+        if (gapFillOk) {
+            for (idx in sorted.indices) {
+                result[filled[idx]] = sorted[idx]
+            }
+            return result
+        }
+    }
+
+    // Fallback: strictly ordered anatomical spread guaranteeing zero crossings and zero dropped notes.
+    for (i in sorted.indices) {
+        result[orderedFingers[i]] = sorted[i]
     }
     return result
 }

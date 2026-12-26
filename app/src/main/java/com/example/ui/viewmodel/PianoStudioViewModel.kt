@@ -69,7 +69,9 @@ enum class StudioDestination(val route: String, val label: String) {
     HANDS("virtual_hands", "Hands"),
     PERFORMANCE_3D("performance_3d", "3D"),
     DAW_STUDIO("daw_studio", "Studio"),
-    AI_LAB("ai_music_lab", "AI Lab")
+    AI_LAB("ai_music_lab", "AI Lab"),
+    CHORD_SYNC("chord_sync_trainer", "Hợp âm"),
+    LIVE_SHEET("live_piano_sheet", "Ghi Sheet")
 }
 
 const val OWNER_DASHBOARD_ROUTE = "owner_dashboard"

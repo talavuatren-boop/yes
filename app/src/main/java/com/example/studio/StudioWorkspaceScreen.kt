@@ -167,6 +167,7 @@ fun StudioWorkspaceScreen(
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameDraft by remember { mutableStateOf("") }
     var moreTabsMenuOpen by remember { mutableStateOf(false) }
+    var headerOverflowOpen by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         runCatching { focusRequester.requestFocus() }
@@ -467,6 +468,7 @@ fun StudioWorkspaceScreen(
             }
     ) {
         val isWideDesktop = maxWidth >= 900.dp
+        val isCompactPhone = maxWidth < 600.dp
 
         Column(modifier = Modifier.fillMaxSize()) {
             // BandLab / FL Studio Mobile-inspired Top Console Header + Workspace Dock
@@ -476,29 +478,56 @@ fun StudioWorkspaceScreen(
                         .fillMaxWidth()
                         .background(c.surface)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Column(
+                    val saveProjectAction: () -> Unit = {
+                        val saved = projectMgr.saveLocal(project)
+                        project = saved
+                        localProjects = projectMgr.listLocalProjects()
+                        scope.launch {
+                            projectMgr.syncProjectToCloud(saved)
+                                .onSuccess { saveStatusText = "Đã đồng bộ"; onNotify("Đã lưu & đồng bộ dự án.") }
+                                .onFailure { saveStatusText = "Đã lưu máy"; onNotify("Đã lưu trên máy.") }
+                        }
+                    }
+                    val openGuideAction: () -> Unit = {
+                        val ctx = when (subTab) {
+                            StudioSubTab.HOME -> TutorialModuleContext.STUDIO_HOME
+                            StudioSubTab.PLAY_KEYS -> TutorialModuleContext.STUDIO_KEYS
+                            StudioSubTab.ARRANGE -> TutorialModuleContext.STUDIO_ARRANGE
+                            StudioSubTab.BEAT_MAKER -> TutorialModuleContext.STUDIO_ARRANGE
+                            StudioSubTab.BEAT_LIBRARY -> TutorialModuleContext.STUDIO_ARRANGE
+                            StudioSubTab.PIANO_ROLL -> TutorialModuleContext.STUDIO_PIANO_ROLL
+                            StudioSubTab.MIXER -> TutorialModuleContext.STUDIO_MIXER
+                            StudioSubTab.INSTRUMENTS -> TutorialModuleContext.STUDIO_INSTRUMENTS
+                            StudioSubTab.VOICE_SATB -> TutorialModuleContext.STUDIO_VOICE_SATB
+                            StudioSubTab.EXPORT -> TutorialModuleContext.STUDIO_EXPORT
+                        }
+                        if (onOpenContextGuide != null) onOpenContextGuide(ctx) else onOpenGuide()
+                    }
+
+                    if (isCompactPhone) {
+                        // Clean 2-row BandLab-style mobile header (zero text wrapping!)
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .clickable {
-                                    renameDraft = project.title
-                                    showRenameDialog = true
-                                }
-                                .testTag("studio_rename_trigger")
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 0.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable {
+                                        renameDraft = project.title
+                                        showRenameDialog = true
+                                    }
+                                    .padding(vertical = 8.dp)
+                                    .testTag("studio_rename_trigger"),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Text(
                                     text = project.title,
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = c.textPrimary,
                                     maxLines = 1,
@@ -510,141 +539,261 @@ fun StudioWorkspaceScreen(
                                     Icons.Outlined.Edit,
                                     contentDescription = "Đổi tên dự án",
                                     tint = c.primary,
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
                             }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Surface(
-                                    color = c.primaryContainer.copy(alpha = 0.7f),
-                                    shape = RoundedCornerShape(4.dp)
-                                ) {
-                                    Text(
-                                        text = "${project.bpm} BPM · ${project.timeSigNumerator}/${project.timeSigDenominator}",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = c.primary,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                    )
-                                }
-                                Text(
-                                    text = "${project.tracks.size} track · $saveStatusText",
-                                    fontSize = 10.5.sp,
-                                    color = c.textMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        // Quick Undo / Redo right in DAW console header
-                        IconButton(
-                            onClick = { performUndo() },
-                            enabled = undoStack.isNotEmpty(),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("studio_undo_button")
-                        ) {
-                            Icon(
-                                Icons.Outlined.Undo,
-                                contentDescription = "Hoàn tác",
-                                tint = if (undoStack.isNotEmpty()) c.textPrimary else c.textMuted.copy(alpha = 0.45f),
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = { performRedo() },
-                            enabled = redoStack.isNotEmpty(),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("studio_redo_button")
-                        ) {
-                            Icon(
-                                Icons.Outlined.Redo,
-                                contentDescription = "Làm lại",
-                                tint = if (redoStack.isNotEmpty()) c.textPrimary else c.textMuted.copy(alpha = 0.45f),
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-
-                        // Global Hardware MIDI live pill
-                        Surface(
-                            onClick = onOpenMidiSheet,
-                            shape = RoundedCornerShape(50),
-                            color = if (connectedMidiCount > 0) c.successContainer else c.surfaceElevated,
-                            border = BorderStroke(1.dp, if (connectedMidiCount > 0) c.success.copy(alpha = 0.55f) else c.border),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("studio_midi_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            IconButton(
+                                onClick = { performUndo() },
+                                enabled = undoStack.isNotEmpty(),
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("studio_undo_button")
                             ) {
                                 Icon(
-                                    Icons.Outlined.Cable,
-                                    contentDescription = "Kết nối MIDI",
-                                    tint = if (connectedMidiCount > 0) c.success else c.textSecondary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = if (connectedMidiCount > 0) "MIDI $connectedMidiCount" else "MIDI",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (connectedMidiCount > 0) c.success else c.textSecondary,
-                                    maxLines = 1
+                                    Icons.Outlined.Undo,
+                                    contentDescription = "Hoàn tác",
+                                    tint = if (undoStack.isNotEmpty()) c.textPrimary else c.textMuted.copy(alpha = 0.45f),
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
+                            IconButton(
+                                onClick = { performRedo() },
+                                enabled = redoStack.isNotEmpty(),
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("studio_redo_button")
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Redo,
+                                    contentDescription = "Làm lại",
+                                    tint = if (redoStack.isNotEmpty()) c.textPrimary else c.textMuted.copy(alpha = 0.45f),
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            Box {
+                                IconButton(
+                                    onClick = { headerOverflowOpen = true },
+                                    modifier = Modifier.minimumInteractiveComponentSize().testTag("studio_header_more")
+                                ) {
+                                    Icon(Icons.Outlined.MoreVert, contentDescription = "Tùy chọn Studio", tint = c.textPrimary, modifier = Modifier.size(20.dp))
+                                }
+                                DropdownMenu(
+                                    expanded = headerOverflowOpen,
+                                    onDismissRequest = { headerOverflowOpen = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Lưu & đồng bộ dự án") },
+                                        leadingIcon = { Icon(Icons.Outlined.Save, contentDescription = null, tint = c.secondary) },
+                                        onClick = { headerOverflowOpen = false; saveProjectAction() },
+                                        modifier = Modifier.testTag("studio_save_button")
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Toàn màn hình") },
+                                        leadingIcon = { Icon(Icons.Outlined.Fullscreen, contentDescription = null, tint = c.textPrimary) },
+                                        onClick = { headerOverflowOpen = false; onToggleFocusMode(true) },
+                                        modifier = Modifier.testTag("studio_focus_button")
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Hướng dẫn tab này") },
+                                        leadingIcon = { Icon(Icons.Outlined.HelpOutline, contentDescription = null, tint = c.primary) },
+                                        onClick = { headerOverflowOpen = false; openGuideAction() },
+                                        modifier = Modifier.testTag("studio_guide_button")
+                                    )
+                                }
+                            }
                         }
-                        IconButton(
-                            onClick = {
-                                val ctx = when (subTab) {
-                                    StudioSubTab.HOME -> TutorialModuleContext.STUDIO_HOME
-                                    StudioSubTab.PLAY_KEYS -> TutorialModuleContext.STUDIO_KEYS
-                                    StudioSubTab.ARRANGE -> TutorialModuleContext.STUDIO_ARRANGE
-                                    StudioSubTab.BEAT_MAKER -> TutorialModuleContext.STUDIO_ARRANGE
-                                    StudioSubTab.BEAT_LIBRARY -> TutorialModuleContext.STUDIO_ARRANGE
-                                    StudioSubTab.PIANO_ROLL -> TutorialModuleContext.STUDIO_PIANO_ROLL
-                                    StudioSubTab.MIXER -> TutorialModuleContext.STUDIO_MIXER
-                                    StudioSubTab.INSTRUMENTS -> TutorialModuleContext.STUDIO_INSTRUMENTS
-                                    StudioSubTab.VOICE_SATB -> TutorialModuleContext.STUDIO_VOICE_SATB
-                                    StudioSubTab.EXPORT -> TutorialModuleContext.STUDIO_EXPORT
-                                }
-                                if (onOpenContextGuide != null) {
-                                    onOpenContextGuide(ctx)
-                                } else {
-                                    onOpenGuide()
-                                }
-                            },
+                        Row(
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("studio_guide_button")
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 10.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Outlined.HelpOutline, contentDescription = "Hướng dẫn tab Studio hiện tại", tint = c.primary, modifier = Modifier.size(20.dp))
-                        }
-                        IconButton(
-                            onClick = {
-                                val saved = projectMgr.saveLocal(project)
-                                project = saved
-                                localProjects = projectMgr.listLocalProjects()
-                                scope.launch {
-                                    projectMgr.syncProjectToCloud(saved)
-                                        .onSuccess { saveStatusText = "Đã đồng bộ"; onNotify("Đã lưu & đồng bộ dự án.") }
-                                        .onFailure { saveStatusText = "Đã lưu máy"; onNotify("Đã lưu trên máy.") }
+                            Surface(
+                                color = c.primaryContainer.copy(alpha = 0.72f),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = "${project.bpm} BPM · ${project.timeSigNumerator}/${project.timeSigDenominator}",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = c.primary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                            Text(
+                                text = "${project.tracks.size} track · $saveStatusText",
+                                fontSize = 11.sp,
+                                color = c.textMuted,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Surface(
+                                onClick = onOpenMidiSheet,
+                                shape = RoundedCornerShape(50),
+                                color = if (connectedMidiCount > 0) c.successContainer else c.surfaceElevated,
+                                border = BorderStroke(0.9.dp, if (connectedMidiCount > 0) c.success.copy(alpha = 0.55f) else c.border),
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("studio_midi_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Cable,
+                                        contentDescription = "Kết nối MIDI",
+                                        tint = if (connectedMidiCount > 0) c.success else c.textSecondary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = if (connectedMidiCount > 0) "MIDI $connectedMidiCount" else "MIDI",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (connectedMidiCount > 0) c.success else c.textSecondary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
-                            },
-                            modifier = Modifier.testTag("studio_save_button")
-                        ) {
-                            Icon(Icons.Outlined.Save, contentDescription = "Lưu dự án", tint = c.secondary, modifier = Modifier.size(20.dp))
+                            }
                         }
-                        IconButton(
-                            onClick = { onToggleFocusMode(true) },
-                            modifier = Modifier.testTag("studio_focus_button")
+                    } else {
+                        // Wide / Landscape single-row DAW header
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(Icons.Outlined.Fullscreen, contentDescription = "Toàn màn hình", tint = c.textSecondary, modifier = Modifier.size(20.dp))
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable {
+                                        renameDraft = project.title
+                                        showRenameDialog = true
+                                    }
+                                    .testTag("studio_rename_trigger")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = project.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = c.textPrimary,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    Icon(
+                                        Icons.Outlined.Edit,
+                                        contentDescription = "Đổi tên dự án",
+                                        tint = c.primary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Surface(
+                                        color = c.primaryContainer.copy(alpha = 0.7f),
+                                        shape = RoundedCornerShape(4.dp)
+                                    ) {
+                                        Text(
+                                            text = "${project.bpm} BPM · ${project.timeSigNumerator}/${project.timeSigDenominator}",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = c.primary,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = "${project.tracks.size} track · $saveStatusText",
+                                        fontSize = 10.5.sp,
+                                        color = c.textMuted,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { performUndo() },
+                                enabled = undoStack.isNotEmpty(),
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("studio_undo_button")
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Undo,
+                                    contentDescription = "Hoàn tác",
+                                    tint = if (undoStack.isNotEmpty()) c.textPrimary else c.textMuted.copy(alpha = 0.45f),
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { performRedo() },
+                                enabled = redoStack.isNotEmpty(),
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("studio_redo_button")
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Redo,
+                                    contentDescription = "Làm lại",
+                                    tint = if (redoStack.isNotEmpty()) c.textPrimary else c.textMuted.copy(alpha = 0.45f),
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            Surface(
+                                onClick = onOpenMidiSheet,
+                                shape = RoundedCornerShape(50),
+                                color = if (connectedMidiCount > 0) c.successContainer else c.surfaceElevated,
+                                border = BorderStroke(1.dp, if (connectedMidiCount > 0) c.success.copy(alpha = 0.55f) else c.border),
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("studio_midi_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Cable,
+                                        contentDescription = "Kết nối MIDI",
+                                        tint = if (connectedMidiCount > 0) c.success else c.textSecondary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = if (connectedMidiCount > 0) "MIDI $connectedMidiCount" else "MIDI",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (connectedMidiCount > 0) c.success else c.textSecondary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = openGuideAction,
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("studio_guide_button")
+                            ) {
+                                Icon(Icons.Outlined.HelpOutline, contentDescription = "Hướng dẫn tab Studio hiện tại", tint = c.primary, modifier = Modifier.size(20.dp))
+                            }
+                            IconButton(
+                                onClick = saveProjectAction,
+                                modifier = Modifier.testTag("studio_save_button")
+                            ) {
+                                Icon(Icons.Outlined.Save, contentDescription = "Lưu dự án", tint = c.secondary, modifier = Modifier.size(20.dp))
+                            }
+                            IconButton(
+                                onClick = { onToggleFocusMode(true) },
+                                modifier = Modifier.testTag("studio_focus_button")
+                            ) {
+                                Icon(Icons.Outlined.Fullscreen, contentDescription = "Toàn màn hình", tint = c.textSecondary, modifier = Modifier.size(20.dp))
+                            }
                         }
                     }
 
@@ -1446,179 +1595,306 @@ fun StudioWorkspaceScreen(
                 shadowElevation = 4.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    FilledTonalIconButton(
-                        onClick = { clock.stop() },
-                        modifier = Modifier.size(48.dp).testTag("studio_stop")
-                    ) {
-                        Icon(Icons.Outlined.Stop, contentDescription = "Dừng", tint = c.textPrimary)
-                    }
-                    FilledIconButton(
-                        onClick = { if (isPlaying) clock.pause() else clock.play(project) },
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = if (isPlaying) c.primary else c.secondary,
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier.size(48.dp).testTag("studio_play_pause")
-                    ) {
-                        Icon(
-                            if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                            contentDescription = if (isPlaying) "Tạm dừng" else "Phát",
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
-                    // Rec MIDI pill button
-                    Surface(
-                        onClick = {
-                            val next = !isRecMidi
-                            clock.setMidiRecording(next)
-                            if (next && !isPlaying) clock.play(project)
-                            onNotify(
-                                if (next) {
-                                    if (connectedMidiCount > 0) "Đang thu MIDI trực tiếp từ bàn phím..."
-                                    else "Đã bật thu MIDI — kết nối bàn phím MIDI để ghi nốt thật."
-                                } else "Đã tắt thu MIDI."
-                            )
-                        },
-                        color = if (isRecMidi) c.error.copy(alpha = 0.16f) else c.surfaceElevated,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, if (isRecMidi) c.error else c.border),
+                val bar = (currentBeat / project.timeSigNumerator).toInt() + 1
+                val beat = (currentBeat % project.timeSigNumerator).toInt() + 1
+                val toggleMidiRecAction: () -> Unit = {
+                    val next = !isRecMidi
+                    clock.setMidiRecording(next)
+                    if (next && !isPlaying) clock.play(project)
+                    onNotify(
+                        if (next) {
+                            if (connectedMidiCount > 0) "Đang thu MIDI trực tiếp từ bàn phím..."
+                            else "Đã bật thu MIDI — kết nối bàn phím MIDI để ghi nốt thật."
+                        } else "Đã tắt thu MIDI."
+                    )
+                }
+
+                if (isCompactPhone) {
+                    // Clean 2-row mobile transport deck — 100% visible on 360dp phone, zero hidden controls!
+                    Column(
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("studio_record_midi_button")
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(
-                                Icons.Outlined.FiberManualRecord,
-                                contentDescription = "Thu MIDI từ đàn thật",
-                                tint = if (isRecMidi) c.error else c.textSecondary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                "MIDI",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isRecMidi) c.error else c.textSecondary
-                            )
-                        }
-                    }
-                    // Rec Mic Audio button
-                    FilledTonalIconButton(
-                        onClick = { toggleRecordAudio() },
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = if (isRecAudio) c.error.copy(alpha = 0.18f) else c.surfaceElevated
-                        ),
-                        modifier = Modifier.size(48.dp).testTag("studio_record_button")
-                    ) {
-                        Icon(
-                            Icons.Outlined.Mic,
-                            contentDescription = "Thu Mic",
-                            tint = if (isRecAudio) c.error else c.textSecondary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    // LCD Bar.Beat Counter
-                    val bar = (currentBeat / project.timeSigNumerator).toInt() + 1
-                    val beat = (currentBeat % project.timeSigNumerator).toInt() + 1
-                    Surface(
-                        color = c.bg,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, c.primary.copy(alpha = 0.35f))
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text("NHỊP", fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = c.textMuted)
-                            Text(
-                                text = "%02d.%d".format(bar, beat),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = c.primary
-                            )
-                        }
-                    }
-
-                    // BPM Stepper pill
-                    Surface(
-                        color = c.bg,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(0.8.dp, c.border)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = { commitProject(project.copy(bpm = (project.bpm - 4).coerceAtLeast(30))) },
-                                modifier = Modifier.minimumInteractiveComponentSize()
-                            ) { Text("−", color = c.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp) }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("BPM", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = c.textMuted)
-                                Text("${project.bpm}", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = c.textPrimary)
-                            }
-                            IconButton(
-                                onClick = { commitProject(project.copy(bpm = (project.bpm + 4).coerceAtMost(240))) },
-                                modifier = Modifier.minimumInteractiveComponentSize()
-                            ) { Text("+", color = c.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp) }
-                        }
-                    }
-
-                    // Loop & Metronome toggles
-                    FilterChip(
-                        selected = project.loopEnabled,
-                        onClick = { commitProject(project.copy(loopEnabled = !project.loopEnabled), pushUndo = false) },
-                        label = { Text("Lặp", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
-                        leadingIcon = { Icon(Icons.Outlined.Loop, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    )
-                    FilterChip(
-                        selected = metronomeOn,
-                        onClick = { clock.setMetronome(!metronomeOn) },
-                        label = { Text("Click", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
-                        leadingIcon = { Icon(Icons.Outlined.Timer, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    )
-
-                    // Gradient Stereo Peak Meter
-                    Surface(
-                        color = c.bg,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(0.8.dp, c.border)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text("OUT", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = c.textMuted)
-                            Box(
-                                modifier = Modifier
-                                    .width(56.dp)
-                                    .height(7.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(c.border.copy(alpha = 0.6f))
+                            // LCD Bar.Beat
+                            Surface(
+                                color = c.bg,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, c.primary.copy(alpha = 0.35f))
                             ) {
-                                val clamped = masterPeak.coerceIn(0f, 1f)
+                                Text(
+                                    text = "%02d.%d".format(bar, beat),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = c.primary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
+                            // Compact BPM Stepper
+                            Surface(
+                                color = c.bg,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(0.8.dp, c.border)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clickable { commitProject(project.copy(bpm = (project.bpm - 4).coerceAtLeast(30))) }
+                                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) { Text("−", color = c.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp) }
+                                    Text("${project.bpm} BPM", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = c.textPrimary, maxLines = 1, softWrap = false)
+                                    Box(
+                                        modifier = Modifier
+                                            .clickable { commitProject(project.copy(bpm = (project.bpm + 4).coerceAtMost(240))) }
+                                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) { Text("+", color = c.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp) }
+                                }
+                            }
+                            Spacer(Modifier.weight(1f))
+                            // Loop & Click compact icon toggles
+                            Surface(
+                                onClick = { commitProject(project.copy(loopEnabled = !project.loopEnabled), pushUndo = false) },
+                                color = if (project.loopEnabled) c.secondaryContainer else c.bg,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(0.8.dp, if (project.loopEnabled) c.secondary else c.border)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Icon(Icons.Outlined.Loop, contentDescription = "Lặp", tint = if (project.loopEnabled) c.secondary else c.textMuted, modifier = Modifier.size(14.dp))
+                                    Text("Lặp", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (project.loopEnabled) c.secondary else c.textMuted, maxLines = 1)
+                                }
+                            }
+                            Surface(
+                                onClick = { clock.setMetronome(!metronomeOn) },
+                                color = if (metronomeOn) c.secondaryContainer else c.bg,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(0.8.dp, if (metronomeOn) c.secondary else c.border)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Icon(Icons.Outlined.Timer, contentDescription = "Click", tint = if (metronomeOn) c.secondary else c.textMuted, modifier = Modifier.size(14.dp))
+                                    Text("Click", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (metronomeOn) c.secondary else c.textMuted, maxLines = 1)
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilledTonalIconButton(
+                                onClick = { clock.stop() },
+                                modifier = Modifier.size(46.dp).testTag("studio_stop")
+                            ) {
+                                Icon(Icons.Outlined.Stop, contentDescription = "Dừng", tint = c.textPrimary)
+                            }
+                            FilledIconButton(
+                                onClick = { if (isPlaying) clock.pause() else clock.play(project) },
+                                colors = IconButtonDefaults.filledIconButtonColors(
+                                    containerColor = if (isPlaying) c.primary else c.secondary,
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier.size(46.dp).testTag("studio_play_pause")
+                            ) {
+                                Icon(
+                                    if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                                    contentDescription = if (isPlaying) "Tạm dừng" else "Phát",
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                            Surface(
+                                onClick = toggleMidiRecAction,
+                                color = if (isRecMidi) c.error.copy(alpha = 0.16f) else c.surfaceElevated,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, if (isRecMidi) c.error else c.border),
+                                modifier = Modifier.heightIn(min = 44.dp).testTag("studio_record_midi_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Outlined.FiberManualRecord, contentDescription = "Thu MIDI từ đàn thật", tint = if (isRecMidi) c.error else c.textSecondary, modifier = Modifier.size(15.dp))
+                                    Text("Thu MIDI", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (isRecMidi) c.error else c.textSecondary, maxLines = 1, softWrap = false)
+                                }
+                            }
+                            FilledTonalIconButton(
+                                onClick = { toggleRecordAudio() },
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = if (isRecAudio) c.error.copy(alpha = 0.18f) else c.surfaceElevated
+                                ),
+                                modifier = Modifier.size(46.dp).testTag("studio_record_button")
+                            ) {
+                                Icon(Icons.Outlined.Mic, contentDescription = "Thu Mic", tint = if (isRecAudio) c.error else c.textSecondary, modifier = Modifier.size(20.dp))
+                            }
+                            // Stereo OUT Meter fills remaining space cleanly
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                horizontalAlignment = Alignment.End
+                            ) {
+                                Text("OUT", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = c.textMuted)
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth(clamped)
-                                        .fillMaxHeight()
-                                        .background(
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(c.border.copy(alpha = 0.6f))
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(masterPeak.coerceIn(0f, 1f))
+                                            .fillMaxHeight()
+                                            .background(
+                                                androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                                    listOf(c.success, Color(0xFFF59E0B), c.error)
+                                                )
+                                            )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Wide / Landscape single-row DAW transport deck
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilledTonalIconButton(
+                            onClick = { clock.stop() },
+                            modifier = Modifier.size(48.dp).testTag("studio_stop")
+                        ) {
+                            Icon(Icons.Outlined.Stop, contentDescription = "Dừng", tint = c.textPrimary)
+                        }
+                        FilledIconButton(
+                            onClick = { if (isPlaying) clock.pause() else clock.play(project) },
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = if (isPlaying) c.primary else c.secondary,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier.size(48.dp).testTag("studio_play_pause")
+                        ) {
+                            Icon(
+                                if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                                contentDescription = if (isPlaying) "Tạm dừng" else "Phát",
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                        Surface(
+                            onClick = toggleMidiRecAction,
+                            color = if (isRecMidi) c.error.copy(alpha = 0.16f) else c.surfaceElevated,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, if (isRecMidi) c.error else c.border),
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("studio_record_midi_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Outlined.FiberManualRecord, contentDescription = "Thu MIDI từ đàn thật", tint = if (isRecMidi) c.error else c.textSecondary, modifier = Modifier.size(16.dp))
+                                Text("MIDI", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (isRecMidi) c.error else c.textSecondary, maxLines = 1)
+                            }
+                        }
+                        FilledTonalIconButton(
+                            onClick = { toggleRecordAudio() },
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = if (isRecAudio) c.error.copy(alpha = 0.18f) else c.surfaceElevated
+                            ),
+                            modifier = Modifier.size(48.dp).testTag("studio_record_button")
+                        ) {
+                            Icon(Icons.Outlined.Mic, contentDescription = "Thu Mic", tint = if (isRecAudio) c.error else c.textSecondary, modifier = Modifier.size(20.dp))
+                        }
+                        Surface(
+                            color = c.bg,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, c.primary.copy(alpha = 0.35f))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text("NHỊP", fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = c.textMuted)
+                                Text(text = "%02d.%d".format(bar, beat), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = c.primary)
+                            }
+                        }
+                        Surface(
+                            color = c.bg,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(0.8.dp, c.border)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = { commitProject(project.copy(bpm = (project.bpm - 4).coerceAtLeast(30))) },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) { Text("−", color = c.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("BPM", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = c.textMuted)
+                                    Text("${project.bpm}", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = c.textPrimary)
+                                }
+                                IconButton(
+                                    onClick = { commitProject(project.copy(bpm = (project.bpm + 4).coerceAtMost(240))) },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) { Text("+", color = c.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+                            }
+                        }
+                        FilterChip(
+                            selected = project.loopEnabled,
+                            onClick = { commitProject(project.copy(loopEnabled = !project.loopEnabled), pushUndo = false) },
+                            label = { Text("Lặp", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                            leadingIcon = { Icon(Icons.Outlined.Loop, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
+                        FilterChip(
+                            selected = metronomeOn,
+                            onClick = { clock.setMetronome(!metronomeOn) },
+                            label = { Text("Click", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                            leadingIcon = { Icon(Icons.Outlined.Timer, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
+                        Surface(
+                            color = c.bg,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(0.8.dp, c.border)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text("OUT", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = c.textMuted)
+                                Box(
+                                    modifier = Modifier.width(56.dp).height(7.dp).clip(RoundedCornerShape(4.dp)).background(c.border.copy(alpha = 0.6f))
+                                ) {
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth(masterPeak.coerceIn(0f, 1f)).fillMaxHeight().background(
                                             androidx.compose.ui.graphics.Brush.horizontalGradient(
                                                 listOf(c.success, Color(0xFFF59E0B), c.error)
                                             )
                                         )
-                                )
+                                    )
+                                }
                             }
                         }
                     }

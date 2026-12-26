@@ -135,10 +135,12 @@ object MusicTheoryEngine {
                 val hand = if (played.any { it.hand == Hand.RIGHT }) Hand.RIGHT else Hand.LEFT
                 val finger = played.firstOrNull { it.hand == hand && it.finger != null }?.finger
                     ?: played.firstNotNullOfOrNull { it.finger }
-                val label = if (midis.size == 1) {
-                    noteFullLabel(midis.first())
-                } else {
-                    "Hợp âm: ${midis.joinToString(" + ") { midiNoteName(it) }}"
+                val hasRight = played.any { it.hand == Hand.RIGHT }
+                val hasLeft = played.any { it.hand == Hand.LEFT }
+                val label = when {
+                    midis.size == 1 -> noteFullLabel(midis.first())
+                    hasRight && hasLeft -> "Hai tay: ${midis.joinToString(" + ") { midiNoteName(it) }}"
+                    else -> "Hợp âm: ${midis.joinToString(" + ") { midiNoteName(it) }}"
                 }
                 steps.add(
                     PracticeStep(

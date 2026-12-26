@@ -41,8 +41,11 @@ import com.example.audio.HandPlaybackMode
 import com.example.audio.PlaybackEngine
 import com.example.audio.PlaybackState
 import com.example.data.repository.LoadedScoreContent
+import com.example.music.fingering.FingeringAnalyzer
 import com.example.music.model.Hand
+import com.example.music.model.PlaybackNoteEvent
 import com.example.music.model.midiNoteName
+import com.example.ui.performance3d.allocateChordFingers
 import com.example.ui.components.ConcertPedalConsole
 import com.example.ui.components.FocusModeRestorePill
 import com.example.ui.components.GuiAndHandAppearanceSection
@@ -134,6 +137,9 @@ fun VirtualHandsScreen(
     val keyMap = remember(keys) { keys.associateBy { it.midi } }
 
     val events = remember(score) { score?.playbackEvents ?: emptyList() }
+    val localFingers = remember(events) {
+        if (events.isNotEmpty()) FingeringAnalyzer.assignFingers(events) else emptyMap()
+    }
     val maxEventDurationBeats = remember(events) {
         events.maxOfOrNull { it.durationBeats }?.coerceAtLeast(0.5) ?: 4.0
     }
@@ -152,6 +158,7 @@ fun VirtualHandsScreen(
 
     val latestState by rememberUpdatedState(playbackState)
     val latestEvents by rememberUpdatedState(events)
+    val latestLocalFingers by rememberUpdatedState(localFingers)
     val latestMaxDur by rememberUpdatedState(maxEventDurationBeats)
     val latestTranspose by rememberUpdatedState(transposeOffset)
     val latestRange by rememberUpdatedState(rangePreset)
@@ -180,18 +187,15 @@ fun VirtualHandsScreen(
                 val nowBeat = if (st.isPlaying) beatProvider() else st.currentBeat
 
                 val evList = latestEvents
+                val fingerMap = latestLocalFingers
                 val tOff = latestTranspose
                 val rp = latestRange
 
-                val lFingers = HashMap<Int, Int>(4)
-                val rFingers = HashMap<Int, Int>(4)
-                val nextLeftSet = HashSet<Int>(4)
-                val nextRightSet = HashSet<Int>(4)
-
-                var lActiveSum = 0
-                var lActiveCount = 0
-                var rActiveSum = 0
-                var rActiveCount = 0
+                val activeLeftEvents = ArrayList<Pair<PlaybackNoteEvent?, Int>>(5)
+                val activeRightEvents = ArrayList<Pair<PlaybackNoteEvent?, Int>>(5)
+                val soundingMidis = HashSet<Int>(8)
+                val nextLeftEvents = ArrayList<Pair<PlaybackNoteEvent, Int>>(4)
+                val nextRightEvents = ArrayList<Pair<PlaybackNoteEvent, Int>>(4)
 
                 if (evList.isNotEmpty()) {
                     val activeStartIdx = firstEventIndexAfterBeat(evList, nowBeat - latestMaxDur)
@@ -205,37 +209,69 @@ fun VirtualHandsScreen(
                             }
                             if (abs(ev.startBeatGlobal - firstNextBeat) < 0.02) {
                                 val m = (ev.midiNumber + tOff).coerceIn(rp.minMidi, rp.maxMidi)
-                                if (ev.hand == Hand.LEFT) nextLeftSet.add(m) else nextRightSet.add(m)
+                                if (ev.hand == Hand.LEFT) nextLeftEvents.add(ev to m) else nextRightEvents.add(ev to m)
                             } else {
                                 break
                             }
                         } else if (ev.startBeatGlobal <= nowBeat && ev.startBeatGlobal + ev.durationBeats > nowBeat) {
-                            val f = st.activeFingers[ev.noteId] ?: 3
                             val clamped = (ev.midiNumber + tOff).coerceIn(rp.minMidi, rp.maxMidi)
+                            soundingMidis.add(clamped)
                             if (ev.hand == Hand.LEFT) {
-                                lFingers[f] = clamped
-                                lActiveSum += ev.midiNumber + tOff
-                                lActiveCount++
+                                activeLeftEvents.add(ev to clamped)
                             } else {
-                                rFingers[f] = clamped
-                                rActiveSum += ev.midiNumber + tOff
-                                rActiveCount++
+                                activeRightEvents.add(ev to clamped)
                             }
                         }
                         i++
                     }
                 }
 
+                // Route live touch / USB MIDI keys into the animated hands too
+                for (m in st.manualMidiKeys) {
+                    val cm = m.coerceIn(rp.minMidi, rp.maxMidi)
+                    if (!soundingMidis.contains(cm)) {
+                        val hand = st.activeMidiHands[cm] ?: if (cm < 60) Hand.LEFT else Hand.RIGHT
+                        if (hand == Hand.LEFT) {
+                            activeLeftEvents.add(null to cm)
+                        } else {
+                            activeRightEvents.add(null to cm)
+                        }
+                    }
+                }
+
+                val lFingers = HashMap<Int, Int>(5)
+                val rFingers = HashMap<Int, Int>(5)
+                val lAlloc = allocateChordFingers(
+                    notes = activeLeftEvents,
+                    fingerHints = { ev -> ev?.let { fingerMap[it.noteId] ?: st.activeFingers[it.noteId] } },
+                    hand = Hand.LEFT
+                )
+                for ((f, pair) in lAlloc) lFingers[f] = pair.second
+                val rAlloc = allocateChordFingers(
+                    notes = activeRightEvents,
+                    fingerHints = { ev -> ev?.let { fingerMap[it.noteId] ?: st.activeFingers[it.noteId] } },
+                    hand = Hand.RIGHT
+                )
+                for ((f, pair) in rAlloc) rFingers[f] = pair.second
+
                 val lCenterRaw = when {
-                    lActiveCount > 0 -> (lActiveSum / lActiveCount).also { leftPose.fallbackCenterMidi = it.toFloat() }
-                    nextLeftSet.isNotEmpty() -> (nextLeftSet.sum() / nextLeftSet.size).also { leftPose.fallbackCenterMidi = it.toFloat() }
+                    lFingers.isNotEmpty() -> lFingers.values.average().toInt().also { leftPose.fallbackCenterMidi = it.toFloat() }
+                    nextLeftEvents.isNotEmpty() -> nextLeftEvents.map { it.second }.average().toInt().also { leftPose.fallbackCenterMidi = it.toFloat() }
                     else -> leftPose.fallbackCenterMidi.toInt()
                 }
                 val rCenterRaw = when {
-                    rActiveCount > 0 -> (rActiveSum / rActiveCount).also { rightPose.fallbackCenterMidi = it.toFloat() }
-                    nextRightSet.isNotEmpty() -> (nextRightSet.sum() / nextRightSet.size).also { rightPose.fallbackCenterMidi = it.toFloat() }
+                    rFingers.isNotEmpty() -> rFingers.values.average().toInt().also { rightPose.fallbackCenterMidi = it.toFloat() }
+                    nextRightEvents.isNotEmpty() -> nextRightEvents.map { it.second }.average().toInt().also { rightPose.fallbackCenterMidi = it.toFloat() }
                     else -> rightPose.fallbackCenterMidi.toInt()
                 }
+                val lUpcomingFinger = if (lFingers.isEmpty() && nextLeftEvents.size == 1) {
+                    val ev = nextLeftEvents[0].first
+                    (fingerMap[ev.noteId] ?: st.activeFingers[ev.noteId])?.coerceIn(1, 5)
+                } else null
+                val rUpcomingFinger = if (rFingers.isEmpty() && nextRightEvents.size == 1) {
+                    val ev = nextRightEvents[0].first
+                    (fingerMap[ev.noteId] ?: st.activeFingers[ev.noteId])?.coerceIn(1, 5)
+                } else null
 
                 val leftMinBound = (rp.minMidi + 2).coerceAtMost(rp.maxMidi)
                 val leftMaxBound = (rp.maxMidi - 4).coerceAtLeast(leftMinBound)
@@ -250,7 +286,8 @@ fun VirtualHandsScreen(
                     keyMap = keyMap,
                     minMidi = rp.minMidi,
                     maxMidi = rp.maxMidi,
-                    dtSec = dt
+                    dtSec = dt,
+                    upcomingFingerHint = lUpcomingFinger
                 )
                 updateSmoothedHandPose(
                     pose = rightPose,
@@ -260,7 +297,8 @@ fun VirtualHandsScreen(
                     keyMap = keyMap,
                     minMidi = rp.minMidi,
                     maxMidi = rp.maxMidi,
-                    dtSec = dt
+                    dtSec = dt,
+                    upcomingFingerHint = rUpcomingFinger
                 )
 
                 val leftSk = Hand3DKinematics.solveHandSkeleton(

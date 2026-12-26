@@ -224,19 +224,19 @@ fun updateSmoothedHandPose(
     minMidi: Int,
     maxMidi: Int,
     dtSec: Float,
-    handSizeScale: Float = 1.0f
+    handSizeScale: Float = 1.0f,
+    upcomingFingerHint: Int? = null
 ) {
     val safeHandScale = handSizeScale.coerceIn(0.85f, 1.18f)
     val whiteKeySpan = keyMap.values.firstOrNull { !it.isBlack }?.widthFraction ?: (1f / 52f)
     val fingerOrder = if (hand == Hand.LEFT) listOf(5, 4, 3, 2, 1) else listOf(1, 2, 3, 4, 5)
 
-    // Natural compact neutral spacing per finger (in white keys) relative to middle finger (3).
-    // Tightened around ~0.85–0.92 keys between adjacent fingers so C4–C5 close passages stay relaxed
-    // instead of splaying out like a 5th/6th!
+    // True natural 5-finger spacing (~1.0 white key per adjacent finger around middle finger 3).
+    // Previously ±1.76/±0.82 caused the palm to yank sideways on every single note in a C-D-E-F-G passage!
     val compactOffsets = if (hand == Hand.LEFT) {
-        floatArrayOf(-1.62f, -0.82f, 0.0f, +0.82f, +1.76f)
+        floatArrayOf(-1.95f, -0.98f, 0.0f, +0.98f, +1.98f)
     } else {
-        floatArrayOf(-1.76f, -0.82f, 0.0f, +0.82f, +1.62f)
+        floatArrayOf(-1.98f, -0.98f, 0.0f, +0.98f, +1.95f)
     }
     fun baseOffsetForFinger(f: Int): Float = compactOffsets[fingerOrder.indexOf(f)] * safeHandScale
 
@@ -254,19 +254,24 @@ fun updateSmoothedHandPose(
     // Strict maximum anatomical span capped around an 11th–12th (10.8 white keys * handSizeScale)
     val maxSpanWhiteKeys = 10.8f * safeHandScale
     val restCompactness = when {
-        pressedKeyXs.size >= 2 && measuredSpanKeys <= 1.8f -> 0.80f // very tight C4–D4/E4 close position
-        pressedKeyXs.size >= 2 && measuredSpanKeys <= 3.2f -> 0.90f // natural 5-finger close cluster
-        pressedKeyXs.size >= 2 && measuredSpanKeys >= 5.5f -> (measuredSpanKeys / 4.0f).coerceIn(1.0f, 1.8f)
-        else -> 0.88f // relaxed closed hand when playing single notes (NEVER splayed wide!)
+        pressedKeyXs.size >= 2 && measuredSpanKeys <= 2.2f -> 0.90f // tight C-D-E close position
+        pressedKeyXs.size >= 2 && measuredSpanKeys <= 4.3f -> 1.00f // exact natural 5-finger C-D-E-F-G span
+        pressedKeyXs.size >= 2 && measuredSpanKeys >= 5.5f -> (measuredSpanKeys / 4.2f).coerceIn(1.0f, 1.7f)
+        else -> 1.00f // keep stationary 5-finger geometry rock-steady on single notes!
     }
 
-    // Compensate wrist X center using the pressed finger's own offset so thumb pressing C4 doesn't
-    // yank the palm far left and drag pinky out over a 5th/6th!
+    // Anchor wrist X smoothly using the active finger(s), or anticipate the upcoming finger so
+    // releasing a note never snaps the palm onto finger 3 before thumb/pinky hits!
     val anchorKey = keyMap[targetCenterMidi.coerceIn(minMidi, maxMidi)]
         ?: keyMap[(minMidi + maxMidi) / 2]
         ?: return
-    val fallbackCenterX = anchorKey.xFraction + anchorKey.widthFraction * 0.5f
-    val targetCenterX = if (pressedKeyXs.isNotEmpty()) {
+    val anchorKeyX = anchorKey.xFraction + anchorKey.widthFraction * 0.5f
+    val fallbackCenterX = if (upcomingFingerHint != null && upcomingFingerHint in 1..5) {
+        (anchorKeyX - baseOffsetForFinger(upcomingFingerHint) * whiteKeySpan).coerceIn(0.03f, 0.97f)
+    } else {
+        anchorKeyX
+    }
+    val rawTargetCenterX = if (pressedKeyXs.isNotEmpty()) {
         val impliedCenters = pressedKeyXs.map { (f, kx) ->
             kx - baseOffsetForFinger(f) * restCompactness * whiteKeySpan
         }
@@ -275,12 +280,22 @@ fun updateSmoothedHandPose(
         fallbackCenterX
     }
 
-    val moveAlpha = (1f - exp(-11.5 * dtSec)).toFloat().coerceIn(0.06f, 1f)
-    val fingerSlideAlpha = (1f - exp(-16.5 * dtSec)).toFloat().coerceIn(0.08f, 1f)
+    // Subtle deadzone on single-note passages prevents micro wrist wobbling inside a 5-finger frame.
+    val driftKeys = abs(rawTargetCenterX - pose.centerXNorm) / whiteKeySpan
+    val targetCenterX = if (pose.initialized && pressedKeyXs.size <= 1 && driftKeys < 0.35f) {
+        pose.centerXNorm
+    } else {
+        rawTargetCenterX
+    }
+
+    // Calm, pianistic arm glide (~7–9 Hz) + crisp fingertip aim (~20 Hz)
+    val moveAlpha = (1f - exp(-8.5 * dtSec)).toFloat().coerceIn(0.05f, 1f)
+    val fingerSlideAlpha = (1f - exp(-22.0 * dtSec)).toFloat().coerceIn(0.12f, 1f)
+    val fingerHoverAlpha = (1f - exp(-12.5 * dtSec)).toFloat().coerceIn(0.07f, 1f)
     val blackKeyBlendAlpha = (1f - exp(-15.0 * dtSec)).toFloat().coerceIn(0.08f, 1f)
 
     if (!pose.initialized) {
-        pose.centerXNorm = targetCenterX
+        pose.centerXNorm = rawTargetCenterX
         pose.initialized = true
     } else {
         pose.centerXNorm += (targetCenterX - pose.centerXNorm) * moveAlpha
@@ -296,8 +311,8 @@ fun updateSmoothedHandPose(
     }
     pose.wristForwardZ += (targetForwardZ - pose.wristForwardZ) * blackKeyBlendAlpha
 
-    val pressAlpha = (1f - exp(-22.0 * dtSec)).toFloat().coerceIn(0.12f, 1f)
-    val releaseAlpha = (1f - exp(-13.5 * dtSec)).toFloat().coerceIn(0.08f, 1f)
+    val pressAlpha = (1f - exp(-26.0 * dtSec)).toFloat().coerceIn(0.16f, 1f)
+    val releaseAlpha = (1f - exp(-14.0 * dtSec)).toFloat().coerceIn(0.08f, 1f)
 
     var deltaAccum = 0f
     var activeCount = 0
@@ -324,7 +339,8 @@ fun updateSmoothedHandPose(
             pose.fingerTargetX[f] = desiredX
             pose.fingerBlackBlend[f] = desiredBlack
         } else {
-            pose.fingerTargetX[f] += (desiredX - pose.fingerTargetX[f]) * (if (keyRect != null) fingerSlideAlpha else moveAlpha)
+            val xAlpha = if (keyRect != null) fingerSlideAlpha else fingerHoverAlpha
+            pose.fingerTargetX[f] += (desiredX - pose.fingerTargetX[f]) * xAlpha
             pose.fingerBlackBlend[f] += (desiredBlack - pose.fingerBlackBlend[f]) * blackKeyBlendAlpha
         }
         pose.fingerTargetMidi[f] = pressedMidi ?: -1

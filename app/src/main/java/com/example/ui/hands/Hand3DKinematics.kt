@@ -138,7 +138,7 @@ object Hand3DKinematics {
 
         val blackArchLiftY = (forwardZ / 0.18f).coerceIn(0f, 1f) * 0.038f * handScale
         val wristCenter = Vec3(
-            x = centerWorldX + mirror * 0.012f * handScale - lateralLean * 0.18f,
+            x = centerWorldX + mirror * 0.012f * handScale + lateralLean * 0.18f,
             y = 0.106f * handScale + blackArchLiftY - wristDrop,
             z = KEYBED_Z_FRONT + 0.14f * handScale - forwardZ
         )
@@ -181,12 +181,7 @@ object Hand3DKinematics {
             val targetNormX = if (pose.fingerTargetX[f] > 0f) pose.fingerTargetX[f] else pose.centerXNorm
             val isBlack = pose.fingerTargetIsBlack[f]
             val blackBlend = pose.fingerBlackBlend[f].coerceIn(0f, 1f)
-            val exactKeyRect = pressedMidi?.let { keyMap[it] }
-            val targetWorldX = if (exactKeyRect != null) {
-                normXToWorldX(exactKeyRect.xFraction + exactKeyRect.widthFraction * 0.5f)
-            } else {
-                normXToWorldX(targetNormX)
-            }
+            val targetWorldX = normXToWorldX(targetNormX)
 
             val mcp = wristCenter + (mcpOffsets[f] ?: Vec3(0f, 0f, -0.22f))
 
