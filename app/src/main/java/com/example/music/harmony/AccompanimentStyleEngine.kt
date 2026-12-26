@@ -268,6 +268,7 @@ object AccompanimentStyleEngine {
     ): List<ArrangedMeasure> {
         val barBeats = timeSignature.measureQuarterBeats.coerceAtLeast(1.5)
         var prevRhCenter = 64.0
+        var prevRhVoicing: List<Int> = emptyList()
         var prevLhRoot = 43
 
         return chordSpans.mapIndexed { idx, chord ->
@@ -278,20 +279,28 @@ object AccompanimentStyleEngine {
                 rawIntervals
             }
 
-            // Voice-lead RH triad/color chord close to previous measure center (comfortable G3..E5)
+            // Voice-lead RH triad/color chord using common-tone retention + minimal step distance
             val rhVoicing = chooseSmoothVoicing(
                 rootPc = chord.rootPc,
                 intervals = colorIntervals,
                 targetCenter = if (tier == ArrangementTier.ADVANCED_BALLAD) 66.0 else 63.0,
-                prevCenter = prevRhCenter
+                prevCenter = prevRhCenter,
+                prevVoicing = prevRhVoicing
             )
             prevRhCenter = rhVoicing.average()
+            prevRhVoicing = rhVoicing
 
-            // Pick comfortable LH bass root close to previous root (E2..G3)
+            // Pick comfortable LH bass root close to previous root (D2..F#3)
             val lhRoot = chooseBassMidi(chord.bassPc, prevLhRoot, minMidi = 38, maxMidi = 54)
             prevLhRoot = lhRoot
-            val lhFifth = (lhRoot + 7).coerceAtMost(62)
+            val fifthSemitones = when (chord.quality) {
+                ChordQuality.DIMINISHED, ChordQuality.MIN7B5 -> 6
+                ChordQuality.AUGMENTED -> 8
+                else -> 7
+            }
+            val lhFifth = (lhRoot + fifthSemitones).coerceAtMost(62)
             val lhOct = (lhRoot + 12).coerceAtMost(64)
+            val nextBassPc = chordSpans.getOrNull(idx + 1)?.bassPc
 
             val notes = when (tier) {
                 ArrangementTier.BASIC -> buildBasicMeasure(rhVoicing, lhRoot, barBeats)
@@ -303,7 +312,10 @@ object AccompanimentStyleEngine {
                     lhFifth = lhFifth,
                     lhOct = lhOct,
                     barBeats = barBeats,
-                    ts = timeSignature
+                    ts = timeSignature,
+                    keyRootPc = keyRootPc,
+                    isMinorKey = isMinor,
+                    nextBassPc = nextBassPc
                 )
                 ArrangementTier.ADVANCED_ROCK -> buildAdvancedRockMeasure(
                     rhVoicing = rhVoicing,
@@ -311,7 +323,8 @@ object AccompanimentStyleEngine {
                     lhFifth = lhFifth,
                     lhOct = lhOct,
                     barBeats = barBeats,
-                    ts = timeSignature
+                    ts = timeSignature,
+                    nextBassPc = nextBassPc
                 )
                 ArrangementTier.ADVANCED_GROOVE -> buildAdvancedGrooveMeasure(
                     rhVoicing = rhVoicing,
@@ -389,19 +402,30 @@ object AccompanimentStyleEngine {
         lhFifth: Int,
         lhOct: Int,
         barBeats: Double,
-        ts: TimeSignature
+        ts: TimeSignature,
+        keyRootPc: Int,
+        isMinorKey: Boolean,
+        nextBassPc: Int?
     ): List<ArrangedNote> {
         val out = ArrayList<ArrangedNote>()
-        val thirdInterval = if (quality == ChordQuality.MINOR || quality == ChordQuality.MIN7 || quality == ChordQuality.DIMINISHED) 3 else 4
+        val thirdInterval = when (quality) {
+            ChordQuality.MINOR, ChordQuality.MIN7, ChordQuality.DIMINISHED,
+            ChordQuality.MIN7B5, ChordQuality.MIN6 -> 3
+            ChordQuality.SUS2 -> 2
+            ChordQuality.SUS4 -> 5
+            else -> 4
+        }
         val tenth = (lhRoot + 12 + thirdInterval).coerceAtMost(67)
         val top = rhVoicing.lastOrNull() ?: (60 + rootPc)
         val mid = rhVoicing.getOrElse(rhVoicing.size - 2) { top - 3 }
         val low = rhVoicing.firstOrNull() ?: (top - 7)
+        val shimmerNote = nextDiatonicStepAbove(top, keyRootPc, isMinorKey).coerceAtMost(84)
+        val approachBass = computePassingBassMidi(lhRoot, lhOct, nextBassPc)
         val rhFingers = assignBlockFingers(rhVoicing, Hand.RIGHT)
 
         if (ts.displayName == "3/4" || ts.displayName == "6/8") {
             // Flowing 6-eighth lush ballad arpeggio
-            val lhSeq = listOf(lhRoot, lhFifth, lhOct, tenth, lhOct, lhFifth)
+            val lhSeq = listOf(lhRoot, lhFifth, lhOct, tenth, lhOct, approachBass ?: lhFifth)
             lhSeq.forEachIndexed { idx, midi ->
                 val beat = idx * 0.5
                 if (beat < barBeats - 0.05) {
@@ -420,8 +444,8 @@ object AccompanimentStyleEngine {
         }
 
         // Standard 4/4 (or 2/4) lush expressive ballad:
-        // LH: 1 - 5 - 8 - 5 - 10 - 8 - 5 - 8 (flowing 8th notes with zero clunky gaps)
-        val lhPattern = listOf(lhRoot, lhFifth, lhOct, lhFifth, tenth, lhOct, lhFifth, lhOct)
+        // LH: 1 - 5 - 8 - 5 - 10 - 8 - 5 - (approach/8)
+        val lhPattern = listOf(lhRoot, lhFifth, lhOct, lhFifth, tenth, lhOct, lhFifth, approachBass ?: lhOct)
         val steps = (barBeats * 2.0).roundToInt().coerceAtLeast(2)
         for (s in 0 until steps) {
             val beat = s * 0.5
@@ -429,6 +453,7 @@ object AccompanimentStyleEngine {
             val vel = when (s) {
                 0 -> 88
                 4 -> 78
+                steps - 1 -> if (approachBass != null) 72 else 66
                 else -> 62 + (s % 2) * 5
             }
             out.add(
@@ -443,7 +468,7 @@ object AccompanimentStyleEngine {
             )
         }
 
-        // RH: rolled warm voicing on beat 1, gentle upper shimmer on beats 2.5, 3, 4
+        // RH: rolled warm voicing on beat 1, diatonic upper shimmer on beats 2..4 (no b9 clash)
         rhVoicing.forEachIndexed { idx, m ->
             out.add(
                 ArrangedNote(
@@ -458,16 +483,16 @@ object AccompanimentStyleEngine {
         }
         if (barBeats >= 3.0) {
             out.add(ArrangedNote(midi = mid, hand = Hand.RIGHT, startBeatInMeasure = 2.0, durationBeats = 0.48, velocity = 68, finger = 2))
-            out.add(ArrangedNote(midi = top, hand = Hand.RIGHT, startBeatInMeasure = 2.5, durationBeats = 0.48, velocity = 74, finger = 5))
-            out.add(ArrangedNote(midi = (top + 2).coerceAtMost(84), hand = Hand.RIGHT, startBeatInMeasure = 3.0, durationBeats = 0.48, velocity = 70, finger = 5))
-            out.add(ArrangedNote(midi = low + 12, hand = Hand.RIGHT, startBeatInMeasure = 3.5, durationBeats = 0.48, velocity = 68, finger = 4))
+            out.add(ArrangedNote(midi = top, hand = Hand.RIGHT, startBeatInMeasure = 2.5, durationBeats = 0.48, velocity = 74, finger = 4))
+            out.add(ArrangedNote(midi = shimmerNote, hand = Hand.RIGHT, startBeatInMeasure = 3.0, durationBeats = 0.48, velocity = 70, finger = 5))
+            out.add(ArrangedNote(midi = (low + 12).coerceAtMost(84), hand = Hand.RIGHT, startBeatInMeasure = 3.5, durationBeats = 0.48, velocity = 68, finger = 4))
         }
         return out
     }
 
     /**
      * High-energy driving rock / urgent accompaniment with minimal empty gaps:
-     * - LH drives relentless accented 8th-note bass octaves & fifths
+     * - LH drives relentless accented 8th-note bass octaves, fifths & turnaround walk-up
      * - RH slams tight rhythmic chord stabs on strong beats & syncopated off-beat pushes
      */
     private fun buildAdvancedRockMeasure(
@@ -476,23 +501,29 @@ object AccompanimentStyleEngine {
         lhFifth: Int,
         lhOct: Int,
         barBeats: Double,
-        ts: TimeSignature
+        ts: TimeSignature,
+        nextBassPc: Int?
     ): List<ArrangedNote> {
         val out = ArrayList<ArrangedNote>()
         val rhFingers = assignBlockFingers(rhVoicing, Hand.RIGHT)
         val steps = (barBeats * 2.0).roundToInt().coerceAtLeast(2)
+        val approachBass = computePassingBassMidi(lhRoot, lhOct, nextBassPc)
 
         for (s in 0 until steps) {
             val beat = s * 0.5
             val isStrong = s == 0 || s == steps / 2
             val isAnticipation = s == steps - 1
 
-            // LH: pumping 8th-note bass octaves/fifths (zero gaps!)
+            // LH: pumping 8th-note bass octaves/fifths with turnaround walk into next bar
             if (isStrong) {
                 out.add(ArrangedNote(midi = lhRoot, hand = Hand.LEFT, startBeatInMeasure = beat, durationBeats = 0.46, velocity = 98, finger = 5))
                 out.add(ArrangedNote(midi = lhOct, hand = Hand.LEFT, startBeatInMeasure = beat, durationBeats = 0.46, velocity = 92, finger = 1))
             } else {
-                val bassNote = if (s % 2 == 1) lhFifth else lhRoot
+                val bassNote = when {
+                    isAnticipation && approachBass != null -> approachBass
+                    s % 2 == 1 -> lhFifth
+                    else -> lhRoot
+                }
                 out.add(ArrangedNote(midi = bassNote, hand = Hand.LEFT, startBeatInMeasure = beat, durationBeats = 0.44, velocity = if (isAnticipation) 94 else 78, finger = if (bassNote == lhRoot) 5 else 2))
             }
 
@@ -646,8 +677,12 @@ object AccompanimentStyleEngine {
         ChordQuality.DOM7 -> listOf(0, 4, 7, 10)
         ChordQuality.MAJ7 -> listOf(0, 4, 7, 11)
         ChordQuality.MIN7 -> listOf(0, 3, 7, 10)
+        ChordQuality.MIN7B5 -> listOf(0, 3, 6, 10)
         ChordQuality.SUS2 -> listOf(0, 2, 7)
         ChordQuality.SUS4 -> listOf(0, 5, 7)
+        ChordQuality.ADD9 -> listOf(0, 2, 4, 7)
+        ChordQuality.MAJ6 -> listOf(0, 4, 7, 9)
+        ChordQuality.MIN6 -> listOf(0, 3, 7, 9)
         ChordQuality.POWER5 -> listOf(0, 7, 12)
     }
 
@@ -655,11 +690,41 @@ object AccompanimentStyleEngine {
         val rel = (rootPc - keyRootPc + 12) % 12
         return when (q) {
             ChordQuality.MAJOR -> {
-                // Add lush add9 or maj7 on tonic/subdominant for gorgeous ballad sound
-                if ((!isMinorKey && (rel == 0 || rel == 5)) || (isMinorKey && rel == 3)) listOf(0, 4, 7, 14) else listOf(0, 2, 4, 7)
+                // Add lush add9 on tonic/subdominant, maj7 on IV/bVI, clean add2 on V/other major chords
+                when {
+                    (!isMinorKey && rel == 0) || (isMinorKey && rel == 3) -> listOf(0, 4, 7, 14)
+                    (!isMinorKey && rel == 5) || (isMinorKey && rel == 8) -> listOf(0, 4, 7, 11)
+                    else -> listOf(0, 2, 4, 7)
+                }
             }
             ChordQuality.MINOR -> listOf(0, 3, 7, 10) // warm min7
             else -> chordIntervals(q)
+        }
+    }
+
+    /** Returns the next scale-locked note strictly above [midi] to prevent dissonant b9 clashes. */
+    private fun nextDiatonicStepAbove(midi: Int, keyRootPc: Int, isMinorKey: Boolean): Int {
+        val scale = if (isMinorKey) setOf(0, 2, 3, 5, 7, 8, 10) else setOf(0, 2, 4, 5, 7, 9, 11)
+        for (step in 1..3) {
+            val cand = midi + step
+            val rel = ((cand % 12) - keyRootPc + 12) % 12
+            if (rel in scale) return cand
+        }
+        return midi + 2
+    }
+
+    /** Computes a tasteful bass passing/approach note leading into [nextBassPc] within 4 semitones. */
+    private fun computePassingBassMidi(lhRoot: Int, lhOct: Int, nextBassPc: Int?): Int? {
+        if (nextBassPc == null || nextBassPc == (lhRoot % 12)) return null
+        val diffUp = (nextBassPc - (lhRoot % 12) + 12) % 12
+        val targetAbove = lhRoot + diffUp
+        val targetBelow = targetAbove - 12
+        return when {
+            diffUp in 2..4 -> (lhRoot + diffUp - 1).coerceIn(38, 62)
+            lhRoot - targetBelow in 2..4 -> (lhRoot - 1).coerceIn(38, 62)
+            diffUp == 5 -> (lhRoot + 4).coerceIn(38, 62)
+            diffUp == 7 -> (lhOct - 1).coerceIn(38, 62)
+            else -> null
         }
     }
 
@@ -667,25 +732,35 @@ object AccompanimentStyleEngine {
         rootPc: Int,
         intervals: List<Int>,
         targetCenter: Double,
-        prevCenter: Double
+        prevCenter: Double,
+        prevVoicing: List<Int> = emptyList()
     ): List<Int> {
-        val desiredCenter = (targetCenter * 0.45 + prevCenter * 0.55)
+        val desiredCenter = (targetCenter * 0.42 + prevCenter * 0.58)
+        val prevPcs = prevVoicing.map { ((it % 12) + 12) % 12 }.toSet()
         var best = emptyList<Int>()
         var bestCost = Double.MAX_VALUE
         for (octShift in 0..1) {
             val base = 48 + octShift * 12 + rootPc
             val rootPos = intervals.map { base + it }.sorted()
-            // Test root position + first 2 inversions
+            // Test root position + first 3 inversions (for 7th/add9 chords)
             val candidates = mutableListOf(rootPos)
             var current = rootPos
-            repeat(minOf(2, rootPos.size - 1)) {
+            repeat(minOf(3, rootPos.size - 1)) {
                 val dropped = current.drop(1) + (current.first() + 12)
                 current = dropped.sorted()
                 candidates.add(current)
             }
             for (cand in candidates) {
                 if (cand.first() < 55 || cand.last() > 79) continue
-                val cost = abs(cand.average() - desiredCenter) + (cand.last() - cand.first()) * 0.08
+                val centerCost = abs(cand.average() - desiredCenter)
+                val spreadCost = (cand.last() - cand.first()) * 0.08
+                // Parsimonious voice leading: reward keeping common pitches at exact same MIDI octave
+                val exactShared = if (prevVoicing.isNotEmpty()) cand.count { it in prevVoicing } else 0
+                val pcShared = if (prevPcs.isNotEmpty()) cand.count { ((it % 12) + 12) % 12 in prevPcs } else 0
+                val voiceMoveCost = if (prevVoicing.isNotEmpty()) {
+                    cand.sumOf { m -> prevVoicing.minOf { p -> abs(m - p) } }.toDouble() / cand.size * 0.55
+                } else 0.0
+                val cost = centerCost + spreadCost + voiceMoveCost - exactShared * 1.4 - pcShared * 0.25
                 if (cost < bestCost) {
                     bestCost = cost
                     best = cand

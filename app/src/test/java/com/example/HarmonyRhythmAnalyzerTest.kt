@@ -189,4 +189,68 @@ class HarmonyRhythmAnalyzerTest {
         val albertiReport = HarmonyRhythmAnalyzer.analyzeScore(alberti)
         assertEquals("alberti_4_4", albertiReport.detectedStyle?.id)
     }
+
+    @Test
+    fun detectInstantChordSupportsExtendedAndSlashChords() {
+        assertEquals("Cmaj7", HarmonyRhythmAnalyzer.detectInstantChord(listOf(48, 52, 55, 59)))
+        assertEquals("Dm7", HarmonyRhythmAnalyzer.detectInstantChord(listOf(50, 53, 57, 60)))
+        assertEquals("G7/B", HarmonyRhythmAnalyzer.detectInstantChord(listOf(47, 55, 59, 62, 65)))
+        assertEquals("F#m7b5", HarmonyRhythmAnalyzer.detectInstantChord(listOf(54, 57, 60, 64)))
+        assertEquals("Cadd9", HarmonyRhythmAnalyzer.detectInstantChord(listOf(48, 52, 55, 62)))
+    }
+
+    @Test
+    fun analyzeScoreRecognizesHalfDimAdd9AndSecondaryDominant() {
+        val score = ScoreDocument(
+            id = "ext_harmony",
+            title = "Extended Harmony",
+            composer = "Test",
+            keySignature = KeySignature(fifths = 0, mode = "major"),
+            timeSignature = TimeSignature(4, 4),
+            tempoBpm = 80,
+            measures = listOf(
+                // M1: Cadd9 (C3, D4, E4, G4)
+                ScoreMeasure(1, listOf(
+                    note("e1", 48, Hand.LEFT, 0.0, 4.0),
+                    note("e2", 62, Hand.RIGHT, 0.0, 4.0),
+                    note("e3", 64, Hand.RIGHT, 0.0, 4.0),
+                    note("e4", 67, Hand.RIGHT, 0.0, 4.0)
+                )),
+                // M2: D7 (secondary dominant V7/V in C major)
+                ScoreMeasure(2, listOf(
+                    note("d1", 50, Hand.LEFT, 0.0, 4.0),
+                    note("d2", 54, Hand.RIGHT, 0.0, 4.0),
+                    note("d3", 57, Hand.RIGHT, 0.0, 4.0),
+                    note("d4", 60, Hand.RIGHT, 0.0, 4.0)
+                )),
+                // M3: Bm7b5 (viiø7 in C major)
+                ScoreMeasure(3, listOf(
+                    note("b1", 47, Hand.LEFT, 0.0, 4.0),
+                    note("b2", 50, Hand.RIGHT, 0.0, 4.0),
+                    note("b3", 53, Hand.RIGHT, 0.0, 4.0),
+                    note("b4", 57, Hand.RIGHT, 0.0, 4.0)
+                )),
+                // M4: C major
+                ScoreMeasure(4, listOf(
+                    note("c1", 48, Hand.LEFT, 0.0, 4.0),
+                    note("c2", 64, Hand.RIGHT, 0.0, 4.0),
+                    note("c3", 67, Hand.RIGHT, 0.0, 4.0)
+                ))
+            )
+        )
+        val report = HarmonyRhythmAnalyzer.analyzeScore(score)
+        assertEquals("Cadd9", report.chordsByMeasure[0].symbol)
+        assertEquals("D7", report.chordsByMeasure[1].symbol)
+        assertEquals("Bm7b5", report.chordsByMeasure[2].symbol)
+        assertEquals("viiø7", report.chordsByMeasure[2].romanNumeral)
+        assertEquals("C", report.chordsByMeasure[3].symbol)
+    }
+
+    @Test
+    fun march24PreviewSpansFullFourBeatsWithoutClipping() {
+        val march = HarmonyRhythmAnalyzer.STYLE_CATALOG.first { it.id == "march_2_4" }
+        val notes = HarmonyRhythmAnalyzer.buildPreviewNotes(march, rootMidi = 48, isMinor = false, bpm = 120, bars = 1)
+        val uniqueStarts = notes.map { it.startMs }.distinct().sorted()
+        assertEquals(listOf(0L, 500L, 1000L, 1500L), uniqueStarts)
+    }
 }

@@ -86,4 +86,52 @@ class AccompanimentStyleEngineTest {
             assertTrue("Empty groove notes for ${ts.displayName}", arranged.all { it.notes.size >= 6 })
         }
     }
+
+    @Test
+    fun dimAugFifthsAndExtendedQualitiesAreHarmonicallyAccurate() {
+        val ts = TimeSignature(4, 4)
+        val spans = listOf(
+            ChordSpan(0, 0L, 2000L, rootPc = 11, bassPc = 11, quality = ChordQuality.MIN7B5, symbol = "Bm7b5", romanNumeral = "viiø7"),
+            ChordSpan(1, 2000L, 4000L, rootPc = 0, bassPc = 0, quality = ChordQuality.AUGMENTED, symbol = "Caug", romanNumeral = "I+"),
+            ChordSpan(2, 4000L, 6000L, rootPc = 5, bassPc = 5, quality = ChordQuality.ADD9, symbol = "Fadd9", romanNumeral = "IVadd9"),
+            ChordSpan(3, 6000L, 8000L, rootPc = 7, bassPc = 7, quality = ChordQuality.DIMINISHED, symbol = "Gdim", romanNumeral = "v°")
+        )
+        val rock = AccompanimentStyleEngine.arrangeMeasures(spans, ts, ArrangementTier.ADVANCED_ROCK, 0, false)
+
+        // Bm7b5 LH fifth at beat 0.5 must be F (pc 5 = root + 6), not F# (pc 6)
+        val bmLhFifth = rock[0].notes.first { it.hand == Hand.LEFT && it.startBeatInMeasure == 0.5 }
+        assertEquals(5, bmLhFifth.midi % 12)
+
+        // Caug LH fifth at beat 0.5 must be G# (pc 8 = root + 8), not G (pc 7)
+        val cAugLhFifth = rock[1].notes.first { it.hand == Hand.LEFT && it.startBeatInMeasure == 0.5 }
+        assertEquals(8, cAugLhFifth.midi % 12)
+
+        // Gdim LH fifth at beat 0.5 must be Db/C# (pc 1 = root + 6)
+        val gDimLhFifth = rock[3].notes.first { it.hand == Hand.LEFT && it.startBeatInMeasure == 0.5 }
+        assertEquals(1, gDimLhFifth.midi % 12)
+
+        // Fadd9 should produce 4 distinct RH pitch classes
+        assertEquals(4, rock[2].rhChordMidis.map { it % 12 }.distinct().size)
+    }
+
+    @Test
+    fun balladShimmerIsDiatonicAndVoiceLeadingRetainsCommonTones() {
+        val ts = TimeSignature(4, 4)
+        val cMajorScale = setOf(0, 2, 4, 5, 7, 9, 11)
+        val ballad = AccompanimentStyleEngine.arrangeMeasures(popSpans, ts, ArrangementTier.ADVANCED_BALLAD, keyRootPc = 0, isMinor = false)
+        // Beat 3.0 shimmer note in every bar must stay inside C Major (no accidental C#/D#/F#/G#/A#)
+        ballad.forEach { bar ->
+            val shimmer = bar.notes.first { it.hand == Hand.RIGHT && it.startBeatInMeasure == 3.0 }
+            assertTrue("Expected diatonic shimmer in bar ${bar.measureNumber}, got midi=${shimmer.midi}", (shimmer.midi % 12) in cMajorScale)
+        }
+
+        // Basic C -> Am shares 2 exact pitches (C and E) under common-tone voice leading
+        val cToAm = listOf(
+            ChordSpan(0, 0L, 2000L, rootPc = 0, bassPc = 0, quality = ChordQuality.MAJOR, symbol = "C", romanNumeral = "I"),
+            ChordSpan(1, 2000L, 4000L, rootPc = 9, bassPc = 9, quality = ChordQuality.MINOR, symbol = "Am", romanNumeral = "vi")
+        )
+        val basic = AccompanimentStyleEngine.arrangeMeasures(cToAm, ts, ArrangementTier.BASIC, 0, false)
+        val sharedExact = basic[0].rhChordMidis.count { it in basic[1].rhChordMidis }
+        assertTrue("Expected at least 2 exact shared RH tones between C and Am, got $sharedExact", sharedExact >= 2)
+    }
 }

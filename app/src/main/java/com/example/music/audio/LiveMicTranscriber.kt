@@ -14,13 +14,14 @@ import com.example.music.model.ScoreFormat
 import com.example.music.model.ScoreMeasure
 import com.example.music.model.ScoreNote
 import com.example.music.model.TimeSignature
-import kotlin.math.abs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -62,6 +63,119 @@ data class LiveMicSnapshot(
 )
 
 /**
+ * Pure-JVM polyphonic pitch & live chord detector using residual harmonic-ratio peeling.
+ * Unlike rigid interval blacklisting, peeling preserves genuine octaves (C4+C5) and fifths (C4+G4)
+ * while suppressing single-string overtones.
+ */
+object LivePitchDetector {
+
+    private val OVERTONE_RATIOS = floatArrayOf(0.55f, 0.34f, 0.22f, 0.14f, 0.09f)
+
+    fun detectSalientNotes(
+        mag: FloatArray,
+        sampleRate: Int,
+        fftSize: Int,
+        maxNotes: Int = 5
+    ): List<Pair<Int, Float>> {
+        val minBin = ((82.0 * fftSize) / sampleRate).toInt().coerceAtLeast(2)   // E2
+        val maxBin = ((1760.0 * fftSize) / sampleRate).toInt().coerceAtMost(mag.size - 2) // A6
+        if (maxBin <= minBin) return emptyList()
+
+        val sorted = mag.sliceArray(minBin..maxBin).sortedArray()
+        val noiseFloor = (sorted.getOrNull((sorted.size * 0.65).toInt()) ?: 0.001f).coerceAtLeast(0.0008f)
+        val residual = mag.copyOf()
+        val chosen = ArrayList<Pair<Int, Float>>(maxNotes)
+        val chosenMidis = HashSet<Int>(maxNotes)
+
+        var globalMax = 0f
+        for (k in minBin until maxBin) if (mag[k] > globalMax) globalMax = mag[k]
+        if (globalMax < noiseFloor * 4.2f) return emptyList()
+
+        val threshold = maxOf(noiseFloor * 4.2f, globalMax * 0.14f)
+
+        repeat(maxNotes * 2) {
+            if (chosen.size >= maxNotes) return@repeat
+
+            // Find strongest local peak remaining in the residual spectrum
+            var bestBin = -1
+            var bestStrength = threshold
+            for (k in minBin until maxBin) {
+                val m = residual[k]
+                if (m > bestStrength && m >= residual[k - 1] && m >= residual[k + 1]) {
+                    bestStrength = m
+                    bestBin = k
+                }
+            }
+            if (bestBin < 0) return chosen.sortedBy { it.first }
+
+            // Parabolic interpolation around original spectrum for clean sub-bin pitch estimate
+            val mL = mag[bestBin - 1]
+            val mC = mag[bestBin]
+            val mR = mag[bestBin + 1]
+            val denom = mL - 2f * mC + mR
+            val delta = if (abs(denom) > 1e-6f) (0.5f * (mL - mR) / denom).coerceIn(-0.5f, 0.5f) else 0f
+            val freq = (bestBin + delta) * sampleRate.toDouble() / fftSize.toDouble()
+            val midiFloat = 69.0 + 12.0 * (ln(freq / 440.0) / ln(2.0))
+            val midi = midiFloat.roundToInt()
+
+            // Zero out this peak's immediate lobe in residual so we never pick it twice
+            val clearStart = (bestBin - 2).coerceAtLeast(0)
+            val clearEnd = (bestBin + 2).coerceAtMost(residual.lastIndex)
+            for (k in clearStart..clearEnd) residual[k] = 0f
+
+            if (midi !in 36..96 || midi in chosenMidis) return@repeat
+            // Check sub-fundamental: if freq/2 or freq/3 is actually stronger, prefer peeling from lower note first
+            val subHalfBin = ((freq * 0.5) * fftSize / sampleRate).roundToInt()
+            if (subHalfBin in minBin until maxBin && residual[subHalfBin] > bestStrength * 0.68f) {
+                return@repeat
+            }
+
+            // Compute residual confidence relative to noise floor & original loudest peak
+            val snr = (bestStrength / noiseFloor).coerceAtLeast(1f)
+            val conf = ((snr - 3.2f) / 14f).coerceIn(0f, 1f) * (0.45f + 0.55f * (bestStrength / globalMax))
+            if (conf >= 0.42f) {
+                chosen.add(midi to conf.coerceIn(0.42f, 0.99f))
+                chosenMidis.add(midi)
+
+                // Residual harmonic peeling: subtract expected overtone energy at k * freq
+                // Real simultaneous octaves/fifths retain strong surplus energy and remain detectable!
+                for (hIdx in OVERTONE_RATIOS.indices) {
+                    val harmonic = hIdx + 2
+                    val hFreq = freq * harmonic
+                    val centerBin = (hFreq * fftSize / sampleRate).roundToInt()
+                    if (centerBin >= residual.size - 1) break
+                    val expected = bestStrength * OVERTONE_RATIOS[hIdx]
+                    for (offset in -2..2) {
+                        val b = centerBin + offset
+                        if (b in minBin until residual.size) {
+                            val lobeWeight = when (abs(offset)) {
+                                0 -> 1.0f
+                                1 -> 0.72f
+                                else -> 0.35f
+                            }
+                            residual[b] = (residual[b] - expected * lobeWeight).coerceAtLeast(0f)
+                        }
+                    }
+                }
+            }
+        }
+        return chosen.sortedBy { it.first }
+    }
+
+    fun estimateChordLabel(
+        midis: List<Int>,
+        keyRootPc: Int? = null,
+        isMinorKey: Boolean = false,
+        preferFlat: Boolean = false
+    ): String = HarmonyRhythmAnalyzer.detectInstantChord(
+        midis = midis,
+        keyRootPc = keyRootPc,
+        isMinorKey = isMinorKey,
+        preferFlat = preferFlat
+    )
+}
+
+/**
  * Pure-Kotlin live-capture engraver turning raw detected notes into a clean,
  * properly quantized, chord-grouped Grand Staff [ScoreDocument].
  */
@@ -80,6 +194,25 @@ object LiveScoreEngraver {
         return ks to ks.displayName
     }
 
+    private fun estimateAutoSplitMidi(notes: List<LiveDetectedNote>): Int {
+        if (notes.size < 4) return 60
+        val sorted = notes.map { it.midi }.sorted()
+        val median = sorted[sorted.size / 2]
+        // Look for the widest pitch gap in the comfortable central piano range (50..68)
+        var bestSplit = median.coerceIn(54, 65)
+        var bestGap = 0
+        for (i in 0 until sorted.size - 1) {
+            val lo = sorted[i]
+            val hi = sorted[i + 1]
+            val mid = (lo + hi + 1) / 2
+            if (mid in 52..66 && hi - lo > bestGap) {
+                bestGap = hi - lo
+                bestSplit = mid
+            }
+        }
+        return if (bestGap >= 4) bestSplit else 60
+    }
+
     fun buildScoreDocument(
         rawNotes: List<LiveDetectedNote>,
         title: String = "Bản thu Piano trực tiếp",
@@ -91,6 +224,7 @@ object LiveScoreEngraver {
     ): ScoreDocument {
         val filtered = rawNotes.filter { it.confidence >= minConfidence && it.durationMs >= 75L }
             .sortedWith(compareBy({ it.startMs }, { it.midi }))
+        val effectiveSplit = if (splitMidi < 0) estimateAutoSplitMidi(filtered) else splitMidi
         val (keySig, _) = estimateKeySignature(filtered)
         val preferFlat = keySig.fifths < 0
         val bpm = tempoBpm.coerceIn(40, 220)
@@ -114,7 +248,7 @@ object LiveScoreEngraver {
             val qDurRaw = ((dn.durationMs / msPerBeat) * grid).roundToInt().coerceAtLeast(1) / grid
             val qDur = qDurRaw.coerceAtMost((beatsPerBar - beatInBar).coerceAtLeast(minStep))
             val (noteType, dotCount) = NoteType.fromDurationWithDots(qDur)
-            val hand = if (dn.midi < splitMidi) Hand.LEFT else Hand.RIGHT
+            val hand = if (dn.midi < effectiveSplit) Hand.LEFT else Hand.RIGHT
             val globalKeyBeat = qStart
             val prevGlobal = lastBeatByHand[hand]
             val chordWithPrev = prevGlobal != null && abs(prevGlobal - globalKeyBeat) < 0.01
@@ -160,20 +294,20 @@ object LiveScoreEngraver {
             measures = measures,
             sourceFormat = ScoreFormat.MIDI,
             isEditable = true,
-            sourceProvenance = "Live Mic AudioRecord (FFT)"
+            sourceProvenance = "Live Mic AudioRecord (4096-pt FFT + Harmonic Peeling)"
         )
     }
 }
 
 /**
- * Real-time microphone pitch, bass/melody & chord transcriber using Android AudioRecord + Hann FFT.
- * Requires runtime RECORD_AUDIO permission before calling [start].
- * Never fabricates notes when silent or permission is denied; flags uncertain low-SNR detections.
+ * Real-time microphone pitch, bass/melody & chord transcriber using Android AudioRecord,
+ * 4096-pt Hann FFT with 2048-sample overlap, residual harmonic peeling, and 2-frame onset hysteresis.
  */
 class LiveMicTranscriber(
     private val sampleRate: Int = 22050,
-    private val fftSize: Int = 2048
+    private val fftSize: Int = 4096
 ) {
+    private val hopSize: Int = (fftSize / 2).coerceAtLeast(1024)
     private val _snapshot = MutableStateFlow(LiveMicSnapshot())
     val snapshot: StateFlow<LiveMicSnapshot> = _snapshot.asStateFlow()
 
@@ -187,6 +321,8 @@ class LiveMicTranscriber(
     }
 
     private val activeNoteStartMs = HashMap<Int, Pair<Long, Float>>() // midi -> (startMs, maxConf)
+    private val pendingOnsetFrames = HashMap<Int, Pair<Int, Float>>() // midi -> (consecutiveFrames, maxConf)
+    private val missingHangover = HashMap<Int, Int>() // midi -> consecutive missed frames
     private val captured = ArrayList<LiveDetectedNote>()
     private var totalElapsedMs = 0L
 
@@ -226,6 +362,8 @@ class LiveMicTranscriber(
 
         captured.clear()
         activeNoteStartMs.clear()
+        pendingOnsetFrames.clear()
+        missingHangover.clear()
         totalElapsedMs = 0L
         audioRecord = recorder
         running = true
@@ -233,7 +371,8 @@ class LiveMicTranscriber(
         _snapshot.value = LiveMicSnapshot(state = LiveMicState.LISTENING)
 
         workerThread = Thread({
-            val pcm = ShortArray(fftSize)
+            val hopPcm = ShortArray(hopSize)
+            val ringBuffer = FloatArray(fftSize)
             val re = FloatArray(fftSize)
             val im = FloatArray(fftSize)
             val mag = FloatArray(fftSize / 2)
@@ -242,7 +381,7 @@ class LiveMicTranscriber(
             runCatching {
                 recorder.startRecording()
                 while (running) {
-                    val read = recorder.read(pcm, 0, fftSize)
+                    val read = recorder.read(hopPcm, 0, hopSize)
                     val nowNs = System.nanoTime()
                     val dtMs = ((nowNs - lastTickNs) / 1_000_000L).coerceIn(0L, 250L)
                     lastTickNs = nowNs
@@ -260,70 +399,107 @@ class LiveMicTranscriber(
 
                     totalElapsedMs += dtMs
 
+                    // Slide overlapping ring buffer forward by `read` samples
+                    val shift = read.coerceAtMost(fftSize)
+                    if (shift < fftSize) {
+                        ringBuffer.copyInto(ringBuffer, destinationOffset = 0, startIndex = shift, endIndex = fftSize)
+                    }
+                    val destStart = fftSize - shift
+                    for (i in 0 until shift) {
+                        ringBuffer[destStart + i] = hopPcm[i] / 32768f
+                    }
+
                     // RMS & Hann window
                     var sumSq = 0.0
                     for (i in 0 until fftSize) {
-                        val s = if (i < read) pcm[i] / 32768f else 0f
+                        val s = ringBuffer[i]
                         sumSq += s * s
                         re[i] = s * hannWindow[i]
                         im[i] = 0f
                     }
                     val rms = sqrt(sumSq / fftSize).toFloat()
 
-                    val detected = if (rms >= 0.015f) {
+                    val detected = if (rms >= 0.013f) {
                         fftInPlace(re, im)
                         for (k in 0 until fftSize / 2) {
                             mag[k] = sqrt(re[k] * re[k] + im[k] * im[k])
                         }
-                        extractSalientNotes(mag)
+                        LivePitchDetector.detectSalientNotes(mag, sampleRate, fftSize)
                     } else {
                         emptyList()
                     }
 
-                    val detectedMidiSet = detected.map { it.first }.toSet()
+                    val detectedMap = detected.associate { it.first to it.second }
 
-                    // Close notes that stopped sounding
-                    val ended = activeNoteStartMs.keys.filter { it !in detectedMidiSet }
-                    for (m in ended) {
-                        val (st, conf) = activeNoteStartMs.remove(m) ?: continue
-                        val dur = totalElapsedMs - st
-                        if (dur >= 90L) {
-                            captured.add(
-                                LiveDetectedNote(
-                                    midi = m,
-                                    startMs = st,
-                                    durationMs = dur,
-                                    confidence = conf,
-                                    isBass = m < 60
-                                )
-                            )
-                        }
-                    }
+                    // 2-frame onset confirmation to prevent transient noise clicks
+                    val stalePending = pendingOnsetFrames.keys.filter { it !in detectedMap }
+                    stalePending.forEach { pendingOnsetFrames.remove(it) }
 
-                    // Open or refresh active notes
                     for ((m, conf) in detected) {
                         val existing = activeNoteStartMs[m]
-                        if (existing == null) {
-                            activeNoteStartMs[m] = totalElapsedMs to conf
-                        } else if (conf > existing.second) {
-                            activeNoteStartMs[m] = existing.first to conf
+                        if (existing != null) {
+                            missingHangover.remove(m)
+                            if (conf > existing.second) activeNoteStartMs[m] = existing.first to conf
+                        } else {
+                            val (count, prevConf) = pendingOnsetFrames[m] ?: (0 to 0f)
+                            val nextCount = count + 1
+                            val maxConf = maxOf(prevConf, conf)
+                            if (nextCount >= 2 || conf >= 0.84f) {
+                                pendingOnsetFrames.remove(m)
+                                activeNoteStartMs[m] = totalElapsedMs to maxConf
+                            } else {
+                                pendingOnsetFrames[m] = nextCount to maxConf
+                            }
                         }
                     }
 
-                    val avgConf = if (detected.isNotEmpty()) {
-                        detected.map { it.second }.average().toFloat()
+                    // 1-frame release hangover to stop micro-dips from chopping sustained chords
+                    val missingActive = activeNoteStartMs.keys.filter { it !in detectedMap }
+                    for (m in missingActive) {
+                        val missCount = (missingHangover[m] ?: 0) + 1
+                        if (missCount >= 2 || rms < 0.009f) {
+                            missingHangover.remove(m)
+                            val (st, conf) = activeNoteStartMs.remove(m) ?: continue
+                            val dur = totalElapsedMs - st
+                            if (dur >= 90L) {
+                                captured.add(
+                                    LiveDetectedNote(
+                                        midi = m,
+                                        startMs = st,
+                                        durationMs = dur,
+                                        confidence = conf,
+                                        isBass = m < 60
+                                    )
+                                )
+                            }
+                        } else {
+                            missingHangover[m] = missCount
+                        }
+                    }
+
+                    val stableActiveMidis = activeNoteStartMs.keys.sorted()
+                    val avgConf = if (activeNoteStartMs.isNotEmpty()) {
+                        activeNoteStartMs.values.map { it.second }.average().toFloat()
                     } else if (captured.isNotEmpty()) {
                         captured.takeLast(8).map { it.confidence }.average().toFloat()
                     } else 0f
 
                     val specBins = if (rms >= 0.01f) computeSpectrumBins(mag, 24) else List(24) { 0f }
-                    val (_, estKeyLabel) = LiveScoreEngraver.estimateKeySignature(captured.takeLast(40))
+                    val (estKeySig, estKeyLabel) = LiveScoreEngraver.estimateKeySignature(captured.takeLast(40))
+                    val estKeyRootPc = ((estKeySig.fifths * 7) % 12 + 12) % 12
+                    val estIsMinor = estKeySig.mode.equals("minor", ignoreCase = true)
+                    val chordKeyRoot = if (estIsMinor) (estKeyRootPc + 9) % 12 else estKeyRootPc
 
                     _snapshot.value = LiveMicSnapshot(
                         state = LiveMicState.LISTENING,
                         rmsLevel = (rms * 5.0f).coerceIn(0f, 1f),
-                        activeMidis = detected.map { it.first }.sorted(),
-                        activeChordLabel = estimateChordLabel(detected.map { it.first }),
+                        activeMidis = stableActiveMidis,
+                        activeChordLabel = LivePitchDetector.estimateChordLabel(
+                            midis = stableActiveMidis,
+                            keyRootPc = if (captured.size >= 4) chordKeyRoot else null,
+                            isMinorKey = estIsMinor,
+                            preferFlat = estKeySig.fifths < 0
+                        ),
                         estimatedKeyLabel = estKeyLabel,
                         averageConfidence = avgConf,
                         elapsedMs = totalElapsedMs,
@@ -353,6 +529,8 @@ class LiveMicTranscriber(
                 )
             }
             activeNoteStartMs.clear()
+            pendingOnsetFrames.clear()
+            missingHangover.clear()
 
             runCatching { recorder.release() }
             audioRecord = null
@@ -406,6 +584,8 @@ class LiveMicTranscriber(
         stop()
         captured.clear()
         activeNoteStartMs.clear()
+        pendingOnsetFrames.clear()
+        missingHangover.clear()
         totalElapsedMs = 0L
         _snapshot.value = LiveMicSnapshot()
     }
@@ -429,81 +609,14 @@ class LiveMicTranscriber(
         val logRatio = ln(maxHz / minHz)
         val maxMag = (mag.maxOrNull() ?: 1f).coerceAtLeast(0.05f)
         return List(bands) { i ->
-            val f0 = minHz * kotlin.math.exp(logRatio * i / bands)
-            val f1 = minHz * kotlin.math.exp(logRatio * (i + 1) / bands)
+            val f0 = minHz * exp(logRatio * i / bands)
+            val f1 = minHz * exp(logRatio * (i + 1) / bands)
             val b0 = ((f0 * fftSize) / sampleRate).toInt().coerceIn(1, mag.size - 1)
             val b1 = ((f1 * fftSize) / sampleRate).toInt().coerceIn(b0, mag.size - 1)
             var peak = 0f
             for (k in b0..b1) if (mag[k] > peak) peak = mag[k]
             (peak / maxMag).coerceIn(0f, 1f)
         }
-    }
-
-    private fun extractSalientNotes(mag: FloatArray): List<Pair<Int, Float>> {
-        val minBin = ((82.0 * fftSize) / sampleRate).toInt().coerceAtLeast(2)   // E2
-        val maxBin = ((1760.0 * fftSize) / sampleRate).toInt().coerceAtMost(mag.size - 2) // A6
-
-        val sorted = mag.sliceArray(minBin..maxBin).sortedArray()
-        val noiseFloor = (sorted.getOrNull((sorted.size * 0.65).toInt()) ?: 0.001f).coerceAtLeast(0.0008f)
-
-        data class Peak(val midi: Int, val freq: Double, val strength: Float)
-        val peaks = ArrayList<Peak>()
-
-        for (k in minBin until maxBin) {
-            val m = mag[k]
-            if (m < noiseFloor * 4.5f) continue
-            if (m < mag[k - 1] || m < mag[k + 1]) continue
-            // Parabolic interpolation for cleaner pitch estimate
-            val denom = (mag[k - 1] - 2f * m + mag[k + 1])
-            val delta = if (kotlin.math.abs(denom) > 1e-6f) {
-                (0.5f * (mag[k - 1] - mag[k + 1]) / denom).coerceIn(-0.5f, 0.5f)
-            } else 0f
-            val freq = (k + delta) * sampleRate.toDouble() / fftSize.toDouble()
-            val midi = (69.0 + 12.0 * (ln(freq / 440.0) / ln(2.0))).roundToInt()
-            if (midi !in 36..96) continue
-            peaks.add(Peak(midi, freq, m))
-        }
-
-        val ordered = peaks.sortedByDescending { it.strength }
-        val chosen = ArrayList<Pair<Int, Float>>()
-        val maxMag = ordered.firstOrNull()?.strength ?: return emptyList()
-
-        for (p in ordered) {
-            if (chosen.size >= 4) break
-            // Reject duplicate MIDI or strong harmonics of already chosen lower fundamental
-            val isHarmonic = chosen.any { (prevMidi, _) ->
-                val diff = p.midi - prevMidi
-                diff == 12 || diff == 19 || diff == 24 || diff == 28 || diff == 31
-            }
-            if (p.midi in chosen.map { it.first } || isHarmonic) continue
-            val snr = (p.strength / noiseFloor).coerceAtLeast(1f)
-            val conf = ((snr - 3.5f) / 14f).coerceIn(0f, 1f) * (0.4f + 0.6f * (p.strength / maxMag))
-            if (conf >= 0.42f) {
-                chosen.add(p.midi to conf.coerceIn(0.42f, 0.99f))
-            }
-        }
-        return chosen
-    }
-
-    private fun estimateChordLabel(midis: List<Int>): String {
-        if (midis.isEmpty()) return "—"
-        val names = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
-        val sorted = midis.distinct().sorted()
-        if (sorted.size == 1) return Pitch.fromMidi(sorted[0]).label
-        val pcs = sorted.map { it % 12 }.toSet()
-        for (root in pcs) {
-            val hasMaj3 = ((root + 4) % 12) in pcs
-            val hasMin3 = ((root + 3) % 12) in pcs
-            val has5 = ((root + 7) % 12) in pcs
-            if (hasMaj3 && has5) return "${names[root]} Maj"
-            if (hasMin3 && has5) return "${names[root]} Min"
-        }
-        if (sorted.size == 2) {
-            val interval = (sorted[1] - sorted[0]) % 12
-            val rootName = names[sorted[0] % 12]
-            return if (interval == 7) "${rootName}5" else "${Pitch.fromMidi(sorted[0]).label}+${Pitch.fromMidi(sorted[1]).label}"
-        }
-        return sorted.joinToString(" ") { names[it % 12] }
     }
 
     private fun fftInPlace(re: FloatArray, im: FloatArray) {

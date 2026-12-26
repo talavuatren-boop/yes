@@ -15,8 +15,12 @@ enum class ChordQuality(val suffix: String, val labelVi: String) {
     DOM7("7", "Bảy át"),
     MAJ7("maj7", "Bảy trưởng"),
     MIN7("m7", "Bảy thứ"),
+    MIN7B5("m7b5", "Nửa giảm"),
     SUS2("sus2", "Treo 2"),
     SUS4("sus4", "Treo 4"),
+    ADD9("add9", "Thêm 9"),
+    MAJ6("6", "Trưởng 6"),
+    MIN6("m6", "Thứ 6"),
     POWER5("5", "Quãng 5")
 }
 
@@ -110,12 +114,16 @@ object HarmonyRhythmAnalyzer {
         ChordTemplate(ChordQuality.MINOR, intArrayOf(0, 3, 7), 0.0),
         ChordTemplate(ChordQuality.DIMINISHED, intArrayOf(0, 3, 6), 0.14),
         ChordTemplate(ChordQuality.AUGMENTED, intArrayOf(0, 4, 8), 0.18),
-        ChordTemplate(ChordQuality.SUS4, intArrayOf(0, 5, 7), 0.16),
-        ChordTemplate(ChordQuality.SUS2, intArrayOf(0, 2, 7), 0.18),
-        ChordTemplate(ChordQuality.DOM7, intArrayOf(0, 4, 7, 10), 0.08),
-        ChordTemplate(ChordQuality.MAJ7, intArrayOf(0, 4, 7, 11), 0.10),
-        ChordTemplate(ChordQuality.MIN7, intArrayOf(0, 3, 7, 10), 0.09),
-        ChordTemplate(ChordQuality.POWER5, intArrayOf(0, 7), 0.25)
+        ChordTemplate(ChordQuality.SUS4, intArrayOf(0, 5, 7), 0.15),
+        ChordTemplate(ChordQuality.SUS2, intArrayOf(0, 2, 7), 0.16),
+        ChordTemplate(ChordQuality.DOM7, intArrayOf(0, 4, 7, 10), 0.07),
+        ChordTemplate(ChordQuality.MAJ7, intArrayOf(0, 4, 7, 11), 0.09),
+        ChordTemplate(ChordQuality.MIN7, intArrayOf(0, 3, 7, 10), 0.08),
+        ChordTemplate(ChordQuality.MIN7B5, intArrayOf(0, 3, 6, 10), 0.13),
+        ChordTemplate(ChordQuality.ADD9, intArrayOf(0, 2, 4, 7), 0.12),
+        ChordTemplate(ChordQuality.MAJ6, intArrayOf(0, 4, 7, 9), 0.15),
+        ChordTemplate(ChordQuality.MIN6, intArrayOf(0, 3, 7, 9), 0.15),
+        ChordTemplate(ChordQuality.POWER5, intArrayOf(0, 7), 0.26)
     )
 
     val SUPPORTED_TIME_SIGNATURES = listOf("2/4", "3/4", "4/4", "6/8", "3/8")
@@ -131,7 +139,7 @@ object HarmonyRhythmAnalyzer {
             feelVi = "Khỏe khoắn · Đều nhịp",
             descriptionVi = "Điệu hành quân dứt khoát, nhấn mạnh phách 1 với bass trầm và hợp âm bật gọn phách 2.",
             lhPatternHintVi = "Bass (1) – Hợp âm (2)",
-            patternBeats = 2.0,
+            patternBeats = 4.0,
             beatStrip = listOf("B", "H", "B", "H"),
             events = listOf(
                 RhythmPatternEvent(0.0, 0.75, listOf(0), isBass = true, velocity = 92),
@@ -440,7 +448,6 @@ object HarmonyRhythmAnalyzer {
         for (bar in 0 until bars) {
             val barOffsetBeats = bar * style.patternBeats
             for (ev in style.events) {
-                if (ev.beatOffset >= style.patternBeats - 0.01 && style.id == "march_2_4") continue
                 val startMs = ((barOffsetBeats + ev.beatOffset) * msPerQuarter).roundToInt().toLong()
                 val durMs = (ev.durationBeats * msPerQuarter).roundToInt().toLong().coerceAtLeast(110L)
                 for (interval in ev.intervals) {
@@ -496,21 +503,32 @@ object HarmonyRhythmAnalyzer {
 
         val preferFlat = score.keySignature.fifths < 0
         val (keyRootPc, isMinor, keyConfidence) = estimateKey(allSoundingNotes.map {
-            (it.pitch!!.midiNumber % 12) to it.durationBeats.coerceAtLeast(0.1)
+            val strongBeatBoost = if (it.startBeatInMeasure < 0.1 || abs(it.startBeatInMeasure - 2.0) < 0.1) 1.3 else 1.0
+            val bassBoost = if (it.hand == Hand.LEFT) 1.25 else 1.0
+            (it.pitch!!.midiNumber % 12) to (it.durationBeats.coerceAtLeast(0.1) * strongBeatBoost * bassBoost)
         })
         val keyLabel = formatKeyLabel(keyRootPc, isMinor, preferFlat)
 
-        val chords = score.measures.mapIndexedNotNull { idx, measure ->
-            val sounding = measure.notes.filter { !it.isRest && it.pitch != null }
-            if (sounding.isEmpty()) return@mapIndexedNotNull null
-            detectChordForMeasure(
-                measureIndex = idx,
-                measureNumber = measure.number,
-                notes = sounding.map { Triple(it.pitch!!.midiNumber, it.durationBeats, it.hand) },
-                keyRootPc = keyRootPc,
-                isMinorKey = isMinor,
-                preferFlat = preferFlat
-            )
+        // Score every candidate chord per measure, then run Viterbi smoothing with functional harmony grammar
+        val nonEmptyMeasures = score.measures.withIndex().filter { (_, m) ->
+            m.notes.any { !it.isRest && it.pitch != null }
+        }
+        val chords = if (nonEmptyMeasures.isEmpty()) {
+            emptyList()
+        } else {
+            val candidateLists = nonEmptyMeasures.map { (idx, measure) ->
+                val sounding = measure.notes.filter { !it.isRest && it.pitch != null }
+                scoreMeasureChords(
+                    measureIndex = idx,
+                    measureNumber = measure.number,
+                    notes = sounding.map { ChordInputNote(it.pitch!!.midiNumber, it.durationBeats, it.startBeatInMeasure, it.hand) },
+                    keyRootPc = keyRootPc,
+                    isMinorKey = isMinor,
+                    preferFlat = preferFlat,
+                    timeSignature = ts
+                )
+            }
+            viterbiSelectMeasureChords(candidateLists, keyRootPc, isMinor)
         }
 
         // Collapse consecutive duplicates for clean progression summary
@@ -585,36 +603,187 @@ object HarmonyRhythmAnalyzer {
         return Triple(bestRoot, bestMinor, confidence)
     }
 
-    private fun detectChordForMeasure(
+    private data class ChordInputNote(
+        val midi: Int,
+        val durationBeats: Double,
+        val beatInMeasure: Double,
+        val hand: Hand
+    )
+
+    private data class ScoredChordCandidate(
+        val chord: AnalyzedChord,
+        val rawScore: Double
+    )
+
+    /**
+     * Real-time chord recognition for live mic / keyboard MIDI snapshots.
+     * Supports triads, 7ths, m7b5, add9, sus2/sus4, 6/m6, dim, aug, and slash inversions.
+     */
+    fun detectInstantChord(
+        midis: List<Int>,
+        keyRootPc: Int? = null,
+        isMinorKey: Boolean = false,
+        preferFlat: Boolean = false
+    ): String {
+        val sorted = midis.distinct().sorted()
+        if (sorted.isEmpty()) return "—"
+        val names = if (preferFlat) NOTE_NAMES_FLAT else NOTE_NAMES_SHARP
+        if (sorted.size == 1) {
+            val m = sorted[0]
+            val oct = (m / 12) - 1
+            return "${names[((m % 12) + 12) % 12]}$oct"
+        }
+        val notes = sorted.map { m -> ChordInputNote(m, 1.0, 0.0, if (m < 60) Hand.LEFT else Hand.RIGHT) }
+        val candidates = scoreMeasureChords(
+            measureIndex = 0,
+            measureNumber = 1,
+            notes = notes,
+            keyRootPc = keyRootPc ?: (sorted.first() % 12),
+            isMinorKey = isMinorKey,
+            preferFlat = preferFlat,
+            timeSignature = TimeSignature(4, 4),
+            applyKeyPrior = keyRootPc != null
+        )
+        val best = candidates.firstOrNull()?.chord
+        if (best != null && best.confidence >= 0.48f) return best.symbol
+        return sorted.joinToString(" ") { names[((it % 12) + 12) % 12] }
+    }
+
+    /**
+     * Functional harmony transition bonus used by Viterbi chord decoders across both
+     * score analysis and real MP4/MP3 audio chord tracking.
+     */
+    fun harmonicTransitionBonus(
+        prevRootPc: Int,
+        prevQuality: ChordQuality,
+        nextRootPc: Int,
+        nextQuality: ChordQuality,
+        keyRootPc: Int,
+        isMinorKey: Boolean
+    ): Double {
+        if (prevRootPc == nextRootPc && prevQuality == nextQuality) return 0.12
+        val intervalUp = (nextRootPc - prevRootPc + 12) % 12
+        val prevRel = (prevRootPc - keyRootPc + 12) % 12
+        val nextRel = (nextRootPc - keyRootPc + 12) % 12
+        var bonus = 0.0
+        // Strong circle-of-fifths motion (V -> I, ii -> V, vi -> ii, iii -> vi, V7/X -> X)
+        if (intervalUp == 5) {
+            bonus += if (prevQuality == ChordQuality.DOM7 || prevQuality == ChordQuality.MAJOR) 0.11 else 0.07
+        }
+        // Stepwise pop/classical cadences (IV -> V, bVI -> bVII -> i)
+        if (intervalUp == 2 && (prevRel == 5 || prevRel == 8 || prevRel == 10)) bonus += 0.07
+        // Deceptive resolution (V -> vi) & common pop moves (I -> V, I -> vi, vi -> IV)
+        if (!isMinorKey) {
+            bonus += when (prevRel to nextRel) {
+                7 to 0, 7 to 9, 0 to 5, 0 to 7, 0 to 9, 9 to 5, 5 to 7, 5 to 0, 2 to 7 -> 0.06
+                else -> 0.0
+            }
+        } else {
+            bonus += when (prevRel to nextRel) {
+                7 to 0, 7 to 8, 0 to 5, 0 to 8, 0 to 10, 8 to 10, 10 to 0, 8 to 5, 5 to 7, 2 to 7 -> 0.06
+                else -> 0.0
+            }
+        }
+        return bonus
+    }
+
+    private fun viterbiSelectMeasureChords(
+        candidateLists: List<List<ScoredChordCandidate>>,
+        keyRootPc: Int,
+        isMinorKey: Boolean
+    ): List<AnalyzedChord> {
+        val n = candidateLists.size
+        if (n == 0) return emptyList()
+        if (n == 1) return listOf(candidateLists[0].first().chord)
+
+        val dp = Array(n) { i -> DoubleArray(candidateLists[i].size) { -1e9 } }
+        val back = Array(n) { i -> IntArray(candidateLists[i].size) }
+
+        for (s in candidateLists[0].indices) {
+            dp[0][s] = candidateLists[0][s].rawScore
+        }
+        for (i in 1 until n) {
+            val prevList = candidateLists[i - 1]
+            val curList = candidateLists[i]
+            for (s in curList.indices) {
+                val curCh = curList[s].chord
+                var bestP = 0
+                var bestVal = -1e9
+                for (p in prevList.indices) {
+                    val prevCh = prevList[p].chord
+                    val trans = harmonicTransitionBonus(
+                        prevCh.rootPitchClass, prevCh.quality,
+                        curCh.rootPitchClass, curCh.quality,
+                        keyRootPc, isMinorKey
+                    ) * 0.65 // gentle tie-breaker so strong acoustic evidence always wins
+                    val cand = dp[i - 1][p] + trans
+                    if (cand > bestVal) {
+                        bestVal = cand
+                        bestP = p
+                    }
+                }
+                dp[i][s] = bestVal + curList[s].rawScore
+                back[i][s] = bestP
+            }
+        }
+        val path = IntArray(n)
+        var bestLast = 0
+        for (s in 1 until candidateLists[n - 1].size) {
+            if (dp[n - 1][s] > dp[n - 1][bestLast]) bestLast = s
+        }
+        path[n - 1] = bestLast
+        for (i in n - 2 downTo 0) path[i] = back[i + 1][path[i + 1]]
+        return List(n) { i -> candidateLists[i][path[i]].chord }
+    }
+
+    private fun scoreMeasureChords(
         measureIndex: Int,
         measureNumber: Int,
-        notes: List<Triple<Int, Double, Hand>>,
+        notes: List<ChordInputNote>,
         keyRootPc: Int,
         isMinorKey: Boolean,
-        preferFlat: Boolean
-    ): AnalyzedChord {
+        preferFlat: Boolean,
+        timeSignature: TimeSignature,
+        applyKeyPrior: Boolean = true
+    ): List<ScoredChordCandidate> {
         val pcWeights = DoubleArray(12)
         var lowestMidi = Int.MAX_VALUE
         var bassWeightBoostPc = -1
+        var earliestBassMidi = Int.MAX_VALUE
+        var earliestBassPc = -1
+        val beatCount = timeSignature.measureQuarterBeats
 
-        for ((midi, dur, hand) in notes) {
-            val pc = ((midi % 12) + 12) % 12
-            val handBoost = if (hand == Hand.LEFT) 1.55 else 1.0
-            pcWeights[pc] += dur.coerceAtLeast(0.1) * handBoost
-            if (midi < lowestMidi) {
-                lowestMidi = midi
+        for (n in notes) {
+            val pc = ((n.midi % 12) + 12) % 12
+            val handBoost = if (n.hand == Hand.LEFT) 1.55 else 1.0
+            val isStrongBeat = n.beatInMeasure < 0.12 ||
+                (beatCount >= 3.5 && abs(n.beatInMeasure - 2.0) < 0.12) ||
+                (timeSignature.displayName == "6/8" && abs(n.beatInMeasure - 1.5) < 0.12)
+            val beatBoost = if (isStrongBeat) 1.28 else 1.0
+            pcWeights[pc] += n.durationBeats.coerceAtLeast(0.1) * handBoost * beatBoost
+            if (n.midi < lowestMidi) {
+                lowestMidi = n.midi
                 bassWeightBoostPc = pc
+            }
+            if (n.beatInMeasure < 0.35 && n.midi < earliestBassMidi) {
+                earliestBassMidi = n.midi
+                earliestBassPc = pc
             }
         }
         val totalWeight = pcWeights.sum().coerceAtLeast(0.001)
-        val bassPc = if (bassWeightBoostPc >= 0) bassWeightBoostPc else 0
+        val bassPc = when {
+            earliestBassPc >= 0 && earliestBassMidi <= lowestMidi + 5 -> earliestBassPc
+            bassWeightBoostPc >= 0 -> bassWeightBoostPc
+            else -> 0
+        }
 
-        var bestRoot = bassPc
-        var bestTemplate = CHORD_TEMPLATES.first()
-        var bestScore = -10.0
+        val names = if (preferFlat) NOTE_NAMES_FLAT else NOTE_NAMES_SHARP
+        val distinctPcs = (0..11).count { pcWeights[it] > totalWeight * 0.04 }
+        val allScored = ArrayList<ScoredChordCandidate>(64)
 
         for (root in 0..11) {
             for (tpl in CHORD_TEMPLATES) {
+                if (tpl.quality == ChordQuality.POWER5 && distinctPcs >= 3) continue
                 val chordPcs = tpl.intervals.map { (root + it) % 12 }.toSet()
                 var matched = 0.0
                 var outside = 0.0
@@ -622,45 +791,55 @@ object HarmonyRhythmAnalyzer {
                     if (pc in chordPcs) matched += pcWeights[pc] else outside += pcWeights[pc]
                 }
                 val coverage = matched / totalWeight
-                val noisePenalty = (outside / totalWeight) * 0.58
-                val bassBonus = if (root == bassPc) 0.16 else if (bassPc in chordPcs) 0.04 else -0.10
-                val rootPresentBonus = if (pcWeights[root] > 0.0) 0.10 else -0.25
-                val missingThirdPenalty = if (tpl.intervals.size >= 3 && pcWeights[(root + tpl.intervals[1]) % 12] <= 0.0) 0.14 else 0.0
-                val diatonicBonus = if (isChordDiatonic(root, tpl.quality, keyRootPc, isMinorKey)) 0.08 else 0.0
-
-                val score = coverage - noisePenalty + bassBonus + rootPresentBonus - missingThirdPenalty - tpl.complexityPenalty + diatonicBonus
-                if (score > bestScore) {
-                    bestScore = score
-                    bestRoot = root
-                    bestTemplate = tpl
+                val noisePenalty = (outside / totalWeight) * 0.62
+                val bassBonus = if (root == bassPc) 0.18 else if (bassPc in chordPcs) 0.05 else -0.12
+                val rootPresentBonus = if (pcWeights[root] > 0.0) 0.10 else -0.28
+                val missingThirdPenalty = if (tpl.intervals.size >= 3 && pcWeights[(root + tpl.intervals[1]) % 12] <= 0.0) 0.16 else 0.0
+                val missingSeventhPenalty = if (tpl.intervals.size == 4 && pcWeights[(root + tpl.intervals[3]) % 12] <= 0.0) 0.22 else 0.0
+                val extraColorPenalty = if (tpl.intervals.size == 4 && tpl.quality in setOf(ChordQuality.ADD9, ChordQuality.MAJ6, ChordQuality.MIN6) && pcWeights[(root + tpl.intervals[3]) % 12] < totalWeight * 0.08) 0.14 else 0.0
+                val diatonicBonus = if (!applyKeyPrior) {
+                    0.0
+                } else when {
+                    isChordDiatonic(root, tpl.quality, keyRootPc, isMinorKey) -> 0.09
+                    isSecondaryDominant(root, tpl.quality, keyRootPc, isMinorKey) -> 0.04
+                    else -> 0.0
                 }
+
+                val score = coverage - noisePenalty + bassBonus + rootPresentBonus -
+                    missingThirdPenalty - missingSeventhPenalty - extraColorPenalty -
+                    tpl.complexityPenalty + diatonicBonus
+
+                val rootName = names[root]
+                val baseSymbol = "$rootName${tpl.quality.suffix}"
+                val symbol = if (bassPc != root && (bassPc - root + 12) % 12 in tpl.intervals) {
+                    "$baseSymbol/${names[bassPc]}"
+                } else {
+                    baseSymbol
+                }
+                val roman = toRomanNumeral(root, tpl.quality, keyRootPc, isMinorKey)
+                val previewMidis = buildChordPreviewMidis(root, bassPc, tpl.intervals)
+                val confidence = ((score + 0.35) / 1.35).toFloat().coerceIn(0.25f, 0.99f)
+
+                allScored.add(
+                    ScoredChordCandidate(
+                        chord = AnalyzedChord(
+                            measureIndex = measureIndex,
+                            measureNumber = measureNumber,
+                            beatOffset = 0.0,
+                            symbol = symbol,
+                            rootPitchClass = root,
+                            bassPitchClass = bassPc,
+                            quality = tpl.quality,
+                            romanNumeral = roman,
+                            midis = previewMidis,
+                            confidence = confidence
+                        ),
+                        rawScore = score
+                    )
+                )
             }
         }
-
-        val names = if (preferFlat) NOTE_NAMES_FLAT else NOTE_NAMES_SHARP
-        val rootName = names[bestRoot]
-        val baseSymbol = "$rootName${bestTemplate.quality.suffix}"
-        val symbol = if (bassPc != bestRoot && (bassPc - bestRoot + 12) % 12 in bestTemplate.intervals) {
-            "$baseSymbol/${names[bassPc]}"
-        } else {
-            baseSymbol
-        }
-        val roman = toRomanNumeral(bestRoot, bestTemplate.quality, keyRootPc, isMinorKey)
-        val previewMidis = buildChordPreviewMidis(bestRoot, bassPc, bestTemplate.intervals)
-        val confidence = ((bestScore + 0.35) / 1.35).toFloat().coerceIn(0.25f, 0.99f)
-
-        return AnalyzedChord(
-            measureIndex = measureIndex,
-            measureNumber = measureNumber,
-            beatOffset = 0.0,
-            symbol = symbol,
-            rootPitchClass = bestRoot,
-            bassPitchClass = bassPc,
-            quality = bestTemplate.quality,
-            romanNumeral = roman,
-            midis = previewMidis,
-            confidence = confidence
-        )
+        return allScored.sortedByDescending { it.rawScore }.take(6)
     }
 
     private fun buildChordPreviewMidis(rootPc: Int, bassPc: Int, intervals: IntArray): List<Int> {
@@ -674,21 +853,32 @@ object HarmonyRhythmAnalyzer {
         return result.distinct().sorted()
     }
 
+    private fun isSecondaryDominant(rootPc: Int, quality: ChordQuality, keyRootPc: Int, isMinor: Boolean): Boolean {
+        if (quality != ChordQuality.DOM7 && quality != ChordQuality.MAJOR) return false
+        val rel = (rootPc - keyRootPc + 12) % 12
+        // V/ii (2), V/iii (4), V/IV (0), V/V (2), V/vi (4)
+        return if (!isMinor) rel in setOf(2, 4, 9, 11) else rel in setOf(0, 2, 5, 7)
+    }
+
     private fun isChordDiatonic(rootPc: Int, quality: ChordQuality, keyRootPc: Int, isMinor: Boolean): Boolean {
         val rel = (rootPc - keyRootPc + 12) % 12
         return if (!isMinor) {
             when (rel) {
-                0, 5, 7 -> quality == ChordQuality.MAJOR || quality == ChordQuality.MAJ7 || quality == ChordQuality.DOM7
-                2, 4, 9 -> quality == ChordQuality.MINOR || quality == ChordQuality.MIN7
-                11 -> quality == ChordQuality.DIMINISHED
+                0, 5 -> quality in setOf(ChordQuality.MAJOR, ChordQuality.MAJ7, ChordQuality.ADD9, ChordQuality.MAJ6, ChordQuality.SUS4, ChordQuality.SUS2)
+                7 -> quality in setOf(ChordQuality.MAJOR, ChordQuality.DOM7, ChordQuality.SUS4, ChordQuality.ADD9)
+                2, 9 -> quality in setOf(ChordQuality.MINOR, ChordQuality.MIN7, ChordQuality.MIN6, ChordQuality.SUS2, ChordQuality.SUS4)
+                4 -> quality in setOf(ChordQuality.MINOR, ChordQuality.MIN7)
+                11 -> quality == ChordQuality.DIMINISHED || quality == ChordQuality.MIN7B5
                 else -> false
             }
         } else {
             when (rel) {
-                0, 5 -> quality == ChordQuality.MINOR || quality == ChordQuality.MIN7
-                3, 8, 10 -> quality == ChordQuality.MAJOR || quality == ChordQuality.MAJ7 || quality == ChordQuality.DOM7
-                7 -> quality == ChordQuality.MAJOR || quality == ChordQuality.MINOR || quality == ChordQuality.DOM7
-                2 -> quality == ChordQuality.DIMINISHED
+                0, 5 -> quality in setOf(ChordQuality.MINOR, ChordQuality.MIN7, ChordQuality.MIN6, ChordQuality.SUS4, ChordQuality.SUS2)
+                3, 8 -> quality in setOf(ChordQuality.MAJOR, ChordQuality.MAJ7, ChordQuality.ADD9, ChordQuality.MAJ6)
+                10 -> quality in setOf(ChordQuality.MAJOR, ChordQuality.DOM7, ChordQuality.ADD9)
+                7 -> quality in setOf(ChordQuality.MAJOR, ChordQuality.MINOR, ChordQuality.DOM7, ChordQuality.MIN7, ChordQuality.SUS4)
+                2 -> quality == ChordQuality.DIMINISHED || quality == ChordQuality.MIN7B5
+                11 -> quality == ChordQuality.DIMINISHED
                 else -> false
             }
         }
@@ -702,20 +892,22 @@ object HarmonyRhythmAnalyzer {
         )
         val base = degreeMajor[rel] ?: "I"
         val cased = when (quality) {
-            ChordQuality.MINOR, ChordQuality.MIN7, ChordQuality.DIMINISHED -> base.lowercase()
+            ChordQuality.MINOR, ChordQuality.MIN7, ChordQuality.MIN6, ChordQuality.DIMINISHED, ChordQuality.MIN7B5 -> base.lowercase()
             else -> base
         }
         val suffix = when (quality) {
             ChordQuality.DIMINISHED -> "°"
+            ChordQuality.MIN7B5 -> "ø7"
             ChordQuality.AUGMENTED -> "+"
             ChordQuality.DOM7, ChordQuality.MIN7 -> "7"
             ChordQuality.MAJ7 -> "maj7"
+            ChordQuality.MAJ6, ChordQuality.MIN6 -> "6"
+            ChordQuality.ADD9 -> "add9"
             ChordQuality.SUS2 -> "sus2"
             ChordQuality.SUS4 -> "sus4"
             ChordQuality.POWER5 -> "5"
             else -> ""
         }
-        // Keep minor keys displaying 'i' / 'iv' clearly
         return if (isMinor && rel == 0 && quality == ChordQuality.MINOR) "i" else "$cased$suffix"
     }
 

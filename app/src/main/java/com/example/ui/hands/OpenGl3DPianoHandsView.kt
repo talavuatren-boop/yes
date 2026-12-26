@@ -9,6 +9,7 @@ import android.opengl.EGLDisplay
 import android.opengl.EGLSurface
 import android.opengl.GLES30
 import android.opengl.Matrix
+import android.util.Log
 import android.view.MotionEvent
 import android.view.TextureView
 import androidx.compose.runtime.Composable
@@ -128,7 +129,7 @@ fun OpenGl3DPianoHandsView(
 }
 
 internal class Piano3DTextureView(context: Context) : TextureView(context), TextureView.SurfaceTextureListener {
-    private val renderer = Piano3DSceneRenderer()
+    private val renderer = Piano3DSceneRenderer(context.applicationContext)
     private val activePointerMidis = HashMap<Int, Int>()
     private var onKeyDown: (Int) -> Unit = {}
     private var onKeyUp: (Int) -> Unit = {}
@@ -462,7 +463,9 @@ private class GlMesh(
     val indexCount: Int
 )
 
-private class Piano3DSceneRenderer {
+private class Piano3DSceneRenderer(
+    private val appContext: Context
+) {
 
     @Volatile
     var latestState: GlHandsRenderState = GlHandsRenderState()
@@ -512,6 +515,31 @@ private class Piano3DSceneRenderer {
         val floatBuf: FloatBuffer
     )
 
+    // Rigged WebXR GLB 3D hand shader + GPU buffers
+    private var toonProgram = 0
+    private var uTViewProjLoc = 0
+    private var uTViewPosLoc = 0
+    private var uTColorLoc = 0
+    private var uTShadowColorLoc = 0
+    private var uTAlphaLoc = 0
+    private var uTInkLoc = 0
+    private var uTInflateLoc = 0
+    private var uTModeLoc = 0
+
+    private class SkinGl(
+        val vao: Int,
+        val vbo: Int,
+        val ibo: Int,
+        val indexCount: Int,
+        val data: FloatArray,
+        val buf: FloatBuffer
+    )
+
+    private var glbLeft: HandGlbModel? = null
+    private var glbRight: HandGlbModel? = null
+    private var skinLeft: SkinGl? = null
+    private var skinRight: SkinGl? = null
+
     private var leftHandGl: HandGlBuffers? = null
     private var rightHandGl: HandGlBuffers? = null
 
@@ -557,8 +585,33 @@ private class Piano3DSceneRenderer {
         uSInkLoc = GLES30.glGetUniformLocation(skinProgram, "uInk")
         uSInflateLoc = GLES30.glGetUniformLocation(skinProgram, "uInflate")
 
-        leftHandGl = createHandGlBuffers(Hand.LEFT)
-        rightHandGl = createHandGlBuffers(Hand.RIGHT)
+        toonProgram = compileShaderProgram(TOON_VS, TOON_FS)
+        uTViewProjLoc = GLES30.glGetUniformLocation(toonProgram, "uViewProj")
+        uTViewPosLoc = GLES30.glGetUniformLocation(toonProgram, "uViewPos")
+        uTColorLoc = GLES30.glGetUniformLocation(toonProgram, "uColor")
+        uTShadowColorLoc = GLES30.glGetUniformLocation(toonProgram, "uShadowColor")
+        uTAlphaLoc = GLES30.glGetUniformLocation(toonProgram, "uAlpha")
+        uTInkLoc = GLES30.glGetUniformLocation(toonProgram, "uInk")
+        uTInflateLoc = GLES30.glGetUniformLocation(toonProgram, "uInflate")
+        uTModeLoc = GLES30.glGetUniformLocation(toonProgram, "uMode")
+
+        try {
+            glbLeft = HandGlbModel.load(appContext, "hands/left.glb")
+            glbRight = HandGlbModel.load(appContext, "hands/right.glb")
+            skinLeft = glbLeft?.let { createSkin(it) }
+            skinRight = glbRight?.let { createSkin(it) }
+        } catch (t: Throwable) {
+            Log.w("Piano3DSceneRenderer", "Falling back to procedural hand mesh: ${t.message}", t)
+            glbLeft = null
+            glbRight = null
+            skinLeft = null
+            skinRight = null
+        }
+
+        if (skinLeft == null || skinRight == null) {
+            leftHandGl = createHandGlBuffers(Hand.LEFT)
+            rightHandGl = createHandGlBuffers(Hand.RIGHT)
+        }
 
         boxMesh = createBeveledBoxMesh()
         cylinderMesh = createTaperedCylinderMesh(16)
@@ -662,12 +715,12 @@ private class Piano3DSceneRenderer {
             draw3DWaterfallNotes(st)
         }
 
-        // 4. Genuine Polygonal 3D Anatomical Hands
+        // 4. Rigged WebXR 3D GLB Hands (falls back to procedural mesh if asset unavailable)
         if (st.handMode != HandPlaybackMode.RIGHT_ONLY) {
-            st.leftSkeleton?.let { draw3DHand(it, st.handSkinPreset) }
+            st.leftSkeleton?.let { drawGlbHand(it, st.handSkinPreset, isLeft = true) }
         }
         if (st.handMode != HandPlaybackMode.LEFT_ONLY) {
-            st.rightSkeleton?.let { draw3DHand(it, st.handSkinPreset) }
+            st.rightSkeleton?.let { drawGlbHand(it, st.handSkinPreset, isLeft = false) }
         }
     }
 
@@ -1051,6 +1104,141 @@ private class Piano3DSceneRenderer {
         return HandGlBuffers(mesh, vaos[0], vbos[0], ibos[0], fBuf)
     }
 
+    private fun createSkin(m: HandGlbModel): SkinGl {
+        val vao = IntArray(1)
+        val vbo = IntArray(1)
+        val ibo = IntArray(1)
+        GLES30.glGenVertexArrays(1, vao, 0)
+        GLES30.glGenBuffers(1, vbo, 0)
+        GLES30.glGenBuffers(1, ibo, 0)
+        val data = FloatArray(m.vertexCount * 6)
+        val fb = ByteBuffer.allocateDirect(data.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+        val ib = ByteBuffer.allocateDirect(m.indices.size * 2).order(ByteOrder.nativeOrder())
+            .asShortBuffer().put(m.indices).apply { position(0) }
+        GLES30.glBindVertexArray(vao[0])
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo[0])
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, data.size * 4, null, GLES30.GL_DYNAMIC_DRAW)
+        GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, ibo[0])
+        GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, m.indices.size * 2, ib, GLES30.GL_STATIC_DRAW)
+        GLES30.glEnableVertexAttribArray(0)
+        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 24, 0)
+        GLES30.glEnableVertexAttribArray(1)
+        GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, 24, 12)
+        GLES30.glBindVertexArray(0)
+        return SkinGl(vao[0], vbo[0], ibo[0], m.indices.size, data, fb)
+    }
+
+    private fun drawGlbHand(sk: Hand3DSkeleton, skin: HandSkinPreset, isLeft: Boolean) {
+        val model = if (isLeft) glbLeft else glbRight
+        val gl = if (isLeft) skinLeft else skinRight
+        if (model == null || gl == null) {
+            draw3DHand(sk, skin)
+            return
+        }
+
+        val wrist = model.pose(sk, gl.data)
+        gl.buf.clear()
+        gl.buf.put(gl.data)
+        gl.buf.position(0)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, gl.vbo)
+        GLES30.glBufferSubData(GLES30.GL_ARRAY_BUFFER, 0, gl.data.size * 4, gl.buf)
+
+        val base = if (skin.santaCuff) {
+            floatArrayOf(0.925f, 0.910f, 0.902f)
+        } else {
+            floatArrayOf(skin.midColor.red, skin.midColor.green, skin.midColor.blue)
+        }
+        val modeVal = when {
+            skin.santaCuff -> 1f
+            skin.noirCuff -> 2f
+            skin == HandSkinPreset.CRYSTAL_3D -> 3f
+            else -> 0f
+        }
+
+        GLES30.glUseProgram(toonProgram)
+        GLES30.glUniformMatrix4fv(uTViewProjLoc, 1, false, viewProjMatrix, 0)
+        GLES30.glUniform3f(uTViewPosLoc, eyePos[0], eyePos[1], eyePos[2])
+        GLES30.glUniform3f(uTColorLoc, base[0], base[1], base[2])
+        GLES30.glUniform3f(uTShadowColorLoc, skin.shadowColor.red, skin.shadowColor.green, skin.shadowColor.blue)
+        GLES30.glUniform1f(uTAlphaLoc, skin.alpha)
+        GLES30.glUniform1f(uTModeLoc, modeVal)
+
+        GLES30.glBindVertexArray(gl.vao)
+        if (skin.santaCuff) {
+            GLES30.glCullFace(GLES30.GL_FRONT)
+            GLES30.glUniform1f(uTInkLoc, 1f)
+            GLES30.glUniform1f(uTInflateLoc, 0.009f)
+            GLES30.glDrawElements(GLES30.GL_TRIANGLES, gl.indexCount, GLES30.GL_UNSIGNED_SHORT, 0)
+        }
+        GLES30.glCullFace(GLES30.GL_BACK)
+        GLES30.glUniform1f(uTInkLoc, 0f)
+        GLES30.glUniform1f(uTInflateLoc, 0f)
+        GLES30.glDrawElements(GLES30.GL_TRIANGLES, gl.indexCount, GLES30.GL_UNSIGNED_SHORT, 0)
+        GLES30.glBindVertexArray(0)
+        GLES30.glUseProgram(program)
+
+        drawGlbCuff(sk, skin, wrist, isLeft)
+    }
+
+    private fun drawGlbCuff(sk: Hand3DSkeleton, skin: HandSkinPreset, wrist: Vec3, isLeft: Boolean) {
+        val s = sk.palmRadiusX / 0.22f
+        val axis = (sk.forearmEnd - sk.wristCenter).normalized()
+        val c = wrist + axis * (0.09f * s)
+        val ink = floatArrayOf(0.14f, 0.13f, 0.16f)
+
+        if (!skin.santaCuff) {
+            val end = c + axis * (0.9f * s)
+            val col = if (skin.noirCuff) {
+                floatArrayOf(0.06f, 0.065f, 0.09f)
+            } else {
+                floatArrayOf(0.10f, 0.11f, 0.15f)
+            }
+            drawCapsuleSegment(c, end, 0.152f * s, col[0], col[1], col[2], 0.28f, 24f)
+            return
+        }
+
+        // Red sleeve with ink rim
+        val end = c + axis * (0.9f * s)
+        drawCapsuleSegment(c, end, 0.17f * s + 0.008f, ink[0], ink[1], ink[2], 0f, 2f)
+        drawCapsuleSegment(c, end, 0.17f * s, 0.77f, 0.07f, 0.19f, 0.1f, 12f)
+
+        // Fluffy fur: two rings of puffs
+        val u = Vec3(0f, 1f, 0f).cross(axis).normalized()
+        val v = axis.cross(u)
+        val puffs = ArrayList<Vec3>()
+        for (row in 0..1) {
+            val along = (if (row == 0) -0.065f else 0.072f) * s
+            val shift = row * 0.5f
+            for (i in 0 until 10) {
+                val a = (2.0 * PI * (i + shift) / 10.0).toFloat()
+                puffs.add(c + axis * along + (u * cos(a) + v * sin(a)) * (0.158f * s))
+            }
+        }
+        val r = 0.084f * s
+        GLES30.glDepthMask(false)
+        for (p in puffs) drawTransformedSphere(p, r + 0.008f, r + 0.008f, r + 0.008f, ink[0], ink[1], ink[2], 0f, 2f)
+        drawCapsuleSegment(c - axis * (0.08f * s), c + axis * (0.09f * s), 0.175f * s + 0.008f, ink[0], ink[1], ink[2], 0f, 2f)
+        GLES30.glDepthMask(true)
+        drawCapsuleSegment(c - axis * (0.07f * s), c + axis * (0.08f * s), 0.175f * s, 0.96f, 0.96f, 0.98f, 0.05f, 8f)
+        for (p in puffs) drawTransformedSphere(p, r, r, r, 0.98f, 0.98f, 1f, 0.05f, 8f)
+
+        // Gold bell
+        val bell = c + Vec3(0f, 0.246f, 0.066f) * s
+        drawTransformedSphere(bell, 0.056f * s, 0.056f * s, 0.056f * s, ink[0], ink[1], ink[2], 0f, 2f)
+        drawTransformedSphere(bell, 0.048f * s, 0.048f * s, 0.048f * s, 0.95f, 0.79f, 0.30f, 0.8f, 80f, emissive = 0.1f)
+
+        // Holly + berries on the left cuff only
+        if (isLeft) {
+            val h = c + Vec3(0f, 0.238f, -0.090f) * s
+            for (sd in listOf(-1f, 1f)) {
+                drawTransformedSphere(h + Vec3(sd * 0.064f * s, 0f, 0f), 0.068f * s, 0.018f * s, 0.034f * s, 0.18f, 0.55f, 0.29f, 0.2f, 20f)
+            }
+            for (o in listOf(Vec3(-0.026f, 0.018f, 0.008f), Vec3(0.026f, 0.018f, 0.010f), Vec3(0f, 0.028f, -0.030f))) {
+                drawTransformedSphere(h + o * s, 0.021f * s, 0.021f * s, 0.021f * s, 0.83f, 0.15f, 0.24f, 0.4f, 40f)
+            }
+        }
+    }
+
     private fun draw3DHand(skeleton: Hand3DSkeleton, skin: HandSkinPreset) {
         val gl = (if (skeleton.hand == Hand.LEFT) leftHandGl else rightHandGl) ?: return
         val s = skeleton.palmRadiusX / 0.205f
@@ -1371,6 +1559,75 @@ private class Piano3DSceneRenderer {
     }
 
     companion object {
+        private const val TOON_VS = """#version 300 es
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+uniform mat4 uViewProj;
+uniform float uInflate;
+out vec3 vWorldPos;
+out vec3 vN;
+void main() {
+    vec3 p = aPos + aNormal * uInflate;
+    vWorldPos = p;
+    vN = aNormal;
+    gl_Position = uViewProj * vec4(p, 1.0);
+}
+"""
+
+        private const val TOON_FS = """#version 300 es
+precision mediump float;
+in vec3 vWorldPos;
+in vec3 vN;
+uniform vec3 uViewPos;
+uniform vec3 uColor;
+uniform vec3 uShadowColor;
+uniform float uAlpha;
+uniform float uInk;
+uniform float uMode; // 0=Natural Skin, 1=Noel Toon, 2=Noir Silk, 3=Crystal 3D
+out vec4 fragColor;
+void main() {
+    if (uInk > 0.5) {
+        fragColor = vec4(0.14, 0.13, 0.16, uAlpha);
+        return;
+    }
+    vec3 n = normalize(vN);
+    vec3 v = normalize(uViewPos - vWorldPos);
+    vec3 l1 = normalize(vec3(-0.45, 0.80, 0.35));
+    vec3 l2 = normalize(vec3(0.55, 0.45, -0.58));
+    vec3 h1 = normalize(l1 + v);
+    float d = dot(n, l1);
+    float ndv = max(dot(n, v), 0.0);
+    vec3 col;
+    float outAlpha = uAlpha;
+    if (uMode > 0.5 && uMode < 1.5) {
+        // Noel cartoon glove: crisp two-tone cel shading
+        col = uColor * mix(vec3(0.83, 0.80, 0.89), vec3(1.0), clamp((d - 0.02) / 0.14, 0.0, 1.0));
+    } else if (uMode > 1.5 && uMode < 2.5) {
+        // Matte noir concert silk glove
+        float diff1 = max(d, 0.0);
+        float diff2 = max(dot(n, l2), 0.0) * 0.32;
+        float sheen = pow(1.0 - ndv, 2.5) * 0.24;
+        col = uColor * (0.42 + 0.58 * diff1 + diff2) + vec3(0.76, 0.72, 0.80) * sheen;
+    } else if (uMode > 2.5) {
+        // Translucent quartz crystal
+        float fres = pow(1.0 - ndv, 2.2);
+        float spec = pow(max(dot(n, h1), 0.0), 48.0) * 0.65;
+        vec3 base = mix(uShadowColor, uColor, clamp(d * 0.5 + 0.5, 0.0, 1.0));
+        col = base * (0.58 + 0.44 * max(d, 0.0)) + vec3(0.85, 0.92, 1.0) * (fres * 0.62 + spec);
+        outAlpha = clamp(uAlpha * (0.65 + 0.35 * fres), 0.38, 0.96);
+    } else {
+        // Natural skin: soft wrap light, warm subsurface shadow, subtle rim & keybed bounce
+        float k = clamp(d * 0.5 + 0.5, 0.0, 1.0);
+        float wrap2 = clamp((dot(n, l2) + 0.35) / 1.35, 0.0, 1.0) * 0.16;
+        float skinSheen = pow(max(dot(n, h1), 0.0), 12.0) * 0.05;
+        vec3 keyBounce = vec3(0.10, 0.09, 0.08) * clamp(-n.y * 0.6 + 0.25, 0.0, 1.0);
+        col = uColor * (mix(vec3(0.60, 0.48, 0.46), vec3(1.05, 1.02, 0.98), k * k) + wrap2 + keyBounce);
+        col += vec3(0.11, 0.035, 0.025) * (1.0 - abs(d)) * 0.85 + vec3(1.0, 0.96, 0.92) * skinSheen;
+    }
+    fragColor = vec4(clamp(col, 0.0, 1.0), outAlpha);
+}
+"""
+
         private const val SKIN_VERTEX_SHADER = """#version 300 es
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;

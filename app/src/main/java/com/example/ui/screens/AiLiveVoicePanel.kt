@@ -33,7 +33,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Translate
-import androidx.compose.material.icons.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -55,6 +55,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ai.AiLiveVoiceTranslator
 import com.example.ai.LiveVoiceLanguage
 import com.example.ai.LiveVoiceStatus
+import com.example.ai.TranslationTone
 import com.example.ai.VoiceCaptureMode
 import com.example.ui.components.StudioBadgeTone
 import com.example.ui.components.StudioCard
@@ -298,9 +299,24 @@ fun AiLiveVoicePanel(
                     .testTag("live_voice_autospeak_toggle")
             ) {
                 Icon(
-                    imageVector = if (state.autoSpeak) Icons.AutoMirrored.Filled.VolumeUp else Icons.Outlined.VolumeOff,
+                    imageVector = if (state.autoSpeak) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Outlined.VolumeOff,
                     contentDescription = if (state.autoSpeak) "Tắt tự động đọc bản dịch" else "Bật tự động đọc bản dịch",
                     tint = if (state.autoSpeak) c.primary else c.textMuted
+                )
+            }
+        }
+
+        // Translation tone selector (context-aware style)
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            items(TranslationTone.entries) { tone ->
+                FilterChip(
+                    selected = state.tone == tone,
+                    onClick = { translator.setTone(tone) },
+                    label = { Text(tone.labelVi, maxLines = 1) },
+                    modifier = Modifier.testTag("voice_tone_${tone.name.lowercase()}")
                 )
             }
         }

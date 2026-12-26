@@ -11,6 +11,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -116,11 +117,19 @@ data class VoiceTranslationEntry(
     val timestampMs: Long
 )
 
+enum class TranslationTone(val labelVi: String, val instruction: String) {
+    NATURAL("Tự nhiên", "Use natural, idiomatic everyday speech."),
+    POLITE("Lịch sự", "Use polite, respectful phrasing appropriate for a teacher or stranger."),
+    CONCISE("Ngắn gọn", "Keep the translation short, direct, and easy to speak aloud."),
+    MUSIC_COACH("Nhạc lý", "Preserve accurate piano and music-theory terminology (chords, tempo, key, dynamics, fingering).")
+}
+
 data class LiveVoiceUiState(
     val status: LiveVoiceStatus = LiveVoiceStatus.IDLE,
     val captureMode: VoiceCaptureMode = VoiceCaptureMode.SPEECH_RECOGNIZER,
     val sourceLang: LiveVoiceLanguage = LiveVoiceLanguage.VI,
     val targetLang: LiveVoiceLanguage = LiveVoiceLanguage.EN,
+    val tone: TranslationTone = TranslationTone.NATURAL,
     val autoSpeak: Boolean = true,
     val speechAvailable: Boolean = true,
     val rmsLevel: Float = 0f,
@@ -145,21 +154,73 @@ fun normalizeRmsToBar(dbOrLinear: Float, isDbScale: Boolean): Float {
     return 0.08f + normalized * 0.92f
 }
 
-/** Pure helper: builds a deterministic translation prompt for Gemini. */
+/** Pure helper: strips stray quotes, markdown wrappers, and accidental "Translation:" prefixes. */
+fun cleanTranslatedOutput(raw: String): String {
+    var text = raw.trim()
+    repeat(3) {
+        val before = text
+        text = text.removePrefix("```").removeSuffix("```").trim()
+        text = text.replace("**", "").trim()
+        if (text.length >= 2 && (
+                (text.startsWith("\"") && text.endsWith("\"")) ||
+                    (text.startsWith("“") && text.endsWith("”")) ||
+                    (text.startsWith("'") && text.endsWith("'"))
+                )
+        ) {
+            text = text.substring(1, text.length - 1).trim()
+        }
+        listOf("TRANSLATION:", "Translation:", "Bản dịch:", "Output:").forEach { prefix ->
+            if (text.startsWith(prefix, ignoreCase = true)) {
+                text = text.substring(prefix.length).trim()
+            }
+        }
+        if (text == before) return text
+    }
+    return text.trim()
+}
+
+/** Pure helper: builds a deterministic translation prompt for Gemini (backward-compatible 3-arg overload). */
 fun buildTranslationPrompt(
     sourceText: String,
     sourceLang: LiveVoiceLanguage,
     targetLang: LiveVoiceLanguage
+): String = buildTranslationPrompt(
+    sourceText = sourceText,
+    sourceLang = sourceLang,
+    targetLang = targetLang,
+    recentHistory = emptyList(),
+    tone = TranslationTone.NATURAL
+)
+
+/** Pure helper: context-aware translation prompt preserving pronouns and musical terms across turns. */
+fun buildTranslationPrompt(
+    sourceText: String,
+    sourceLang: LiveVoiceLanguage,
+    targetLang: LiveVoiceLanguage,
+    recentHistory: List<VoiceTranslationEntry>,
+    tone: TranslationTone = TranslationTone.NATURAL
 ): String {
     val fromPart = if (sourceLang == LiveVoiceLanguage.AUTO) {
         "the detected source language"
     } else {
         sourceLang.englishName
     }
+    val contextEntries = recentHistory.take(3).reversed()
     return buildString {
         appendLine("Translate the following spoken text from $fromPart into ${targetLang.englishName}.")
-        appendLine("Output ONLY the natural, accurate translation in ${targetLang.englishName} with no quotes, notes, or explanations.")
+        appendLine("Style: ${tone.instruction}")
+        appendLine("Keep pronouns, names, and terminology consistent with prior turns if provided.")
+        appendLine("Output ONLY the final translation in ${targetLang.englishName} with no quotes, markdown, notes, or explanations.")
+        if (contextEntries.isNotEmpty()) {
+            appendLine()
+            appendLine("Recent context (do NOT re-translate):")
+            contextEntries.forEach { entry ->
+                appendLine("- ${entry.sourceLang.code}: ${entry.sourceText.take(120)}")
+                appendLine("  ${entry.targetLang.code}: ${entry.translatedText.take(120)}")
+            }
+        }
         appendLine()
+        append("Current utterance: ")
         append(sourceText.trim())
     }
 }
@@ -167,21 +228,30 @@ fun buildTranslationPrompt(
 /** Pure helper: builds prompt for direct multimodal audio transcription + translation. */
 fun buildAudioTranslationPrompt(
     sourceLang: LiveVoiceLanguage,
-    targetLang: LiveVoiceLanguage
+    targetLang: LiveVoiceLanguage,
+    recentHistory: List<VoiceTranslationEntry> = emptyList(),
+    tone: TranslationTone = TranslationTone.NATURAL
 ): String {
     val fromPart = if (sourceLang == LiveVoiceLanguage.AUTO) {
         "the spoken language in the audio"
     } else {
         sourceLang.englishName
     }
-    return """
-        Listen carefully to this audio clip.
-        1. Transcribe the exact spoken words in $fromPart.
-        2. Translate them naturally into ${targetLang.englishName}.
-        Respond strictly in this two-line format (no markdown, no extra commentary):
-        TRANSCRIPT: <original spoken text>
-        TRANSLATION: <translated text in ${targetLang.englishName}>
-    """.trimIndent()
+    val contextEntries = recentHistory.take(3).reversed()
+    return buildString {
+        appendLine("Listen carefully to this audio clip.")
+        appendLine("1. Transcribe the exact spoken words in $fromPart.")
+        appendLine("2. Translate them naturally into ${targetLang.englishName}. ${tone.instruction}")
+        if (contextEntries.isNotEmpty()) {
+            appendLine("Recent conversation context (keep terms & pronouns consistent, do NOT repeat):")
+            contextEntries.forEach { entry ->
+                appendLine("- ${entry.sourceText.take(100)} => ${entry.translatedText.take(100)}")
+            }
+        }
+        appendLine("Respond strictly in this two-line format (no markdown, no quotes, no extra commentary):")
+        appendLine("TRANSCRIPT: <original spoken text>")
+        append("TRANSLATION: <translated text in ${targetLang.englishName}>")
+    }
 }
 
 /** Pure helper: parses TRANSCRIPT/TRANSLATION response lines from multimodal audio mode. */
@@ -194,11 +264,11 @@ fun splitAudioTranscriptPayload(raw: String): Pair<String, String> {
             trimmed.startsWith("TRANSCRIPT:", ignoreCase = true) ->
                 transcript = trimmed.substringAfter(":").trim()
             trimmed.startsWith("TRANSLATION:", ignoreCase = true) ->
-                translation = trimmed.substringAfter(":").trim()
+                translation = cleanTranslatedOutput(trimmed.substringAfter(":").trim())
         }
     }
     if (transcript.isBlank() && translation.isBlank()) {
-        translation = raw.trim()
+        translation = cleanTranslatedOutput(raw)
     }
     return transcript to translation
 }
@@ -247,10 +317,13 @@ class AiLiveVoiceTranslator(
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var audioRecord: AudioRecord? = null
+    @Volatile private var isCapturingPcm = false
     private var audioRecordJob: Job? = null
     private var translationJob: Job? = null
+    private var ttsFallbackJob: Job? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    @Volatile private var activeUtteranceId: String? = null
     private var entrySeq = 1L
     private val pcmBuffer = ByteArrayOutputStream()
 
@@ -281,7 +354,40 @@ class AiLiveVoiceTranslator(
         runCatching {
             tts = TextToSpeech(appContext) { status ->
                 ttsReady = (status == TextToSpeech.SUCCESS)
-                if (!ttsReady) {
+                if (ttsReady) {
+                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {
+                            if (utteranceId != null && utteranceId == activeUtteranceId) {
+                                _uiState.update { it.copy(status = LiveVoiceStatus.SPEAKING, statusDetail = "Đang đọc bản dịch...") }
+                            }
+                        }
+
+                        override fun onDone(utteranceId: String?) {
+                            if (utteranceId != null && utteranceId == activeUtteranceId) {
+                                activeUtteranceId = null
+                                ttsFallbackJob?.cancel()
+                                _uiState.update { st ->
+                                    if (st.status == LiveVoiceStatus.SPEAKING) {
+                                        st.copy(status = LiveVoiceStatus.IDLE, statusDetail = "Sẵn sàng cho câu tiếp theo")
+                                    } else st
+                                }
+                            }
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            if (utteranceId != null && utteranceId == activeUtteranceId) {
+                                activeUtteranceId = null
+                                ttsFallbackJob?.cancel()
+                                _uiState.update { st ->
+                                    if (st.status == LiveVoiceStatus.SPEAKING) {
+                                        st.copy(status = LiveVoiceStatus.IDLE, statusDetail = "Không đọc được bản dịch")
+                                    } else st
+                                }
+                            }
+                        }
+                    })
+                } else {
                     Log.w(VOICE_TAG, "TextToSpeech init failed with status=$status")
                 }
             }
@@ -297,6 +403,10 @@ class AiLiveVoiceTranslator(
     fun setTargetLanguage(lang: LiveVoiceLanguage) {
         if (!lang.allowAsTarget) return
         _uiState.update { it.copy(targetLang = lang, errorMessage = null) }
+    }
+
+    fun setTone(tone: TranslationTone) {
+        _uiState.update { it.copy(tone = tone) }
     }
 
     fun swapLanguages() {
@@ -460,21 +570,34 @@ class AiLiveVoiceTranslator(
             }
             return
         }
+        val utteranceId = "ai_live_voice_${System.currentTimeMillis()}"
+        activeUtteranceId = utteranceId
         _uiState.update { it.copy(status = LiveVoiceStatus.SPEAKING, statusDetail = "Đang đọc bản dịch...") }
-        engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ai_live_voice_${System.currentTimeMillis()}")
-        scope.launch {
-            // Reset state back to IDLE after approximate utterance window if still SPEAKING.
-            val estMs = (text.length * 65L).coerceIn(1200L, 12_000L)
-            kotlinx.coroutines.delay(estMs)
-            _uiState.update { st ->
-                if (st.status == LiveVoiceStatus.SPEAKING) {
-                    st.copy(status = LiveVoiceStatus.IDLE, statusDetail = "Sẵn sàng cho câu tiếp theo")
-                } else st
+        val speakRes = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+        if (speakRes == TextToSpeech.ERROR) {
+            activeUtteranceId = null
+            _uiState.update { it.copy(status = LiveVoiceStatus.IDLE, statusDetail = "Không khởi động được giọng đọc.") }
+            return
+        }
+        // Safety fallback timeout only if device TTS engine silently drops UtteranceProgressListener.onDone
+        ttsFallbackJob?.cancel()
+        ttsFallbackJob = scope.launch {
+            val safetyTimeoutMs = (text.length * 140L).coerceIn(6_000L, 25_000L)
+            kotlinx.coroutines.delay(safetyTimeoutMs)
+            if (activeUtteranceId == utteranceId) {
+                activeUtteranceId = null
+                _uiState.update { st ->
+                    if (st.status == LiveVoiceStatus.SPEAKING) {
+                        st.copy(status = LiveVoiceStatus.IDLE, statusDetail = "Sẵn sàng cho câu tiếp theo")
+                    } else st
+                }
             }
         }
     }
 
     fun stopSpeaking() {
+        activeUtteranceId = null
+        ttsFallbackJob?.cancel()
         runCatching { tts?.stop() }
         _uiState.update { st ->
             if (st.status == LiveVoiceStatus.SPEAKING) {
@@ -507,6 +630,8 @@ class AiLiveVoiceTranslator(
 
     fun release() {
         translationJob?.cancel()
+        ttsFallbackJob?.cancel()
+        activeUtteranceId = null
         stopListeningOnly()
         runCatching {
             tts?.stop()
@@ -554,6 +679,11 @@ class AiLiveVoiceTranslator(
                 override fun onError(error: Int) {
                     val msg = mapSpeechError(error)
                     Log.w(VOICE_TAG, "SpeechRecognizer error=$error ($msg)")
+                    // Destroy & reset recognizer when stuck busy/client error so the next attempt succeeds cleanly
+                    if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT) {
+                        runCatching { speechRecognizer?.destroy() }
+                        speechRecognizer = null
+                    }
                     _uiState.update {
                         it.copy(
                             status = if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
@@ -668,11 +798,12 @@ class AiLiveVoiceTranslator(
                 return
             }
             audioRecord = rec
+            isCapturingPcm = true
             rec.startRecording()
             audioRecordJob = scope.launch(Dispatchers.IO) {
                 val samples = ShortArray(1024)
                 val byteBuf = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
-                while (audioRecord != null) {
+                while (isCapturingPcm) {
                     val read = rec.read(samples, 0, samples.size)
                     if (read > 0) {
                         var sumSq = 0.0
@@ -701,6 +832,7 @@ class AiLiveVoiceTranslator(
                 }
             }
         } catch (e: SecurityException) {
+            isCapturingPcm = false
             Log.e(VOICE_TAG, "Mic permission denied", e)
             _uiState.update {
                 it.copy(
@@ -709,6 +841,7 @@ class AiLiveVoiceTranslator(
                 )
             }
         } catch (e: Exception) {
+            isCapturingPcm = false
             Log.e(VOICE_TAG, "AudioRecord error", e)
             _uiState.update {
                 it.copy(
@@ -720,6 +853,7 @@ class AiLiveVoiceTranslator(
     }
 
     private fun stopPcmCaptureAndCollect(): ByteArray {
+        isCapturingPcm = false
         val job = audioRecordJob
         audioRecordJob = null
         val rec = audioRecord
@@ -738,15 +872,22 @@ class AiLiveVoiceTranslator(
 
     private fun stopListeningOnly() {
         runCatching { speechRecognizer?.cancel() }
-        if (audioRecord != null || audioRecordJob != null) {
+        if (isCapturingPcm || audioRecord != null || audioRecordJob != null) {
             stopPcmCaptureAndCollect()
         }
     }
 
     private fun translateText(sourceText: String) {
-        val src = _uiState.value.sourceLang
-        val dst = _uiState.value.targetLang
-        val prompt = buildTranslationPrompt(sourceText, src, dst)
+        val st = _uiState.value
+        val src = st.sourceLang
+        val dst = st.targetLang
+        val prompt = buildTranslationPrompt(
+            sourceText = sourceText,
+            sourceLang = src,
+            targetLang = dst,
+            recentHistory = st.history,
+            tone = st.tone
+        )
         translationJob?.cancel()
         translationJob = scope.launch {
             _uiState.update {
@@ -761,12 +902,12 @@ class AiLiveVoiceTranslator(
                 val (result, usedModel) = streamFromGemini(content { text(prompt) }) { partial ->
                     _uiState.update {
                         it.copy(
-                            translatedText = partial,
+                            translatedText = cleanTranslatedOutput(partial),
                             status = LiveVoiceStatus.PROCESSING
                         )
                     }
                 }
-                val finalTranslated = result.trim()
+                val finalTranslated = cleanTranslatedOutput(result)
                 if (finalTranslated.isEmpty()) {
                     throw IllegalStateException("Gemini không trả về bản dịch.")
                 }
@@ -797,9 +938,15 @@ class AiLiveVoiceTranslator(
     }
 
     private fun translateAudioWav(wavBytes: ByteArray) {
-        val src = _uiState.value.sourceLang
-        val dst = _uiState.value.targetLang
-        val prompt = buildAudioTranslationPrompt(src, dst)
+        val st = _uiState.value
+        val src = st.sourceLang
+        val dst = st.targetLang
+        val prompt = buildAudioTranslationPrompt(
+            sourceLang = src,
+            targetLang = dst,
+            recentHistory = st.history,
+            tone = st.tone
+        )
         translationJob?.cancel()
         translationJob = scope.launch {
             _uiState.update {
@@ -827,7 +974,7 @@ class AiLiveVoiceTranslator(
                     }
                 }
                 val (finalSrc, finalDst) = splitAudioTranscriptPayload(raw)
-                val cleanedDst = finalDst.trim()
+                val cleanedDst = cleanTranslatedOutput(finalDst)
                 if (cleanedDst.isEmpty()) {
                     throw IllegalStateException("Không nhận diện được nội dung giọng nói trong bản ghi.")
                 }

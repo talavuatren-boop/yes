@@ -61,4 +61,53 @@ class LiveScoreEngraverTest {
         assertEquals(TimeSignature(3, 4), doc.timeSignature)
         assertTrue("3/4 bar should wrap 4th beat into measure 2", doc.measures.size >= 2)
     }
+
+    @Test
+    fun harmonicPeelingPreservesRealOctavesAndFifths() {
+        val sampleRate = 22050
+        val fftSize = 4096
+        val mag = FloatArray(fftSize / 2)
+
+        fun addTone(freq: Double, amp: Float) {
+            val bin = (freq * fftSize / sampleRate).toInt()
+            if (bin in 1 until mag.size - 1) {
+                mag[bin - 1] += amp * 0.45f
+                mag[bin] += amp
+                mag[bin + 1] += amp * 0.45f
+            }
+        }
+
+        // Real C4 (261.63 Hz) + real C5 (523.25 Hz) played together (plus C4's own overtone)
+        addTone(261.63, 1.0f)
+        addTone(523.25, 1.35f) // fundamental C5 + C4 2nd harmonic
+        addTone(784.88, 0.25f) // gentle 3rd harmonic of C4 only
+        val octaveNotes = com.example.music.audio.LivePitchDetector.detectSalientNotes(mag, sampleRate, fftSize)
+        val octaveMidis = octaveNotes.map { it.first }
+        assertTrue("Expected C4 (60) in $octaveMidis", 60 in octaveMidis)
+        assertTrue("Expected real C5 (72) preserved in $octaveMidis", 72 in octaveMidis)
+
+        // Real C4 + G4 fifth
+        val magFifth = FloatArray(fftSize / 2)
+        fun addFifthTone(freq: Double, amp: Float) {
+            val bin = (freq * fftSize / sampleRate).toInt()
+            if (bin in 1 until magFifth.size - 1) {
+                magFifth[bin - 1] += amp * 0.45f
+                magFifth[bin] += amp
+                magFifth[bin + 1] += amp * 0.45f
+            }
+        }
+        addFifthTone(261.63, 1.0f)
+        addFifthTone(392.00, 0.95f)
+        val fifthNotes = com.example.music.audio.LivePitchDetector.detectSalientNotes(magFifth, sampleRate, fftSize)
+        val fifthMidis = fifthNotes.map { it.first }
+        assertTrue("Expected C4 (60) in $fifthMidis", 60 in fifthMidis)
+        assertTrue("Expected G4 (67) preserved in $fifthMidis", 67 in fifthMidis)
+    }
+
+    @Test
+    fun liveChordLabelRecognizesExtendedChords() {
+        assertEquals("Cmaj7", com.example.music.audio.LivePitchDetector.estimateChordLabel(listOf(48, 52, 55, 59)))
+        assertEquals("Dm7", com.example.music.audio.LivePitchDetector.estimateChordLabel(listOf(50, 53, 57, 60)))
+        assertEquals("Asus4", com.example.music.audio.LivePitchDetector.estimateChordLabel(listOf(45, 50, 52)))
+    }
 }
